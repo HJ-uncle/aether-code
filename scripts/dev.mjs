@@ -69,6 +69,26 @@ export async function prepareDevEngine({ root = appRoot, env = process.env, run 
     const source = join(engineRoot, 'src', name), destination = join(dist, name)
     ordinary(source); mkdirSync(dirname(destination), { recursive: true }); copyFileSync(source, destination)
   }
+  const optionalAssetGroups = [
+    { dir: 'core/command-jobs/assets', pattern: /^(?:command-supervisor|aether-sandbox-runner)\..+$/ },
+    { dir: 'core/sandbox/assets', pattern: /^aether-sandbox-runner\..+$/ },
+    { dir: 'sandbox/assets', pattern: /^aether-sandbox-runner\..+$/ },
+    { dir: 'workspace/assets', pattern: /^aether-sandbox-runner\..+$/ },
+    { dir: 'tools/desktop/assets', pattern: /^aether-desktop-cua\..+$/ }
+  ]
+  for (const group of optionalAssetGroups) {
+    const sourceDir = join(engineRoot, 'src', group.dir)
+    if (!existsSync(sourceDir)) continue
+    ordinary(sourceDir, true)
+    for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
+      if (!group.pattern.test(entry.name)) continue
+      const source = join(sourceDir, entry.name)
+      const destination = join(dist, group.dir, entry.name)
+      ordinary(source)
+      mkdirSync(dirname(destination), { recursive: true })
+      copyFileSync(source, destination)
+    }
+  }
   cpSync(join(engineRoot, 'src/skills/builtin'), join(dist, 'skills/builtin'), { recursive: true, filter: source => {
     if (lstatSync(source).isSymbolicLink()) fail('内置技能资源不能包含链接')
     return true
@@ -101,7 +121,7 @@ export async function startDev({ root = appRoot, env = process.env, args = proce
   const cli = join(root, 'node_modules/electron-vite/bin/electron-vite.js'); ordinary(cli)
   // Strip live packaged-engine env vars if npm run dev is launched from inside Aether's terminal.
   const childEnv = { ...env }
-  for (const key of ['PORT', 'AETHER_INSTANCE_TOKEN', 'AETHER_ASSOCIATED_DB', 'AETHER_HISTORY_DATA_DIR', 'AETHER_ROLLBACK_JOURNAL_FILE', 'WORKSPACE_ROOT', 'QA_LOG_DIR']) {
+  for (const key of ['PORT', 'AETHER_INSTANCE_TOKEN', 'AETHER_RPC_PIPE', 'AETHER_RPC_TOKEN', 'AETHER_ASSOCIATED_DB', 'AETHER_HISTORY_DATA_DIR', 'AETHER_ROLLBACK_JOURNAL_FILE', 'WORKSPACE_ROOT', 'QA_LOG_DIR']) {
     delete childEnv[key]
   }
   const hasInstanceArg = args.some(arg => arg === '--new-instance' || arg.startsWith('--aether-instance='))

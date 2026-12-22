@@ -2465,5 +2465,15 @@ export async function conflictAuthors(
   }, true, false)
 }
 
+// ---------- 并行工作树（git worktree） ----------
+export {
+  listWorktrees,
+  addWorktree,
+  removeWorktree,
+  lockWorktree,
+  unlockWorktree,
+  pruneWorktrees
+} from './git-worktree'
+
 // ---------- 兼容旧通道（git:status/log 旧契约已废弃，保留导出避免误用） ----------
 // 旧版 GitStatus/GitCommit 视图由渲染层用 status() + branchInfo() + log() 自行组装。

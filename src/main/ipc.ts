@@ -63,11 +63,13 @@ import {
   writeTerminal
 } from './terminal/pty-service'
 import { remoteTerminalService } from './terminal/remote-terminal'
-import { replaceWorkspace, searchWorkspace, previewReplaceWorkspace } from './search/search-service'
+import { replaceWorkspace, resolveSearchToolsForUtility, searchWorkspace, previewReplaceWorkspace } from './search/search-service'
+import { recordNativeDiagnostic } from './native-diagnostics'
+import { backgroundUtilitySupervisor } from './utility/supervisor'
 import { getSettings, updateSettings } from './settings-store'
 import { getGraphicsSnapshot, onGraphicsChanged, publishGraphicsSnapshot, resetGraphicsRecovery } from './graphics'
 import type { AppSettings, RemoteAuthCredential, RemoteAuthStatus, RemoteTokenStatus } from '../shared/ipc'
-import type { GitCloneOptions, GitLogQuery, GitResult } from '../shared/git-types'
+import type { GitCloneOptions, GitLogQuery, GitResult, GitWorktreeAddOptions, GitWorktreeRemoveOptions } from '../shared/git-types'
 import { addSshKeyToAgent } from './git/ssh-agent'
 import { cancelClone, cloneRepository } from './git/git-clone'
 import { randomUUID } from 'node:crypto'
@@ -81,7 +83,7 @@ import { importLocalRuntime } from './engine/import-local-runtime'
 import { canImportLocalRuntime } from './engine/runtime-import-support'
 import { getActiveRuntimeId, listLocalRuntimes, removeLocalRuntime, setActiveRuntimeId } from './engine/local-runtime-store'
 import type { EngineImportProgress, EngineRuntimeCatalog } from '../shared/engine-import'
-import { assertTrustedRenderer } from './ipc-security'
+import { assertTrustedRenderer, handleTrusted } from './ipc-security'
 import { registerApplicationIpc } from './application-menu'
 import { engineIdentityOf, engineTargetError, normalizeEnginePath } from './engine/protocol'
 import { ResultThumbnailRequests } from './engine/result-thumbnail-requests'
@@ -161,8 +163,8 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   }, { quit: quitApplication })
   registerSessionNextTurnQueue()
   onGraphicsChanged(snapshot => broadcast(IPC.event.graphicsChanged, snapshot))
-  ipcMain.handle(IPC.invoke.graphicsGetSnapshot, getGraphicsSnapshot)
-  ipcMain.handle(IPC.invoke.graphicsResetRecovery, resetGraphicsRecovery)
+  handleTrusted(IPC.invoke.graphicsGetSnapshot, '读取图形状态', () => getGraphicsSnapshot())
+  handleTrusted(IPC.invoke.graphicsResetRecovery, '重置图形恢复状态', () => resetGraphicsRecovery())
   configureAccountService({
     target: () => engineHost.accountTarget(),
     changed: state => broadcast(IPC.event.accountChanged, state),
@@ -247,16 +249,49 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   // ── 引擎状态广播 ──
   const logBatches = createEngineLogBatcher((batch) => broadcast(IPC.event.engineLogs, batch))
   const unsubscribeLogs = onEngineLog(logBatches.append)
+  const unsubscribeEngineNotifications = engineHost.onNotification((notification) => {
+    broadcast(IPC.event.engineNotification, notification)
+    if (notification.method === 'subagent.lifecycle' && backgroundUtilitySupervisor.isRunning()) {
+      const params = notification.params as { runId?: unknown; parentSessionId?: unknown } | undefined
+      const runId = typeof params?.runId === 'string' ? params.runId.trim() : ''
+      const parentSessionId =
+        typeof params?.parentSessionId === 'string' ? params.parentSessionId.trim() : undefined
+      if (runId) {
+        void engineHost
+          .prepareSubagentWatchEndpoint('general')
+          .then((endpoint) => {
+            backgroundUtilitySupervisor.notifySubagentLifecycle({
+              runId,
+              parentSessionId,
+              ...(endpoint ? endpoint : {})
+            })
+          })
+          .catch(() => {
+            backgroundUtilitySupervisor.notifySubagentLifecycle({ runId, parentSessionId })
+          })
+      }
+    }
+  })
   // before-quit can be prevented for asynchronous cleanup. Keep capturing until
   // will-quit, and flush again on the eventual quit while windows still exist.
   app.on('before-quit', logBatches.flush)
   app.once('will-quit', () => {
     app.removeListener('before-quit', logBatches.flush)
     unsubscribeLogs()
+    unsubscribeEngineNotifications()
     logBatches.dispose()
   })
+  let lastSubagentEngineIdentity = ''
   engineHost.on('snapshot', (snapshot: EngineSnapshot) => {
     if (snapshot.phase === 'idle' || snapshot.phase === 'error') logBatches.flush()
+    const nextIdentity =
+      snapshot.phase === 'ready'
+        ? `${snapshot.mode}|${snapshot.baseUrl}|${snapshot.instanceId ?? ''}|${snapshot.accountId ?? ''}`
+        : ''
+    if (nextIdentity !== lastSubagentEngineIdentity) {
+      lastSubagentEngineIdentity = nextIdentity
+      backgroundUtilitySupervisor.resetSubagentAggregator()
+    }
     broadcast(IPC.event.engineSnapshot, snapshot)
   })
   engineHost.on('stream', (event: StreamEvent) => {
@@ -594,11 +629,117 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     ensureStreamSenderDestroyHandler(event.sender)
 
     try {
-      await engineHost.stream(routeId, boundInput.path, boundInput.body, controller.signal, boundInput.method, boundInput.query, boundInput.expectedEngine, 'general', boundInput.subagentProtocol,
-        owner.acknowledgement ? (payload, signal) => owner.acknowledgement!.deliver(ackId => {
-          if (owner.sender.isDestroyed()) { controller.abort(); return }
-          owner.sender.send(IPC.event.streamEvent, { ...payload, streamId: owner.streamId, ackId })
-        }, signal) : undefined)
+      const useUtilityBridge = backgroundUtilitySupervisor.attachClient(event.sender)
+      if (useUtilityBridge) {
+        const prepared = await engineHost.prepareStreamRequest(
+          boundInput.streamId,
+          boundInput.path,
+          boundInput.body,
+          controller.signal,
+          boundInput.method,
+          boundInput.query,
+          boundInput.expectedEngine,
+          'general',
+          boundInput.subagentProtocol
+        )
+        if (!prepared.ok) {
+          if (prepared.errorEvent) {
+            if (prepared.errorEvent.type === 'error' && prepared.errorEvent.requestRejected) {
+              owner.rejection = {
+                message: prepared.errorEvent.message,
+                status: prepared.errorEvent.status,
+                code: prepared.errorEvent.code
+              }
+            }
+            if (!owner.sender.isDestroyed()) {
+              owner.sender.send(IPC.event.streamEvent, { ...prepared.errorEvent, streamId: owner.streamId })
+            }
+          }
+        } else {
+          let startedOnUtility = false
+          await new Promise<void>((resolveStream) => {
+            const onAbort = (): void => {
+              backgroundUtilitySupervisor.abortStream(routeId)
+            }
+            const finish = (): void => {
+              prepared.requestSignal.removeEventListener('abort', onAbort)
+              resolveStream()
+            }
+            prepared.requestSignal.addEventListener('abort', onAbort, { once: true })
+            startedOnUtility = backgroundUtilitySupervisor.startStream(
+              event.sender,
+              {
+                routeId,
+                streamId: boundInput.streamId,
+                url: prepared.url,
+                method: prepared.method,
+                headers: prepared.headers,
+                body: prepared.body,
+                flowControl: boundInput.flowControl,
+                mode: prepared.mode
+              },
+              {
+                onFallbackEvent: (fallbackEvent) => {
+                  if (owner.sender.isDestroyed()) {
+                    controller.abort()
+                    return
+                  }
+                  owner.sender.send(IPC.event.streamEvent, { ...fallbackEvent, streamId: owner.streamId })
+                },
+                onEnd: ({ rejection, httpRejected }) => {
+                  if (rejection) owner.rejection = rejection
+                  if (httpRejected) {
+                    recordNativeDiagnostic('engine-stream-http-rejected', {
+                      mode: httpRejected.mode,
+                      status: httpRejected.status,
+                      requestId: httpRejected.requestId
+                    })
+                  }
+                  finish()
+                },
+                onCrash: (reason) => {
+                  if (!controller.signal.aborted && !owner.sender.isDestroyed()) {
+                    owner.sender.send(IPC.event.streamEvent, {
+                      streamId: owner.streamId,
+                      type: 'error',
+                      message: `生成中断：${reason}`
+                    })
+                  }
+                  finish()
+                }
+              }
+            )
+            if (!startedOnUtility) {
+              finish()
+            } else if (prepared.requestSignal.aborted) {
+              onAbort()
+            }
+          })
+          if (!startedOnUtility) {
+            backgroundUtilitySupervisor.recordMainFallbackStream()
+            recordNativeDiagnostic('engine-stream-main-fallback', {
+              reason: 'utility-start-failed',
+              path: normalizeEnginePath(boundInput.path).split('?')[0]
+            })
+            await engineHost.stream(routeId, boundInput.path, boundInput.body, controller.signal, boundInput.method, boundInput.query, boundInput.expectedEngine, 'general', boundInput.subagentProtocol,
+              owner.acknowledgement ? (payload, signal) => owner.acknowledgement!.deliver(ackId => {
+                if (owner.sender.isDestroyed()) { controller.abort(); return }
+                owner.sender.send(IPC.event.streamEvent, { ...payload, streamId: owner.streamId, ackId })
+              }, signal) : undefined)
+          }
+        }
+      } else {
+        backgroundUtilitySupervisor.recordMainFallbackStream()
+        recordNativeDiagnostic('engine-stream-main-fallback', {
+          reason: backgroundUtilitySupervisor.isInCooldown() ? 'utility-cooldown' : 'utility-unavailable',
+          path: normalizeEnginePath(boundInput.path).split('?')[0]
+        })
+        await engineHost.stream(routeId, boundInput.path, boundInput.body, controller.signal, boundInput.method, boundInput.query, boundInput.expectedEngine, 'general', boundInput.subagentProtocol,
+          owner.acknowledgement ? (payload, signal) => owner.acknowledgement!.deliver(ackId => {
+            if (owner.sender.isDestroyed()) { controller.abort(); return }
+            owner.sender.send(IPC.event.streamEvent, { ...payload, streamId: owner.streamId, ackId })
+          }, signal) : undefined)
+      }
     } finally {
       streamRoutes.delete(routeId)
       streamResults.delete(routeId)
@@ -613,7 +754,9 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     assertTrustedRenderer(event, '引擎流式消费确认')
     if (typeof streamId !== 'string' || typeof ackId !== 'string') return { ok: false }
     const owner = activeStreams.get(engineStreamKey(event.sender.id, streamId))
-    return { ok: owner?.acknowledgement?.acknowledge(ackId) ?? false }
+    if (!owner) return { ok: false }
+    if (owner.acknowledgement?.acknowledge(ackId)) return { ok: true }
+    return { ok: backgroundUtilitySupervisor.acknowledgeStream(owner.routeId, ackId) }
   })
 
   ipcMain.handle(IPC.invoke.engineStreamAbort, (event, streamId: string) => {
@@ -628,25 +771,71 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     return { ok: true }
   })
 
+  ipcMain.handle(
+    IPC.invoke.subagentWatchStart,
+    async (event, input: { sessionId?: unknown; selectedRunId?: unknown; intervalMs?: unknown }) => {
+      assertTrustedRenderer(event, '子代理后台轮询订阅')
+      const sessionId = typeof input?.sessionId === 'string' ? input.sessionId.trim() : ''
+      if (!sessionId || sessionId.length > 256) return { ok: false, delegated: false }
+      const selectedRunId =
+        typeof input?.selectedRunId === 'string' && input.selectedRunId.trim()
+          ? input.selectedRunId.trim()
+          : undefined
+      const intervalMs =
+        typeof input?.intervalMs === 'number' && Number.isFinite(input.intervalMs) && input.intervalMs >= 1000
+          ? Math.trunc(input.intervalMs)
+          : undefined
+      const endpoint = await engineHost.prepareSubagentWatchEndpoint('general')
+      if (!endpoint) return { ok: true, delegated: false }
+      const delegated = backgroundUtilitySupervisor.startSubagentWatch(event.sender, {
+        sessionId,
+        selectedRunId,
+        ...endpoint,
+        intervalMs
+      })
+      return { ok: true, delegated }
+    }
+  )
+
+  backgroundUtilitySupervisor.configureKvDir(join(app.getPath('userData'), 'utility-kv'))
+
+  ipcMain.handle(IPC.invoke.kvLoadAll, async (event) => {
+    assertTrustedRenderer(event, '异步持久化状态读取')
+    backgroundUtilitySupervisor.attachClient(event.sender)
+    const entries = await backgroundUtilitySupervisor.loadAllKvEntries()
+    return { ok: entries !== null, entries: entries ?? {} }
+  })
+
+  ipcMain.handle(IPC.invoke.kvFlush, async (event) => {
+    assertTrustedRenderer(event, '异步持久化刷盘')
+    const ok = await backgroundUtilitySupervisor.flushKvStore()
+    return { ok }
+  })
+
+  ipcMain.handle(IPC.invoke.subagentWatchStop, (event, sessionId?: unknown) => {
+    assertTrustedRenderer(event, '取消子代理后台轮询订阅')
+    const normalized = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : undefined
+    backgroundUtilitySupervisor.stopSubagentWatch(event.sender.id, normalized)
+    return { ok: true }
+  })
+
   // ── 窗口控制（自绘标题栏）──
   // 无边框窗口没有系统按钮，最小化/最大化/关闭必须由渲染层显式调用。
-  // 统一从 sender 反查窗口，避免依赖「当前主窗口」这类全局状态。
-  const windowOf = (event: IpcMainInvokeEvent): BrowserWindow | null =>
-    BrowserWindow.fromWebContents(event.sender)
-
+  // 统一校验发起方为主工作台窗口主帧，并直接使用校验返回的窗口实例。
   ipcMain.handle(IPC.invoke.windowMinimize, (event) => {
-    windowOf(event)?.minimize()
+    assertTrustedRenderer(event, '窗口最小化').minimize()
   })
   ipcMain.handle(IPC.invoke.windowToggleMaximize, (event) => {
-    const win = windowOf(event)
-    if (!win) return
+    const win = assertTrustedRenderer(event, '窗口最大化切换')
     if (win.isMaximized()) win.unmaximize()
     else win.maximize()
   })
   ipcMain.handle(IPC.invoke.windowClose, (event) => {
-    windowOf(event)?.close()
+    assertTrustedRenderer(event, '窗口关闭').close()
   })
-  ipcMain.handle(IPC.invoke.windowIsMaximized, (event) => windowOf(event)?.isMaximized() ?? false)
+  ipcMain.handle(IPC.invoke.windowIsMaximized, (event) =>
+    assertTrustedRenderer(event, '读取窗口最大化状态').isMaximized()
+  )
   ipcMain.handle(IPC.invoke.windowGetVisibility, event =>
     readWindowVisibility(assertTrustedRenderer(event, '窗口可见性读取')))
   ipcMain.handle(IPC.invoke.windowSetCompletionBadge, (event, value: unknown, appearance: unknown) => {
@@ -710,7 +899,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
 
   // ── 设置 ──
-  ipcMain.handle(IPC.invoke.settingsGet, () => getSettings())
+  handleTrusted(IPC.invoke.settingsGet, '读取设置', () => getSettings())
   ipcMain.handle(IPC.invoke.settingsUpdate, async (event, patch: Partial<AppSettings>) => {
     assertTrustedRenderer(event, '更新设置')
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('设置格式无效')
@@ -774,7 +963,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     // Work's folder chip: an unowned Windows dialog can open behind Electron,
     // so clicking the chip appears to have no effect and the selected project
     // never reaches the Work composer.
-    const owner = BrowserWindow.fromWebContents(event.sender)
+    const owner = assertTrustedRenderer(event, '选择工作区文件夹')
     const folder = await fileService.pickFolder(owner)
     // 记住选择，下次启动可直接恢复并保持授权
     if (folder) updateSettings({ lastFolder: folder })
@@ -786,7 +975,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
   type PickedFile = NonNullable<Awaited<ReturnType<typeof fileService.pickFile>>>
   const pickedFileOwners = new WeakMap<WebContents, { generation: number; files: Map<string, PickedFile> }>()
-  ipcMain.handle(IPC.invoke.fsPickFile, async event => {
+  ipcMain.handle(IPC.invoke.fsPickFile, async (event, defaultPath?: unknown) => {
     const owner = assertTrustedRenderer(event, '打开本机文件')
     const sender = event.sender
     let state = pickedFileOwners.get(sender)
@@ -800,7 +989,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       state = tracked
     }
     const generation = state.generation
-    const picked = await fileService.pickFile(owner)
+    const picked = await fileService.pickFile(owner, typeof defaultPath === 'string' ? defaultPath : undefined)
     assertTrustedRenderer(event, '打开本机文件')
     if (!picked || generation !== state.generation) return null
     if (state.files.size >= 2048) throw new Error('已打开过多本机文件，请先关闭不需要的标签')
@@ -823,9 +1012,9 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     assertTrustedRenderer(event, '关闭本机文件')
     if (typeof token === 'string') pickedFileOwners.get(event.sender)?.files.delete(token)
   })
-  ipcMain.handle(IPC.invoke.fsAllowRoot, (_event, root: string) => fileService.allowRoot(root))
-  ipcMain.handle(IPC.invoke.fsReadDir, (_event, dir: string) => fileService.readDirectory(dir))
-  ipcMain.handle(IPC.invoke.fsReadFile, (_event, filePath: string) =>
+  handleTrusted(IPC.invoke.fsAllowRoot, '授权工作区目录', (_event, root: string) => fileService.allowRoot(root))
+  handleTrusted(IPC.invoke.fsReadDir, '读取工作区目录', (_event, dir: string) => fileService.readDirectory(dir))
+  handleTrusted(IPC.invoke.fsReadFile, '读取工作区文件', (_event, filePath: string) =>
     fileService.readFile(filePath)
   )
   ipcMain.handle(IPC.invoke.fsReadExternalFile, async (event, filePath: string) => {
@@ -840,23 +1029,35 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     assertLocalRecovery()
     return result
   })
-  ipcMain.handle(IPC.invoke.fsWriteFile, (_event, filePath: string, content: string) =>
+  ipcMain.handle(IPC.invoke.fsWriteExternalFile, async (event, filePath: string, content: string) => {
+    const assertLocalExternalWrite = (): void => {
+      assertTrustedRenderer(event, '写入本机外部文件')
+      if (getSettings().engineMode === 'remote' || engineHost.getSnapshot().mode === 'remote') {
+        throw new Error('远端引擎不能编辑本机外部文件')
+      }
+    }
+    assertLocalExternalWrite()
+    const result = await fileService.writeExternalFile(filePath, content)
+    assertLocalExternalWrite()
+    return result
+  })
+  handleTrusted(IPC.invoke.fsWriteFile, '写入工作区文件', (_event, filePath: string, content: string) =>
     fileService.writeFile(filePath, content)
   )
-  ipcMain.handle(IPC.invoke.fsCreateFile, (_event, filePath: string) =>
+  handleTrusted(IPC.invoke.fsCreateFile, '创建工作区文件', (_event, filePath: string) =>
     fileService.createFile(filePath)
   )
-  ipcMain.handle(IPC.invoke.fsCreateFolder, (_event, folderPath: string) =>
+  handleTrusted(IPC.invoke.fsCreateFolder, '创建工作区目录', (_event, folderPath: string) =>
     fileService.createFolder(folderPath)
   )
-  ipcMain.handle(IPC.invoke.fsRename, (_event, src: string, dest: string) =>
+  handleTrusted(IPC.invoke.fsRename, '重命名工作区路径', (_event, src: string, dest: string) =>
     fileService.renamePath(src, dest)
   )
-  ipcMain.handle(IPC.invoke.fsCopy, (_event, src: string, dest: string) =>
+  handleTrusted(IPC.invoke.fsCopy, '复制工作区路径', (_event, src: string, dest: string) =>
     fileService.copyPath(src, dest)
   )
-  ipcMain.handle(IPC.invoke.fsTrash, (_event, target: string) => fileService.trashPath(target))
-  ipcMain.handle(IPC.invoke.fsStat, (_event, target: string) => fileService.statPath(target))
+  handleTrusted(IPC.invoke.fsTrash, '删除工作区路径', (_event, target: string) => fileService.trashPath(target))
+  handleTrusted(IPC.invoke.fsStat, '读取工作区路径信息', (_event, target: string) => fileService.statPath(target))
   ipcMain.handle(IPC.invoke.fsReveal, async (event, target: unknown) => {
     const assertLocalWorkbench = (): void => {
       assertTrustedRenderer(event, '在文件资源管理器中显示')
@@ -869,9 +1070,16 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     assertLocalWorkbench()
     shell.showItemInFolder(localPath)
   })
+  ipcMain.handle(IPC.invoke.fsOpenInSystem, async (event, target: unknown) => {
+    assertTrustedRenderer(event, '在系统中打开文件')
+    const localPath = await fileService.resolveSystemOpenTarget(target)
+    assertTrustedRenderer(event, '在系统中打开文件')
+    const openError = await shell.openPath(localPath)
+    if (openError) throw new Error(`在系统中打开失败：${openError}`)
+  })
   const documentWatchers = new Map<number, () => void>()
   const watcherOwners = new Set<number>()
-  ipcMain.handle(IPC.invoke.fsWatchDocuments, (event, paths: string[]) => {
+  handleTrusted(IPC.invoke.fsWatchDocuments, '监听工作区文档变化', (event, paths: string[]) => {
     if (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string')) throw new Error('文件监听路径无效')
     const sender = event.sender
     const dispose = watchDocuments(paths, (changed) => {
@@ -888,8 +1096,8 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       })
     }
   })
-  ipcMain.handle(IPC.invoke.fsListAll, (_event, root: string) => fileService.listAllFiles(root))
-  ipcMain.handle(IPC.invoke.fsCopyIntoWorkspace, (_event, input: CopyIntoWorkspaceInput) =>
+  handleTrusted(IPC.invoke.fsListAll, '列举工作区文件', (_event, root: string) => fileService.listAllFiles(root))
+  handleTrusted(IPC.invoke.fsCopyIntoWorkspace, '复制文件到工作区', (_event, input: CopyIntoWorkspaceInput) =>
     fileService.copyIntoWorkspace(input)
   )
 
@@ -904,14 +1112,19 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       error: error instanceof Error ? error.message : String(error),
       ...repositoryFailureMetadata(error)
     }) as T)
+  /** 所有 Git 通道先校验主窗口来源，再走 guard 错误信封 */
+  const handleGit = <Args extends unknown[], T extends GitResult>(
+    channel: string,
+    handler: (event: IpcMainInvokeEvent, ...args: Args) => Promise<T>
+  ): void => handleTrusted(channel, 'Git 操作', (event, ...args: Args) => guard(() => handler(event, ...args)))
 
-  ipcMain.handle(IPC.invoke.gitInit, (_e, cwd: string) => guard(() => gitService.init(cwd)))
-  ipcMain.handle(IPC.invoke.gitStatus, (_e, cwd: string) => guard(() => gitService.status(cwd)))
-  ipcMain.handle(IPC.invoke.gitLeaseStatus, (_e, cwd: string) => guard(async () => ({success:true,lease:await mainGitLeaseStatus(cwd)})))
-  ipcMain.handle(IPC.invoke.gitRecoverLease, (_e, cwd: string, generation: string) => guard(async () => ({success:true,lease:await recoverMainGitLease(cwd,generation)})))
-  ipcMain.handle(IPC.invoke.gitOutputList, (_e, cwd?: string) => guard(async () => ({ success: true, entries: listGitOutput(cwd) })))
-  ipcMain.handle(IPC.invoke.gitOutputClear, (_e, cwd?: string) => guard(async () => { clearGitOutput(cwd); return { success: true } }))
-  ipcMain.handle(IPC.invoke.gitWatchStart, (e, cwd: string) => guard(async () => {
+  handleGit(IPC.invoke.gitInit, (_e, cwd: string) => gitService.init(cwd))
+  handleGit(IPC.invoke.gitStatus, (_e, cwd: string) => gitService.status(cwd))
+  handleGit(IPC.invoke.gitLeaseStatus, async (_e, cwd: string) => ({ success: true, lease: await mainGitLeaseStatus(cwd) }))
+  handleGit(IPC.invoke.gitRecoverLease, async (_e, cwd: string, generation: string) => ({ success: true, lease: await recoverMainGitLease(cwd, generation) }))
+  handleGit(IPC.invoke.gitOutputList, async (_e, cwd?: string) => ({ success: true, entries: listGitOutput(cwd) }))
+  handleGit(IPC.invoke.gitOutputClear, async (_e, cwd?: string) => { clearGitOutput(cwd); return { success: true } })
+  handleGit(IPC.invoke.gitWatchStart, async (e, cwd: string) => {
     const safeCwd = assertAllowed(cwd)
     const subId = `wc:${e.sender.id}`
     const started = startDotGitWatch(safeCwd, subId, (changedCwd) => {
@@ -919,11 +1132,11 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     })
     if (started) e.sender.once('destroyed', () => stopDotGitWatch(subId))
     return { success: started }
-  }))
-  ipcMain.handle(IPC.invoke.gitWatchStop, (e, cwd?: string) => guard(async () => {
+  })
+  handleGit(IPC.invoke.gitWatchStop, async (e, cwd?: string) => {
     stopDotGitWatch(`wc:${e.sender.id}`, cwd ? assertAllowed(cwd) : undefined)
     return { success: true }
-  }))
+  })
   setGitAskpassPrompter((req) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())
     if (win && !win.isDestroyed()) {
@@ -933,130 +1146,130 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     }
   })
   void ensureGitAskpass()
-  ipcMain.handle(IPC.invoke.gitAskpassReply, (_e, requestId: string, value: string | null) => guard(async () => ({
+  handleGit(IPC.invoke.gitAskpassReply, async (_e, requestId: string, value: string | null) => ({
     success: resolveGitAskpassReply(requestId, value)
-  })))
-  ipcMain.handle(IPC.invoke.gitDiff, (_e, cwd: string, path: string, staged: boolean, base?: 'index' | 'head', includeContent?: boolean) =>
-    guard(() => gitService.diff(cwd, path, staged, base, includeContent))
+  }))
+  handleGit(IPC.invoke.gitDiff, (_e, cwd: string, path: string, staged: boolean, base?: 'index' | 'head', includeContent?: boolean) =>
+    gitService.diff(cwd, path, staged, base, includeContent)
   )
-  ipcMain.handle(IPC.invoke.gitBranchInfo, (_e, cwd: string) => guard(() => gitService.branchInfo(cwd)))
-  ipcMain.handle(IPC.invoke.gitStage, (_e, cwd: string, path: string) => guard(() => gitService.stage(cwd, path)))
-  ipcMain.handle(IPC.invoke.gitUnstage, (_e, cwd: string, path: string) => guard(() => gitService.unstage(cwd, path)))
-  ipcMain.handle(IPC.invoke.gitDiscardFile, (_e, cwd: string, path: string) =>
-    guard(() => gitService.discardFile(cwd, path))
+  handleGit(IPC.invoke.gitBranchInfo, (_e, cwd: string) => gitService.branchInfo(cwd))
+  handleGit(IPC.invoke.gitStage, (_e, cwd: string, path: string) => gitService.stage(cwd, path))
+  handleGit(IPC.invoke.gitUnstage, (_e, cwd: string, path: string) => gitService.unstage(cwd, path))
+  handleGit(IPC.invoke.gitDiscardFile, (_e, cwd: string, path: string) =>
+    gitService.discardFile(cwd, path)
   )
-  ipcMain.handle(IPC.invoke.gitDiscardWorktree, (_e, cwd: string, path: string) =>
-    guard(() => gitService.discardWorktree(cwd, path))
+  handleGit(IPC.invoke.gitDiscardWorktree, (_e, cwd: string, path: string) =>
+    gitService.discardWorktree(cwd, path)
   )
-  ipcMain.handle(IPC.invoke.gitDiscardWorktreeFiles, (_e, cwd: string, paths: string[]) =>
-    guard(() => gitService.discardWorktreeFiles(cwd, paths))
+  handleGit(IPC.invoke.gitDiscardWorktreeFiles, (_e, cwd: string, paths: string[]) =>
+    gitService.discardWorktreeFiles(cwd, paths)
   )
-  ipcMain.handle(IPC.invoke.gitStageFiles, (_e, cwd: string, paths: string[]) =>
-    guard(() => gitService.stageFiles(cwd, paths))
+  handleGit(IPC.invoke.gitStageFiles, (_e, cwd: string, paths: string[]) =>
+    gitService.stageFiles(cwd, paths)
   )
-  ipcMain.handle(IPC.invoke.gitCheckIgnored, (_e, cwd: string, paths: string[]) =>
-    guard(() => gitService.checkIgnored(cwd, paths))
+  handleGit(IPC.invoke.gitCheckIgnored, (_e, cwd: string, paths: string[]) =>
+    gitService.checkIgnored(cwd, paths)
   )
-  ipcMain.handle(IPC.invoke.gitUnstageFiles, (_e, cwd: string, paths: string[]) =>
-    guard(() => gitService.unstageFiles(cwd, paths))
+  handleGit(IPC.invoke.gitUnstageFiles, (_e, cwd: string, paths: string[]) =>
+    gitService.unstageFiles(cwd, paths)
   )
-  ipcMain.handle(IPC.invoke.gitDiscardFiles, (_e, cwd: string, paths: string[]) =>
-    guard(() => gitService.discardFiles(cwd, paths))
+  handleGit(IPC.invoke.gitDiscardFiles, (_e, cwd: string, paths: string[]) =>
+    gitService.discardFiles(cwd, paths)
   )
-  ipcMain.handle(IPC.invoke.gitHeadFile, (_e, cwd: string, path: string) =>
-    guard(() => gitService.headFile(cwd, path))
+  handleGit(IPC.invoke.gitHeadFile, (_e, cwd: string, path: string) =>
+    gitService.headFile(cwd, path)
   )
-  ipcMain.handle(IPC.invoke.gitFetch, (_e, cwd: string) => guard(() => gitService.fetchRemote(cwd)))
-  ipcMain.handle(IPC.invoke.gitPull, (_e, cwd: string) => guard(() => gitService.pull(cwd)))
-  ipcMain.handle(IPC.invoke.gitPush, (_e, cwd: string) => guard(() => gitService.push(cwd)))
-  ipcMain.handle(IPC.invoke.gitDivergence, (_e, cwd: string) => guard(() => gitService.divergence(cwd)))
-  ipcMain.handle(IPC.invoke.gitPullMerge, (_e, cwd: string, remember: boolean) =>
-    guard(() => gitService.pullMerge(cwd, remember))
+  handleGit(IPC.invoke.gitFetch, (_e, cwd: string) => gitService.fetchRemote(cwd))
+  handleGit(IPC.invoke.gitPull, (_e, cwd: string) => gitService.pull(cwd))
+  handleGit(IPC.invoke.gitPush, (_e, cwd: string) => gitService.push(cwd))
+  handleGit(IPC.invoke.gitDivergence, (_e, cwd: string) => gitService.divergence(cwd))
+  handleGit(IPC.invoke.gitPullMerge, (_e, cwd: string, remember: boolean) =>
+    gitService.pullMerge(cwd, remember)
   )
-  ipcMain.handle(IPC.invoke.gitPullRebaseChoice, (_e, cwd: string, remember: boolean) =>
-    guard(() => gitService.pullRebaseWithChoice(cwd, remember))
+  handleGit(IPC.invoke.gitPullRebaseChoice, (_e, cwd: string, remember: boolean) =>
+    gitService.pullRebaseWithChoice(cwd, remember)
   )
-  ipcMain.handle(IPC.invoke.gitAddSshKey, (_e, passphrase: string) => guard(() => addSshKeyToAgent(passphrase)))
-  ipcMain.handle(IPC.invoke.gitBranches, (_e, cwd: string) => guard(() => gitService.listBranches(cwd)))
-  ipcMain.handle(IPC.invoke.gitCheckout, (_e, cwd: string, branch: string) =>
-    guard(() => gitService.checkout(cwd, branch))
+  handleGit(IPC.invoke.gitAddSshKey, (_e, passphrase: string) => addSshKeyToAgent(passphrase))
+  handleGit(IPC.invoke.gitBranches, (_e, cwd: string) => gitService.listBranches(cwd))
+  handleGit(IPC.invoke.gitCheckout, (_e, cwd: string, branch: string) =>
+    gitService.checkout(cwd, branch)
   )
-  ipcMain.handle(IPC.invoke.gitCreateBranch, (_e, cwd: string, name: string, startPoint?: string) =>
-    guard(() => gitService.createBranch(cwd, name, startPoint))
+  handleGit(IPC.invoke.gitCreateBranch, (_e, cwd: string, name: string, startPoint?: string) =>
+    gitService.createBranch(cwd, name, startPoint)
   )
-  ipcMain.handle(IPC.invoke.gitDiscardHunk, (_e, cwd: string, path: string, hunkId: string) =>
-    guard(() => gitService.discardHunk(cwd, path, hunkId))
+  handleGit(IPC.invoke.gitDiscardHunk, (_e, cwd: string, path: string, hunkId: string) =>
+    gitService.discardHunk(cwd, path, hunkId)
   )
-  ipcMain.handle(IPC.invoke.gitCommit, (_e, cwd: string, message: string) =>
-    guard(() => gitService.commit(cwd, message))
+  handleGit(IPC.invoke.gitCommit, (_e, cwd: string, message: string) =>
+    gitService.commit(cwd, message)
   )
-  ipcMain.handle(IPC.invoke.gitStageAllAndCommit, (_e, cwd: string, message: string) =>
-    guard(() => gitService.stageAllAndCommit(cwd, message))
+  handleGit(IPC.invoke.gitStageAllAndCommit, (_e, cwd: string, message: string) =>
+    gitService.stageAllAndCommit(cwd, message)
   )
-  ipcMain.handle(IPC.invoke.gitHeadFileContent, (_e, cwd: string, path: string) =>
-    guard(() => gitService.getHeadFile(cwd, path))
+  handleGit(IPC.invoke.gitHeadFileContent, (_e, cwd: string, path: string) =>
+    gitService.getHeadFile(cwd, path)
   )
-  ipcMain.handle(IPC.invoke.gitAppendGitignore, (_e, cwd: string, path: string) =>
-    guard(() => gitService.appendGitignore(cwd, path))
+  handleGit(IPC.invoke.gitAppendGitignore, (_e, cwd: string, path: string) =>
+    gitService.appendGitignore(cwd, path)
   )
-  ipcMain.handle(IPC.invoke.gitSuggestMessage, (_e, cwd: string) =>
-    guard(() => gitService.suggestCommitMessage(cwd))
+  handleGit(IPC.invoke.gitSuggestMessage, (_e, cwd: string) =>
+    gitService.suggestCommitMessage(cwd)
   )
-  ipcMain.handle(IPC.invoke.gitCommitAmend, (_e, cwd: string) => guard(() => gitService.commitAmend(cwd)))
-  ipcMain.handle(IPC.invoke.gitCommitAmendMessage, (_e, cwd: string, message: string) =>
-    guard(() => gitService.commitAmendWithMessage(cwd, message))
+  handleGit(IPC.invoke.gitCommitAmend, (_e, cwd: string) => gitService.commitAmend(cwd))
+  handleGit(IPC.invoke.gitCommitAmendMessage, (_e, cwd: string, message: string) =>
+    gitService.commitAmendWithMessage(cwd, message)
   )
-  ipcMain.handle(IPC.invoke.gitUndoCommit, (_e, cwd: string) => guard(() => gitService.undoCommit(cwd)))
-  ipcMain.handle(IPC.invoke.gitCommitEmpty, (_e, cwd: string, message: string) =>
-    guard(() => gitService.commitEmpty(cwd, message))
+  handleGit(IPC.invoke.gitUndoCommit, (_e, cwd: string) => gitService.undoCommit(cwd))
+  handleGit(IPC.invoke.gitCommitEmpty, (_e, cwd: string, message: string) =>
+    gitService.commitEmpty(cwd, message)
   )
-  ipcMain.handle(IPC.invoke.gitSync, (_e, cwd: string) => guard(() => gitService.sync(cwd)))
-  ipcMain.handle(IPC.invoke.gitPullRebase, (_e, cwd: string) => guard(() => gitService.pullRebase(cwd)))
-  ipcMain.handle(IPC.invoke.gitPushForce, (_e, cwd: string) => guard(() => gitService.pushForce(cwd)))
-  ipcMain.handle(IPC.invoke.gitPushTags, (_e, cwd: string) => guard(() => gitService.pushTags(cwd)))
-  ipcMain.handle(IPC.invoke.gitPushTag, (_e, cwd: string, name: string) => guard(() => gitService.pushTag(cwd, name)))
-  ipcMain.handle(IPC.invoke.gitPullFrom, (_e, cwd: string, remote: string, branch: string) =>
-    guard(() => gitService.pullFrom(cwd, remote, branch))
+  handleGit(IPC.invoke.gitSync, (_e, cwd: string) => gitService.sync(cwd))
+  handleGit(IPC.invoke.gitPullRebase, (_e, cwd: string) => gitService.pullRebase(cwd))
+  handleGit(IPC.invoke.gitPushForce, (_e, cwd: string) => gitService.pushForce(cwd))
+  handleGit(IPC.invoke.gitPushTags, (_e, cwd: string) => gitService.pushTags(cwd))
+  handleGit(IPC.invoke.gitPushTag, (_e, cwd: string, name: string) => gitService.pushTag(cwd, name))
+  handleGit(IPC.invoke.gitPullFrom, (_e, cwd: string, remote: string, branch: string) =>
+    gitService.pullFrom(cwd, remote, branch)
   )
-  ipcMain.handle(IPC.invoke.gitPushTo, (_e, cwd: string, remote: string, branch?: string) =>
-    guard(() => gitService.pushTo(cwd, remote, branch))
+  handleGit(IPC.invoke.gitPushTo, (_e, cwd: string, remote: string, branch?: string) =>
+    gitService.pushTo(cwd, remote, branch)
   )
-  ipcMain.handle(IPC.invoke.gitRemoteBranches, (_e, cwd: string) =>
-    guard(() => gitService.listRemoteBranches(cwd))
+  handleGit(IPC.invoke.gitRemoteBranches, (_e, cwd: string) =>
+    gitService.listRemoteBranches(cwd)
   )
-  ipcMain.handle(IPC.invoke.gitDeleteRemoteBranch, (_e, cwd: string, remote: string, branch: string) =>
-    guard(() => gitService.deleteRemoteBranch(cwd, remote, branch))
+  handleGit(IPC.invoke.gitDeleteRemoteBranch, (_e, cwd: string, remote: string, branch: string) =>
+    gitService.deleteRemoteBranch(cwd, remote, branch)
   )
-  ipcMain.handle(IPC.invoke.gitDeleteRemoteTag, (_e, cwd: string, name: string, remote?: string) =>
-    guard(() => gitService.deleteRemoteTag(cwd, name, remote))
+  handleGit(IPC.invoke.gitDeleteRemoteTag, (_e, cwd: string, name: string, remote?: string) =>
+    gitService.deleteRemoteTag(cwd, name, remote)
   )
-  ipcMain.handle(IPC.invoke.gitDeleteBranch, (_e, cwd: string, name: string, force?: boolean) =>
-    guard(() => gitService.deleteBranch(cwd, name, force))
+  handleGit(IPC.invoke.gitDeleteBranch, (_e, cwd: string, name: string, force?: boolean) =>
+    gitService.deleteBranch(cwd, name, force)
   )
-  ipcMain.handle(IPC.invoke.gitRenameBranch, (_e, cwd: string, oldName: string, newName: string) =>
-    guard(() => gitService.renameBranch(cwd, oldName, newName))
+  handleGit(IPC.invoke.gitRenameBranch, (_e, cwd: string, oldName: string, newName: string) =>
+    gitService.renameBranch(cwd, oldName, newName)
   )
-  ipcMain.handle(IPC.invoke.gitPublishBranch, (_e, cwd: string) => guard(() => gitService.publishBranch(cwd)))
-  ipcMain.handle(IPC.invoke.gitMerge, (_e, cwd: string, ref: string) => guard(() => gitService.merge(cwd, ref)))
-  ipcMain.handle(IPC.invoke.gitMergeAbort, (_e, cwd: string) => guard(() => gitService.mergeAbort(cwd)))
-  ipcMain.handle(IPC.invoke.gitRebase, (_e, cwd: string, ref: string) => guard(() => gitService.rebase(cwd, ref)))
-  ipcMain.handle(IPC.invoke.gitRebaseAbort, (_e, cwd: string) => guard(() => gitService.rebaseAbort(cwd)))
-  ipcMain.handle(IPC.invoke.gitCherryPick, (_e, cwd: string, hash: string) =>
-    guard(() => gitService.cherryPick(cwd, hash))
+  handleGit(IPC.invoke.gitPublishBranch, (_e, cwd: string) => gitService.publishBranch(cwd))
+  handleGit(IPC.invoke.gitMerge, (_e, cwd: string, ref: string) => gitService.merge(cwd, ref))
+  handleGit(IPC.invoke.gitMergeAbort, (_e, cwd: string) => gitService.mergeAbort(cwd))
+  handleGit(IPC.invoke.gitRebase, (_e, cwd: string, ref: string) => gitService.rebase(cwd, ref))
+  handleGit(IPC.invoke.gitRebaseAbort, (_e, cwd: string) => gitService.rebaseAbort(cwd))
+  handleGit(IPC.invoke.gitCherryPick, (_e, cwd: string, hash: string) =>
+    gitService.cherryPick(cwd, hash)
   )
-  ipcMain.handle(IPC.invoke.gitCherryPickAbort, (_e, cwd: string) => guard(() => gitService.cherryPickAbort(cwd)))
-  ipcMain.handle(IPC.invoke.gitRevertCommit, (_e, cwd: string, hash: string) =>
-    guard(() => gitService.revertCommit(cwd, hash))
+  handleGit(IPC.invoke.gitCherryPickAbort, (_e, cwd: string) => gitService.cherryPickAbort(cwd))
+  handleGit(IPC.invoke.gitRevertCommit, (_e, cwd: string, hash: string) =>
+    gitService.revertCommit(cwd, hash)
   )
-  ipcMain.handle(IPC.invoke.gitRemotes, (_e, cwd: string) => guard(() => gitService.listRemotes(cwd)))
-  ipcMain.handle(IPC.invoke.gitAddRemote, (_e, cwd: string, name: string, url: string) =>
-    guard(() => gitService.addRemote(cwd, name, url))
+  handleGit(IPC.invoke.gitRemotes, (_e, cwd: string) => gitService.listRemotes(cwd))
+  handleGit(IPC.invoke.gitAddRemote, (_e, cwd: string, name: string, url: string) =>
+    gitService.addRemote(cwd, name, url)
   )
-  ipcMain.handle(IPC.invoke.gitRemoveRemote, (_e, cwd: string, name: string) =>
-    guard(() => gitService.removeRemote(cwd, name))
+  handleGit(IPC.invoke.gitRemoveRemote, (_e, cwd: string, name: string) =>
+    gitService.removeRemote(cwd, name)
   )
   // 克隆：invoke 挂起至结束，期间进度经 event.sender 定向推回发起窗口
-  ipcMain.handle(IPC.invoke.gitClone, (event, options: GitCloneOptions) =>
+  handleTrusted(IPC.invoke.gitClone, 'Git 克隆', (event, options: GitCloneOptions) =>
     cloneRepository(options, (payload) => {
       if (!event.sender.isDestroyed()) {
         try {
@@ -1067,72 +1280,114 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       }
     })
   )
-  ipcMain.handle(IPC.invoke.gitCloneCancel, (_e, cloneId: string) => cancelClone(cloneId))
-  ipcMain.handle(IPC.invoke.gitStashList, (_e, cwd: string) => guard(() => gitService.listStashes(cwd)))
-  ipcMain.handle(IPC.invoke.gitStashPush, (_e, cwd: string, message?: string, includeUntracked?: boolean) =>
-    guard(() => gitService.stashPush(cwd, message, includeUntracked))
+  handleTrusted(IPC.invoke.gitCloneCancel, '取消 Git 克隆', (_e, cloneId: string) => cancelClone(cloneId))
+  handleGit(IPC.invoke.gitStashList, (_e, cwd: string) => gitService.listStashes(cwd))
+  handleGit(IPC.invoke.gitStashPush, (_e, cwd: string, message?: string, includeUntracked?: boolean) =>
+    gitService.stashPush(cwd, message, includeUntracked)
   )
-  ipcMain.handle(IPC.invoke.gitStashPushStaged, (_e, cwd: string, message?: string) =>
-    guard(() => gitService.stashPushStaged(cwd, message))
+  handleGit(IPC.invoke.gitStashPushStaged, (_e, cwd: string, message?: string) =>
+    gitService.stashPushStaged(cwd, message)
   )
-  ipcMain.handle(IPC.invoke.gitStashPop, (_e, cwd: string, index?: number) =>
-    guard(() => gitService.stashPop(cwd, index))
+  handleGit(IPC.invoke.gitStashPop, (_e, cwd: string, index?: number) =>
+    gitService.stashPop(cwd, index)
   )
-  ipcMain.handle(IPC.invoke.gitStashApply, (_e, cwd: string, index?: number) =>
-    guard(() => gitService.stashApply(cwd, index))
+  handleGit(IPC.invoke.gitStashApply, (_e, cwd: string, index?: number) =>
+    gitService.stashApply(cwd, index)
   )
-  ipcMain.handle(IPC.invoke.gitStashDrop, (_e, cwd: string, index: number) =>
-    guard(() => gitService.stashDrop(cwd, index))
+  handleGit(IPC.invoke.gitStashDrop, (_e, cwd: string, index: number) =>
+    gitService.stashDrop(cwd, index)
   )
-  ipcMain.handle(IPC.invoke.gitStashDropBatch, (_e, cwd: string, indexes: number[]) =>
-    guard(() => gitService.stashDropBatch(cwd, indexes))
+  handleGit(IPC.invoke.gitStashDropBatch, (_e, cwd: string, indexes: number[]) =>
+    gitService.stashDropBatch(cwd, indexes)
   )
-  ipcMain.handle(IPC.invoke.gitStashClear, (_e, cwd: string) => guard(() => gitService.stashClear(cwd)))
-  ipcMain.handle(IPC.invoke.gitStashShow, (_e, cwd: string, index: number) =>
-    guard(() => gitService.stashShow(cwd, index))
+  handleGit(IPC.invoke.gitStashClear, (_e, cwd: string) => gitService.stashClear(cwd))
+  handleGit(IPC.invoke.gitStashShow, (_e, cwd: string, index: number) =>
+    gitService.stashShow(cwd, index)
   )
-  ipcMain.handle(IPC.invoke.gitStashShowFiles, (_e, cwd: string, index: number) =>
-    guard(() => gitService.stashShowFiles(cwd, index))
+  handleGit(IPC.invoke.gitStashShowFiles, (_e, cwd: string, index: number) =>
+    gitService.stashShowFiles(cwd, index)
   )
-  ipcMain.handle(IPC.invoke.gitTags, (_e, cwd: string) => guard(() => gitService.listTags(cwd)))
-  ipcMain.handle(IPC.invoke.gitCreateTag, (_e, cwd: string, name: string, message?: string) =>
-    guard(() => gitService.createTag(cwd, name, message))
+  handleGit(IPC.invoke.gitTags, (_e, cwd: string) => gitService.listTags(cwd))
+  handleGit(IPC.invoke.gitCreateTag, (_e, cwd: string, name: string, message?: string) =>
+    gitService.createTag(cwd, name, message)
   )
-  ipcMain.handle(IPC.invoke.gitDeleteTag, (_e, cwd: string, name: string) =>
-    guard(() => gitService.deleteTag(cwd, name))
+  handleGit(IPC.invoke.gitDeleteTag, (_e, cwd: string, name: string) =>
+    gitService.deleteTag(cwd, name)
   )
-  ipcMain.handle(IPC.invoke.gitLog, (_e, cwd: string, limit?: number, skip?: number, query?: GitLogQuery) =>
-    guard(() => gitService.log(cwd, limit, skip, query))
+  handleGit(IPC.invoke.gitLog, (_e, cwd: string, limit?: number, skip?: number, query?: GitLogQuery) =>
+    gitService.log(cwd, limit, skip, query)
   )
-  ipcMain.handle(IPC.invoke.gitIncoming, (_e, cwd: string, limit?: number) =>
-    guard(() => gitService.incomingLog(cwd, limit))
+  handleGit(IPC.invoke.gitIncoming, (_e, cwd: string, limit?: number) =>
+    gitService.incomingLog(cwd, limit)
   )
-  ipcMain.handle(IPC.invoke.gitCommitShow, (_e, cwd: string, hash: string) =>
-    guard(() => gitService.commitShow(cwd, hash))
+  handleGit(IPC.invoke.gitCommitShow, (_e, cwd: string, hash: string) =>
+    gitService.commitShow(cwd, hash)
   )
-  ipcMain.handle(IPC.invoke.gitShowCommitFile, (_e, cwd: string, hash: string, path: string) =>
-    guard(() => gitService.showCommitFile(cwd, hash, path))
+  handleGit(IPC.invoke.gitShowCommitFile, (_e, cwd: string, hash: string, path: string) =>
+    gitService.showCommitFile(cwd, hash, path)
   )
-  ipcMain.handle(IPC.invoke.gitFileHistory, (_e, cwd: string, path: string, limit?: number, cursor?: string) =>
-    guard(() => gitService.fileHistory(cwd, path, limit, cursor))
+  handleGit(IPC.invoke.gitFileHistory, (_e, cwd: string, path: string, limit?: number, cursor?: string) =>
+    gitService.fileHistory(cwd, path, limit, cursor)
   )
-  ipcMain.handle(IPC.invoke.gitBlame, (_e, cwd: string, path: string) => guard(() => gitService.blame(cwd, path)))
-  ipcMain.handle(IPC.invoke.gitUserName, (_e, cwd: string) => guard(() => gitService.getUserName(cwd)))
-  ipcMain.handle(IPC.invoke.gitListAuthors, (_e, cwd: string) => guard(() => gitService.listAuthors(cwd)))
-  ipcMain.handle(IPC.invoke.gitConflictAuthors, (_e, cwd: string, path: string, incomingRef?: string) =>
-    guard(() => gitService.conflictAuthors(cwd, path, incomingRef))
+  handleGit(IPC.invoke.gitBlame, (_e, cwd: string, path: string) => gitService.blame(cwd, path))
+  handleGit(IPC.invoke.gitUserName, (_e, cwd: string) => gitService.getUserName(cwd))
+  handleGit(IPC.invoke.gitListAuthors, (_e, cwd: string) => gitService.listAuthors(cwd))
+  handleGit(IPC.invoke.gitConflictAuthors, (_e, cwd: string, path: string, incomingRef?: string) =>
+    gitService.conflictAuthors(cwd, path, incomingRef)
   )
+  handleGit(IPC.invoke.gitWorktreeList, (_e, cwd: string) => gitService.listWorktrees(cwd))
+  handleGit(IPC.invoke.gitWorktreeAdd, (_e, cwd: string, options: GitWorktreeAddOptions) =>
+    gitService.addWorktree(cwd, options)
+  )
+  handleGit(
+    IPC.invoke.gitWorktreeRemove,
+    (_e, cwd: string, worktreePath: string, options?: GitWorktreeRemoveOptions) =>
+      gitService.removeWorktree(cwd, worktreePath, options)
+  )
+  handleGit(IPC.invoke.gitWorktreeLock, (_e, cwd: string, worktreePath: string, reason?: string) =>
+    gitService.lockWorktree(cwd, worktreePath, reason)
+  )
+  handleGit(IPC.invoke.gitWorktreeUnlock, (_e, cwd: string, worktreePath: string) =>
+    gitService.unlockWorktree(cwd, worktreePath)
+  )
+  handleGit(IPC.invoke.gitWorktreePrune, (_e, cwd: string) => gitService.pruneWorktrees(cwd))
 
   // ── 全局搜索 ──
   // 排除表由渲染层随选项一起传来（主进程不读设置，保持无状态）：
   // 渲染层手上有最新的 settings，改完设置立刻生效，无需等主进程缓存刷新。
-  ipcMain.handle(
+  handleTrusted(
     IPC.invoke.searchQuery,
-    (_event, root: string, query: string, options?: SearchOptions, excludes?: FilesExclude) =>
-      searchWorkspace(root, query, options, excludes)
+    '工作区全局搜索',
+    async (_event, root: string, query: string, options?: SearchOptions, excludes?: FilesExclude) => {
+      const safeRoot = fileService.assertAllowed(root)
+      const resolvedOptions: SearchOptions = options ?? {
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+        include: '',
+        exclude: ''
+      }
+      const resolvedExcludes: FilesExclude = excludes ?? {}
+      const utilityPromise = backgroundUtilitySupervisor.searchWorkspace(
+        safeRoot,
+        query,
+        resolvedOptions,
+        resolvedExcludes,
+        resolveSearchToolsForUtility()
+      )
+      if (utilityPromise) {
+        try {
+          return await utilityPromise
+        } catch {
+          // Transparently fall back to main-process search if utility exited or timed out.
+        }
+      }
+      return searchWorkspace(safeRoot, query, resolvedOptions, resolvedExcludes)
+    }
   )
-  ipcMain.handle(
+  handleTrusted(
     IPC.invoke.searchReplace,
+    '工作区全局替换',
     (
       _event,
       root: string,
@@ -1142,21 +1397,41 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       excludes?: FilesExclude
     ) => replaceWorkspace(root, query, options, replaceText, excludes)
   )
-  ipcMain.handle(
+  handleTrusted(
     IPC.invoke.searchReplacePreview,
-    (
+    '工作区替换预览',
+    async (
       _event,
       root: string,
       query: string,
       options: SearchOptions,
       replaceText: string,
       excludes?: FilesExclude
-    ) => previewReplaceWorkspace(root, query, options, replaceText, excludes)
+    ) => {
+      const safeRoot = fileService.assertAllowed(root)
+      const resolvedExcludes: FilesExclude = excludes ?? {}
+      const utilityPromise = backgroundUtilitySupervisor.previewReplaceWorkspace(
+        safeRoot,
+        query,
+        options,
+        replaceText,
+        resolvedExcludes,
+        resolveSearchToolsForUtility()
+      )
+      if (utilityPromise) {
+        try {
+          return await utilityPromise
+        } catch {
+          // Transparently fall back to main-process preview if utility exited or timed out.
+        }
+      }
+      return previewReplaceWorkspace(safeRoot, query, options, replaceText, resolvedExcludes)
+    }
   )
 
   // ── 终端（node-pty，多实例按 id 路由）──
   // 数据回发绑定到发起窗口：单窗口应用下等价于全局广播，但语义上更准确。
-  ipcMain.handle(IPC.invoke.terminalCreate, async (event, input: TerminalCreateInput) => {
+  handleTrusted(IPC.invoke.terminalCreate, '创建终端', async (event, input: TerminalCreateInput) => {
     const sender = event.sender
     if (engineHost.getSnapshot().mode === 'remote') {
       await engineHost.prepareRequestHeaders()
@@ -1175,19 +1450,19 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       }
     )
   })
-  ipcMain.handle(IPC.invoke.terminalWrite, (_event, id: string, data: string) => {
+  handleTrusted(IPC.invoke.terminalWrite, '写入终端', (_event, id: string, data: string) => {
     if (remoteTerminalService.owns(id)) return remoteTerminalService.write(id, data)
     return writeTerminal(id, data)
   })
-  ipcMain.handle(IPC.invoke.terminalResize, (_event, id: string, cols: number, rows: number) => {
+  handleTrusted(IPC.invoke.terminalResize, '调整终端尺寸', (_event, id: string, cols: number, rows: number) => {
     if (remoteTerminalService.owns(id)) return remoteTerminalService.resize(id, cols, rows)
     return resizeTerminal(id, cols, rows)
   })
-  ipcMain.handle(IPC.invoke.terminalDispose, (_event, id: string) => {
+  handleTrusted(IPC.invoke.terminalDispose, '关闭终端', (_event, id: string) => {
     if (remoteTerminalService.owns(id)) return remoteTerminalService.dispose(id)
     return disposeTerminal(id)
   })
-  ipcMain.handle(IPC.invoke.terminalReconnect, async (_event, id: string) => {
+  handleTrusted(IPC.invoke.terminalReconnect, '重连终端', async (_event, id: string) => {
     if (!remoteTerminalService.owns(id)) throw new Error('此终端无法恢复连接，请重新启动终端')
     await engineHost.prepareRequestHeaders()
     return remoteTerminalService.reconnect(id)
@@ -1197,7 +1472,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   // 与引擎 SSE 同款双向长连接：渲染进程发 JSON-RPC 经 lsp:send 进 stdin，
   // stdout 解帧后经 lsp:message 广播回来。LSP 只有一个服务器进程，
   // 无需 streamId 路由 —— 所有窗口共享同一份诊断。
-  ipcMain.handle(IPC.invoke.lspStart, (_event, input: LspStartInput) => {
+  handleTrusted(IPC.invoke.lspStart, '启动语言服务', (_event, input: LspStartInput) => {
     try {
       // Dev uses the installed dependency. Packaged builds ship typescript-language-server
       // under resources/toolchains (or fall back to the runtime's node_modules for legacy installs).
@@ -1229,11 +1504,11 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
-  ipcMain.handle(IPC.invoke.lspStop, () => {
+  handleTrusted(IPC.invoke.lspStop, '停止语言服务', () => {
     lspServer.stopLsp()
     return { ok: true }
   })
-  ipcMain.handle(IPC.invoke.lspSend, (_event, message: LspMessage) => {
+  handleTrusted(IPC.invoke.lspSend, '发送语言服务消息', (_event, message: LspMessage) => {
     return { ok: lspServer.sendToLsp(message) }
   })
 }

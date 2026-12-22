@@ -141,6 +141,21 @@
 .mcp-server-menu__actions .is-danger { color: var(--danger-fg); }
 .mcp-server-menu__actions button:disabled { opacity: 0.45; cursor: default; }
 .mcp-server__tools { padding: 0 16px 12px 60px; }
+.mcp-server__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--fg);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+.mcp-server__badge--cap {
+  border-color: var(--border-strong);
+  color: var(--accent);
+}
 .mcp-server__tools > summary {
   display: flex;
   align-items: center;

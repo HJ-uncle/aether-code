@@ -476,7 +476,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
             ) : (
               <>
                 {groups.length} 个文件 {search.hits.length} 处命中
-                {!embedded && search.strategy === 'scan' ? '（非 git 仓库，遍历搜索）' : ''}
+                {!embedded && search.strategy === 'scan' ? '（遍历搜索）' : ''}
                 {search.truncated ? '，结果已达上限' : ''}
               </>
             )}

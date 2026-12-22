@@ -1,7 +1,7 @@
 import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { BROWSER_IPC, type BrowserConnectInput, type BrowserFileOpenOptions } from '../shared/browser-api'
-import type { BrowserAction, BrowserBoundsInput, BrowserContext, BrowserCreateInput, BrowserReadKind, BrowserSettings, BrowserSurfaceOwner } from '../shared/browser'
+import type { BrowserAction, BrowserBoundsInput, BrowserContext, BrowserCreateInput, BrowserExternalChannel, BrowserReadKind, BrowserSettings, BrowserSurfaceOwner } from '../shared/browser'
 import type { BrowserNetworkQuery, BrowserNetworkDetailOptions } from '../shared/browser-network'
 import { BrowserService } from './browser/service'
 import { BrowserEngineBridge, browserEngineId } from './browser-bridge'
@@ -72,7 +72,8 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
   }
   const handler = async (event: IpcMainInvokeEvent, method: string, ...args: unknown[]): Promise<unknown> => {
     try {
-      if (window.isDestroyed() || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
+      const owner = assertTrustedRenderer(event, '浏览器操作')
+      if (window.isDestroyed() || owner.id !== window.id) {
         throw new Error('浏览器操作只能从 Aether 工作台发起')
       }
       let value: unknown
@@ -185,6 +186,20 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
         case 'connect': value = await bridge.connect(args[0] as BrowserConnectInput); break
         case 'disconnect': bridge.disconnect(); break
         case 'getConnection': value = bridge.getState(); break
+        case 'externalStatus': value = await service.externalStatus(); break
+        case 'externalTestConnection':
+          value = await service.externalTestConnection(
+            args[0] as Partial<Pick<BrowserSettings, 'connectionMode' | 'externalChannel' | 'cdpUrl'>> | undefined
+          ); break
+        case 'externalLaunchLoginWindow':
+          value = await service.externalLaunchLoginWindow(
+            args[0] as { channel?: BrowserExternalChannel; url?: string } | undefined
+          ); break
+        case 'externalDisconnect': value = await service.externalDisconnect(); break
+        case 'externalLaunchCommand':
+          value = service.externalLaunchCommand(
+            args[0] as { channel?: BrowserExternalChannel; cdpUrl?: string } | undefined
+          ); break
         default: throw new Error('不支持的浏览器操作')
       }
       return { ok: true, value }

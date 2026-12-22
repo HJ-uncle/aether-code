@@ -84,6 +84,42 @@ export function registerBrowserContribution(): () => void {
       category: '功能 / 浏览器',
       scope: 'user',
       keywords: ['ai', '测试', 'browser', '浏览器']
+    },
+    {
+      key: 'browser.connectionMode',
+      label: '连接模式与外部登录态',
+      description: '选择内置浏览器、独立持久化外部 Chrome/Edge 登录目录或外部 CDP 回环地址。',
+      section: 'browser',
+      category: '功能 / 浏览器',
+      scope: 'user',
+      keywords: ['chrome', 'edge', 'cdp', '外部浏览器', '登录态', '连接模式', 'persistent-profile', 'external']
+    },
+    {
+      key: 'browser.externalChannel',
+      label: '外部浏览器通道',
+      description: '选择自动探测、Google Chrome 或 Microsoft Edge。',
+      section: 'browser',
+      category: '功能 / 浏览器',
+      scope: 'user',
+      keywords: ['chrome', 'edge', 'msedge', '浏览器通道', '外部浏览器']
+    },
+    {
+      key: 'browser.cdpUrl',
+      label: '外部 CDP 回环地址',
+      description: '高级模式下连接本机回环远程调试端口（仅允许 127.0.0.1 / localhost / [::1]）。',
+      section: 'browser',
+      category: '功能 / 浏览器',
+      scope: 'user',
+      keywords: ['cdp', '9222', '127.0.0.1', 'chrome 136', '远程调试', '启动命令']
+    },
+    {
+      key: 'browser.externalAutoAttachExistingTabs',
+      label: '允许接管外部已有网页标签',
+      description: '默认关闭，仅操作 Aether 新建的标签页；开启后允许访问外部浏览器中已打开的 HTTP/HTTPS 网页。',
+      section: 'browser',
+      category: '功能 / 浏览器',
+      scope: 'user',
+      keywords: ['标签', '隐私', '接管', '已有标签', '外部浏览器']
     }
   ])
   void initializeBrowser()

@@ -30,6 +30,11 @@ export interface StartProcessOptions {
   dataDir?: string
   /** 额外环境变量（优先级高于 process.env） */
   env?: Record<string, string>
+  /** 本地双向 JSON-RPC 控制面凭据（仅本地嵌入式模式注入） */
+  rpc?: {
+    pipePath: string
+    token: string
+  }
   /** Private control pipe for a desktop-owned engine. */
   adminWindowIpc?: boolean
   /** 子进程意外退出回调 */
@@ -103,6 +108,7 @@ export function startProcess(opts: StartProcessOptions): ProcessHandle {
     FORCE_COLOR: '0',
     NO_COLOR: '1',
     ...(opts.dataDir ? { DATA_DIR: opts.dataDir } : {}),
+    ...(opts.rpc ? { AETHER_RPC_PIPE: opts.rpc.pipePath, AETHER_RPC_TOKEN: opts.rpc.token } : {}),
     ...skillsRootEnv,
     ...callerEnv
   }

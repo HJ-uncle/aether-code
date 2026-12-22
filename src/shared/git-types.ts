@@ -464,3 +464,51 @@ export interface GitOutputEntry {
 export interface GitOutputListResult extends GitResult {
   entries?: GitOutputEntry[]
 }
+
+/** 单个 Git worktree 记录（git worktree list --porcelain） */
+export interface GitWorktreeInfo {
+  /** 工作树绝对路径 */
+  path: string
+  /** 当前 HEAD commit SHA（bare 或无提交仓库可能为空） */
+  head: string
+  /** 检出的本地分支短名（如 main）；detached / bare 时为空 */
+  branch?: string
+  /** 原始引用名（如 refs/heads/main） */
+  branchRef?: string
+  detached: boolean
+  bare: boolean
+  /** 主工作树（git worktree list 第一项） */
+  isMain: boolean
+  /** 是否对应当前打开的工作区 */
+  isCurrent: boolean
+  locked: boolean
+  lockReason?: string
+  prunable: boolean
+  pruneReason?: string
+}
+
+export interface GitWorktreeListResult extends GitResult {
+  worktrees?: GitWorktreeInfo[]
+}
+
+export interface GitWorktreeAddOptions {
+  /** 目标目录绝对路径；省略时自动在主仓兄弟 .worktrees/ 下推导 */
+  path?: string
+  /** 检出的已有分支名，或配合 createBranch 创建的新分支名 */
+  branch?: string
+  /** 创建新分支时的起点（默认 HEAD） */
+  startPoint?: string
+  /** true 时使用 -b 创建新分支 */
+  createBranch?: boolean
+  /** true 时使用 --detach 分离头指针检出 */
+  detach?: boolean
+}
+
+export interface GitWorktreeAddResult extends GitResult {
+  worktree?: GitWorktreeInfo
+  path?: string
+}
+
+export interface GitWorktreeRemoveOptions {
+  force?: boolean
+}

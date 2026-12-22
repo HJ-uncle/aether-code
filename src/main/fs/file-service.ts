@@ -12,7 +12,7 @@ import { shell, dialog, type BrowserWindow, type OpenDialogOptions } from 'elect
 import fsp, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { constants, existsSync, realpathSync } from 'node:fs'
+import { constants, existsSync, realpathSync, statSync } from 'node:fs'
 import { createGitignoreMatcher, markGitignored } from './gitignore-matcher'
 import { ATTACHMENTS_DIRECTORY } from '../../shared/attachments'
 import { warmLocalImageThumbnail } from '../image-thumbnail'
@@ -127,10 +127,76 @@ function normalizeForCompare(p: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
+function blockedSystemRoots(): string[] {
+  if (process.platform === 'win32') {
+    const drive = (process.env.SystemDrive || 'C:').replace(/\\+$/, '')
+    const candidates = [
+      process.env.SystemRoot || `${drive}\\Windows`,
+      process.env.ProgramFiles || `${drive}\\Program Files`,
+      process.env['ProgramFiles(x86)'] || `${drive}\\Program Files (x86)`,
+      process.env.ProgramData || `${drive}\\ProgramData`
+    ]
+    return candidates.filter(Boolean).map(normalizeForCompare)
+  }
+  return ['/etc', '/usr', '/bin', '/sbin', '/System', '/Library'].map(normalizeForCompare)
+}
+
+/** Reject filesystem roots and core OS directories as writable workspace roots. */
+export function assertSafeWorkspaceRoot(realPath: string): void {
+  const normalized = normalizeForCompare(realPath)
+  if (path.dirname(realPath) === realPath) {
+    throw new Error('不能将磁盘或文件系统根目录授权为工作区')
+  }
+  for (const blocked of blockedSystemRoots()) {
+    if (normalized === blocked) {
+      throw new Error('不能将系统目录授权为工作区')
+    }
+    const rel = path.relative(blocked, normalized)
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      throw new Error('不能将系统目录授权为工作区')
+    }
+  }
+}
+
+const SENSITIVE_EXTERNAL_SEGMENTS = new Set(['.ssh', '.gnupg', '.aws', '.kube'])
+
+/** Block reading well-known OS/user credential stores through the external preview bridge. */
+export function assertSafeExternalReadPath(realPath: string): void {
+  const normalized = realPath.replace(/\\/g, '/')
+  const lower = process.platform === 'win32' ? normalized.toLowerCase() : normalized
+  const segments = lower.split('/').filter(Boolean)
+  if (segments.some(segment => SENSITIVE_EXTERNAL_SEGMENTS.has(segment))) {
+    throw new Error('拒绝读取敏感凭据目录中的外部文件')
+  }
+  if (process.platform === 'win32') {
+    if (
+      lower.includes('/appdata/roaming/microsoft/protect/') ||
+      lower.includes('/appdata/local/microsoft/credentials/') ||
+      lower.includes('/appdata/roaming/microsoft/credentials/') ||
+      lower.includes('/windows/system32/config/')
+    ) {
+      throw new Error('拒绝读取系统凭据存储中的外部文件')
+    }
+  } else if (
+    lower === '/etc/shadow' ||
+    lower === '/etc/gshadow' ||
+    lower === '/etc/master.passwd'
+  ) {
+    throw new Error('拒绝读取系统凭据存储中的外部文件')
+  }
+}
+
 /** 授权一个目录作为工作区根 */
 export function allowRoot(root: string): void {
+  if (typeof root !== 'string' || !root.trim() || root.includes('\0') || !path.isAbsolute(root)) {
+    throw new Error('工作区根目录路径无效')
+  }
   const resolved = path.resolve(root)
   const real = realpathSync(resolved)
+  if (!statSync(real).isDirectory()) {
+    throw new Error('只能将目录授权为工作区根目录')
+  }
+  assertSafeWorkspaceRoot(real)
   allowedRoots.add(normalizeForCompare(real))
   allowedRootPaths.add(real)
 }
@@ -278,12 +344,40 @@ export async function readFile(filePath: string): Promise<FsFileContent> {
 
 /** The Work receipt recovery flow uses this read-only bridge without registering a root. */
 export async function readExternalFile(filePath: string): Promise<FsFileContent> {
-  if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('外部文件路径无效')
+  if (typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0') || !path.isAbsolute(filePath)) {
+    throw new Error('外部文件路径无效')
+  }
   const candidate = path.resolve(filePath)
   const canonical = canonicalExistingTarget(candidate)
+  assertSafeExternalReadPath(canonical)
   const stat = await fsp.stat(canonical)
   if (!stat.isFile()) throw new Error('只能打开文件，不能预览文件夹')
   return readFileContents(canonical)
+}
+
+/** 写入工作区外的本机文件（仅本地引擎允许，且阻断敏感凭据目录） */
+export async function writeExternalFile(filePath: string, content: string): Promise<FsStat> {
+  if (typeof filePath !== 'string' || !filePath.trim() || filePath.includes('\0') || !path.isAbsolute(filePath)) {
+    throw new Error('文件路径无效')
+  }
+  const candidate = path.resolve(filePath)
+  assertSafeExternalReadPath(candidate)
+  const canonical = canonicalExistingTarget(candidate)
+  assertSafeExternalReadPath(canonical)
+  const existing = await fsp.lstat(canonical).catch(() => null)
+  if (existing && !existing.isFile()) {
+    throw new Error('只能编辑普通文件，不能覆盖文件夹')
+  }
+  await fsp.mkdir(path.dirname(canonical), { recursive: true })
+  const temporary = `${canonical}.aether-write-${randomUUID()}.tmp`
+  try {
+    await fsp.writeFile(temporary, content, 'utf-8')
+    await renameWithRetry(temporary, canonical)
+  } finally {
+    try { await fsp.rm(temporary, { force: true }) } catch { /* best effort cleanup */ }
+  }
+  const st = await fsp.stat(canonical)
+  return { path: canonical, isDirectory: false, size: st.size, mtimeMs: st.mtimeMs }
 }
 
 interface PickedLocalFile {
@@ -293,8 +387,22 @@ interface PickedLocalFile {
   ino: bigint
 }
 
-export async function pickFile(owner: BrowserWindow): Promise<PickedLocalFile | null> {
-  const result = await dialog.showOpenDialog(owner, { title: '打开文件', properties: ['openFile'] })
+export async function pickFile(owner: BrowserWindow, defaultPath?: string): Promise<PickedLocalFile | null> {
+  let hintPath: string | undefined
+  if (typeof defaultPath === 'string' && defaultPath.trim() && !defaultPath.includes('\0') && path.isAbsolute(defaultPath)) {
+    const candidate = path.resolve(defaultPath)
+    try {
+      assertSafeExternalReadPath(candidate)
+      const target = await fsp.stat(candidate).catch(() => null)
+      if (target) hintPath = candidate
+      else {
+        const parent = path.dirname(candidate)
+        const parentStat = await fsp.stat(parent).catch(() => null)
+        if (parentStat?.isDirectory()) hintPath = parent
+      }
+    } catch { /* ignore invalid or sensitive defaultPath hint */ }
+  }
+  const result = await dialog.showOpenDialog(owner, { title: '打开文件', defaultPath: hintPath, properties: ['openFile'] })
   if (result.canceled || result.filePaths.length === 0) return null
   const picked = path.resolve(result.filePaths[0])
   const canonical = await fsp.realpath(picked)
@@ -354,6 +462,19 @@ export async function resolveRevealTarget(target: unknown): Promise<string> {
   })
   if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) throw new Error('只能定位文件或文件夹')
   return resolved
+}
+
+export async function resolveSystemOpenTarget(target: unknown): Promise<string> {
+  const resolved = assertLocalExplorerPath(target)
+  const info = await fsp.lstat(resolved).catch(error => {
+    throw new Error('本机未找到该文件，无法在系统中打开', { cause: error })
+  })
+  if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) {
+    throw new Error('只能打开普通文件或文件夹')
+  }
+  const canonical = canonicalExistingTarget(resolved)
+  assertSafeExternalReadPath(canonical)
+  return canonical
 }
 
 /** 写入文本内容，自动创建父目录 */

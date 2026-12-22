@@ -1,4 +1,5 @@
 import type { PendingInteraction } from '../../core/engine/pending'
+import type { GuardianDecisionMeta, GuardianFallbackCode, GuardianRiskLevel } from '../../core/engine/security'
 import { toolDisplayName } from '../../core/engine/tool-labels'
 import { pluginPermissionPresentation } from '../plugins/plugin-permission-presentation'
 import { appendManagementPresentation } from './management-permission-presentation'
@@ -34,6 +35,14 @@ export interface PermissionSection {
   code?: boolean
 }
 
+export interface GuardianNoticePresentation {
+  tone: 'warn' | 'danger' | 'neutral'
+  headline: string
+  riskLabel: string
+  reason?: string
+  isFallback: boolean
+}
+
 export interface PermissionPresentation {
   kind?: 'plugin' | 'management' | 'tool'
   title: string
@@ -43,7 +52,46 @@ export interface PermissionPresentation {
   fields: PermissionField[]
   sections: PermissionSection[]
   reason?: string
+  guardianNotice?: GuardianNoticePresentation
   raw: string
+}
+
+const GUARDIAN_RISK_LABELS: Record<GuardianRiskLevel, string> = {
+  low: '低风险',
+  medium: '中风险',
+  high: '高风险',
+  unknown: '未知风险'
+}
+
+const GUARDIAN_FALLBACK_LABELS: Record<GuardianFallbackCode, string> = {
+  timeout: '审查超时',
+  no_model: '未配置可用模型',
+  invalid_output: '审查输出异常',
+  provider_error: '模型调用异常',
+  risk_threshold_exceeded: '超出低风险自动放行阈值'
+}
+
+export function describeGuardianReview(review?: GuardianDecisionMeta): GuardianNoticePresentation | undefined {
+  if (!review) return undefined
+  const riskLabel = GUARDIAN_RISK_LABELS[review.riskLevel] ?? GUARDIAN_RISK_LABELS.unknown
+  const trimmedReason = review.reason.trim()
+  if (review.fallback) {
+    const fallbackLabel = review.fallbackCode ? GUARDIAN_FALLBACK_LABELS[review.fallbackCode] : undefined
+    return {
+      tone: 'neutral',
+      headline: 'Guardian 审查回退，已转人工确认',
+      riskLabel,
+      reason: trimmedReason || fallbackLabel,
+      isFallback: true
+    }
+  }
+  return {
+    tone: review.riskLevel === 'high' ? 'danger' : 'warn',
+    headline: `Guardian 判定需人工确认 · ${riskLabel}`,
+    riskLabel,
+    reason: trimmedReason || undefined,
+    isFallback: false
+  }
 }
 
 type AgentAction = 'create' | 'update' | 'delete'
@@ -232,12 +280,14 @@ function appendAgentConfig(
 /** Presentation only: approval identity, parameter payload and response values are untouched. */
 export function permissionPresentation(pending: PendingInteraction): PermissionPresentation {
   const args = record(pending.args)
+  const guardianNotice = describeGuardianReview(pending.guardianReview)
   const presentation: PermissionPresentation = {
     title: toolDisplayName(pending.toolName),
     confirmLabel: '允许执行',
     destructive: false,
     fields: [],
     sections: [],
+    ...(guardianNotice ? { guardianNotice } : {}),
     raw: args
       ? `${pending.question}\n\n原始调用参数\n${JSON.stringify(args, null, 2)}`
       : pending.question

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
+import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
@@ -159,8 +160,8 @@ function SubagentRunCard({
   const [historyProtocol, setHistoryProtocol] = useState<{ source: number; runId: string; protocol: 1 | 2 | null; loading: boolean; error: string } | null>(null)
   const [historyRetry, setHistoryRetry] = useState(0)
   const historyPending = useRef(false)
-  const [now, setNow] = useState(Date.now)
   const active = run ? isSubagentActive(run.status) : tool.state === 'running'
+  const now = useSecondClock(active && visible && !pinned)
   const needsUser = isSubagentNeedsUser(run)
   const waitingForRoot = isSubagentWaitingForRoot(run)
   const failed = run
@@ -224,12 +225,6 @@ function SubagentRunCard({
     if (parts.length <= 3) return parts.join(' · ')
     return `${parts.slice(0, 3).join(' · ')} 等`
   }, [calls])
-
-  useEffect(() => {
-    if (!active || !visible || pinned) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [active, visible, pinned])
 
   useEffect(() => {
     setDetailError('')

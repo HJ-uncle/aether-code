@@ -24,6 +24,65 @@ function queueWorkerBundle() {
   }
 }
 
+/** A single self-contained Electron utilityProcess asset with build-time SHA-256 pinning
+ * and zero `electron` module imports so it runs cleanly inside `utilityProcess.fork()`. */
+function backgroundUtilityBundle() {
+  const entry = resolve('src/main/utility/background-utility.ts')
+  const virtualId = '\0virtual:aether-background-utility'
+  let cached: { source: Uint8Array; sha256: string } | null = null
+  const compile = (): { source: Uint8Array; sha256: string } => {
+    if (cached) return cached
+    const built = buildSync({
+      entryPoints: [entry],
+      bundle: true,
+      write: false,
+      metafile: true,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node22',
+      sourcemap: false,
+      outfile: 'background-utility.cjs'
+    })
+    const electronImport = Object.values(built.metafile?.outputs ?? {})
+      .flatMap((out) => out.imports)
+      .find((imp) => imp.path === 'electron' || imp.path.startsWith('electron/'))
+    if (electronImport) {
+      throw new Error(`Background utility bundle must not import "${electronImport.path}"`)
+    }
+    const source = built.outputFiles[0].contents
+    const text = Buffer.from(source).toString('utf8')
+    if (/require\((['"])electron(?:\/[^'"]*)?\1\)/.test(text)) {
+      throw new Error('Background utility bundle must not require "electron"')
+    }
+    const sha256 = createHash('sha256').update(source).digest('hex')
+    cached = { source, sha256 }
+    return cached
+  }
+  return {
+    name: 'aether-background-utility-bundle',
+    buildStart() {
+      cached = null
+    },
+    resolveId(id: string) {
+      return id === 'virtual:aether-background-utility' ? virtualId : undefined
+    },
+    load(id: string) {
+      if (id !== virtualId) return undefined
+      const { sha256 } = compile()
+      return `export const BUNDLED_BACKGROUND_UTILITY = Object.freeze(${JSON.stringify({ relativePath: 'background-utility.cjs', sha256 })});`
+    },
+    generateBundle(this: import('rollup').PluginContext) {
+      const { source, sha256 } = compile()
+      this.emitFile({ type: 'asset' as const, fileName: 'background-utility.cjs', source })
+      this.emitFile({
+        type: 'asset' as const,
+        fileName: 'background-utility-build.json',
+        source: JSON.stringify({ schemaVersion: 1, relativePath: 'background-utility.cjs', sha256, selfContained: true }) + '\n'
+      })
+    }
+  }
+}
+
 export default defineConfig({
   main: {
     define: {
@@ -42,7 +101,7 @@ export default defineConfig({
     build: { rollupOptions: { output: { assetFileNames: asset =>
       asset.names.includes('repository-supervisor.exe') ? 'chunks/repository-supervisor.exe' : 'chunks/[name]-[hash][extname]' } } },
     // 主进程只有 electron 与 Node 内置模块保持外部化
-    plugins: [externalizeDepsPlugin(), queueWorkerBundle()]
+    plugins: [externalizeDepsPlugin(), queueWorkerBundle(), backgroundUtilityBundle()]
   },
   preload: {
     resolve: {

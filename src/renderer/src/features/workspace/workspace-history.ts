@@ -1,4 +1,5 @@
 import { sessionStorageKey } from '@renderer/core/engine/source'
+import { readOffThreadJson, writeOffThreadJson } from '@renderer/core/platform/off-thread-storage'
 import { hasEncodedPathTraversal } from '@shared/path-safety'
 import { isSessionScratchPath } from '@shared/project-material-contract'
 import type { SessionTask } from '../sessions/state'
@@ -23,7 +24,7 @@ export function sessionWorkspacePathKey(path: string): string {
 
 export function readSessionWorkspaceHistory(source: string): SessionWorkspaceHistoryEntry[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(sessionStorageKey(SESSION_WORKSPACE_HISTORY_KEY, source)) ?? '[]')
+    const value = readOffThreadJson(sessionStorageKey(SESSION_WORKSPACE_HISTORY_KEY, source))
     if (!Array.isArray(value)) return []
     return mergeSessionWorkspaceHistory(value.flatMap(item => item && typeof item === 'object'
       && typeof item.path === 'string' && typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)
@@ -43,7 +44,7 @@ export function mergeSessionWorkspaceHistory(entries: readonly SessionWorkspaceH
 
 export function rememberSessionWorkspace(source: string, path: string): void {
   const entries = mergeSessionWorkspaceHistory([{ path, updatedAt: Date.now() }, ...readSessionWorkspaceHistory(source)])
-  try { localStorage.setItem(sessionStorageKey(SESSION_WORKSPACE_HISTORY_KEY, source), JSON.stringify(entries)) }
+  try { writeOffThreadJson(sessionStorageKey(SESSION_WORKSPACE_HISTORY_KEY, source), entries) }
   catch { /* A full preferences store must not prevent using a selected directory. */ }
 }
 

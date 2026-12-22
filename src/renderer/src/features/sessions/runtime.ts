@@ -1,5 +1,6 @@
 import type { CommandJobSnapshot } from '@shared/command-job'
-import type { EngineTodo } from '@shared/ipc'
+import type { EngineTodo, McpElicitationWireEvent } from '@shared/ipc'
+import { EMPTY_MCP_EVENT_STATE } from '@renderer/core/engine/mcp-elicitation-state'
 import { AttachmentUploadQueue, type PendingUpload } from './attachment-upload-queue'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useApp } from '@renderer/core/app-context'
@@ -147,6 +148,7 @@ import {
 
 const EMPTY_COMMAND_JOBS: CommandJobSnapshot[] = []
 const EMPTY_TODOS: EngineTodo[] = []
+const EMPTY_MCP_ELICITATIONS: McpElicitationWireEvent[] = []
 const EMPTY_STRING_ARRAY: string[] = []
 const EMPTY_STRING_SET = new Set<string>()
 const EMPTY_ASSIGN_TODOS = (): Map<string, EngineTodo[]> => new Map()
@@ -3798,6 +3800,10 @@ export function useSessionController(options?: SessionControllerOptions) {
     contextCompaction: restored && chat.sessionModel?.source === epoch && chat.sessionModel.sessionId === activeId ? chat.sessionModel.compaction : undefined,
     todos: restored ? chat.todos : EMPTY_TODOS,
     assignTodos: restored ? chat.assignTodos : EMPTY_ASSIGN_TODOS,
+    pendingMcpElicitations: restored ? chat.pendingMcpElicitations : EMPTY_MCP_ELICITATIONS,
+    mcpEventState: restored ? chat.mcpEventState : EMPTY_MCP_EVENT_STATE,
+    dismissMcpNotice: chat.dismissMcpNotice,
+    respondMcpElicitation: chat.respondMcpElicitation,
     artifacts,
     pending,
     assertPendingResponse,

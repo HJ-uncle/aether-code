@@ -1,9 +1,104 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import type { EngineRpcNotification } from '../shared/engine-rpc'
 import type { CodexCatalogLookup } from '../shared/model-catalog-import'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { isTrustedWorkbenchUrl } from '../shared/workbench-url'
+import { isTrustedPreloadDocument, parseWorkbenchPreloadArgs } from '../shared/workbench-url'
+
+const preloadArgs = parseWorkbenchPreloadArgs(process.argv)
 import { IPC } from '../shared/ipc'
+
+/**
+ * Exclusive MessagePort bridge to the resident Electron `utilityProcess`.
+ * Kept strictly inside preload closure scope (never exposed onto `window`),
+ * keeping `window.aether.engine.*` API signatures 100% unchanged and zero
+ * Node built-ins required under `sandbox: true`.
+ */
+let utilityStreamPort: MessagePort | null = null
+const streamEventListeners = new Set<(event: StreamEvent) => void>()
+const subagentPatchListeners = new Set<(patch: SubagentPatchPayload) => void>()
+const pendingUtilityStreamAcks = new Map<string, string>()
+
+function streamAckKey(streamId: string, ackId: string): string {
+  return `${streamId}\0${ackId}`
+}
+
+function clearPendingStreamAcksForStream(streamId: string): void {
+  const prefix = `${streamId}\0`
+  for (const key of pendingUtilityStreamAcks.keys()) {
+    if (key.startsWith(prefix)) pendingUtilityStreamAcks.delete(key)
+  }
+}
+
+function dispatchStreamEvent(event: StreamEvent): void {
+  if (event.type === 'done' || event.type === 'error') {
+    clearPendingStreamAcksForStream(event.streamId)
+  }
+  for (const listener of streamEventListeners) {
+    listener(event)
+  }
+}
+
+ipcRenderer.on(IPC.event.streamEvent, (_e, event: StreamEvent) => {
+  dispatchStreamEvent(event)
+})
+
+ipcRenderer.on(IPC.event.utilityPort, (event) => {
+  const nextPort = event.ports?.[0]
+  if (!nextPort) return
+  if (utilityStreamPort) {
+    utilityStreamPort.onmessage = null
+    try {
+      utilityStreamPort.close()
+    } catch {
+      // Ignore close failure on replaced port.
+    }
+  }
+  pendingUtilityStreamAcks.clear()
+  utilityStreamPort = nextPort
+  const deliverUtilityEvent = (routeId: string | undefined, streamEvent: StreamEvent): void => {
+    if (
+      streamEvent.type === 'payload' &&
+      typeof streamEvent.ackId === 'string' &&
+      streamEvent.ackId &&
+      typeof routeId === 'string' &&
+      routeId
+    ) {
+      pendingUtilityStreamAcks.set(
+        streamAckKey(streamEvent.streamId, streamEvent.ackId),
+        routeId
+      )
+    }
+    dispatchStreamEvent(streamEvent)
+  }
+  nextPort.onmessage = (msgEvent: MessageEvent) => {
+    const data = msgEvent?.data as
+      | {
+          type?: string
+          streamId?: string
+          routeId?: string
+          event?: StreamEvent
+          events?: StreamEvent[]
+          patch?: SubagentPatchPayload
+        }
+      | undefined
+    if (!data) return
+    if (data.type === 'stream-event' && data.event) {
+      deliverUtilityEvent(data.routeId, data.event)
+      return
+    }
+    if (data.type === 'stream-batch' && Array.isArray(data.events)) {
+      for (const streamEvent of data.events) {
+        if (streamEvent) deliverUtilityEvent(data.routeId, streamEvent)
+      }
+      return
+    }
+    if (data.type === 'subagent-patch' && data.patch) {
+      for (const listener of subagentPatchListeners) {
+        listener(data.patch)
+      }
+    }
+  }
+  nextPort.start()
+})
 import { UPDATE_IPC, type UpdateSnapshot, type UpdatesApi } from '../shared/updates'
 import { OFFICE_RENDER_IPC, type OfficePageRenderInput, type OfficePageRenderResult } from '../shared/office-render'
 import type { ConversationLink } from '../shared/conversation-link'
@@ -21,6 +116,9 @@ import type { EngineDiagnostics, EngineDiagnosticsInput } from '../shared/engine
 import type { ApplicationDiagnostics } from '../shared/application-diagnostics'
 import type {
   AppSettings,
+  SubagentPatchPayload,
+  SubagentWatchInput,
+  SubagentWatchResult,
   HelpKind,
   OpenWithApp,
   OpenWithAppId,
@@ -87,6 +185,10 @@ import type {
   GitCloneResult,
   GitCommitInfoResult,
   GitConflictAuthorsResult,
+  GitWorktreeAddOptions,
+  GitWorktreeAddResult,
+  GitWorktreeListResult,
+  GitWorktreeRemoveOptions,
   GitDiffResult,
   GitDivergenceResult,
   GitFileHistoryResult,
@@ -148,6 +250,11 @@ const browserApi: BrowserApi = {
   getSettings: () => invokeBrowser('getSettings'),
   updateSettings: patch => invokeBrowser('updateSettings', patch),
   clearData: () => invokeBrowser('clearData'),
+  externalStatus: () => invokeBrowser('externalStatus'),
+  externalTestConnection: override => invokeBrowser('externalTestConnection', override),
+  externalLaunchLoginWindow: input => invokeBrowser('externalLaunchLoginWindow', input),
+  externalDisconnect: () => invokeBrowser('externalDisconnect'),
+  externalLaunchCommand: input => invokeBrowser('externalLaunchCommand', input),
   read: (tabId, kind) => invokeBrowser('read', tabId, kind),
   network: (tabId, query) => invokeBrowser('network', tabId, query),
   networkRequest: (tabId, requestId, options) => invokeBrowser('networkRequest', tabId, requestId, options),
@@ -354,10 +461,24 @@ const api = {
     stream: {
       start: (input: StreamStartInput): Promise<StreamStartResult> =>
         ipcRenderer.invoke(IPC.invoke.engineStreamStart, input),
-      abort: (streamId: string): Promise<{ ok: boolean }> =>
-        ipcRenderer.invoke(IPC.invoke.engineStreamAbort, streamId),
-      ack: (streamId: string, ackId: string): Promise<{ ok: boolean }> =>
-        ipcRenderer.invoke(IPC.invoke.engineStreamAck, streamId, ackId)
+      abort: (streamId: string): Promise<{ ok: boolean }> => {
+        clearPendingStreamAcksForStream(streamId)
+        return ipcRenderer.invoke(IPC.invoke.engineStreamAbort, streamId)
+      },
+      ack: (streamId: string, ackId: string): Promise<{ ok: boolean }> => {
+        const key = streamAckKey(streamId, ackId)
+        const routeId = pendingUtilityStreamAcks.get(key)
+        if (utilityStreamPort && routeId) {
+          pendingUtilityStreamAcks.delete(key)
+          try {
+            utilityStreamPort.postMessage({ type: 'stream-ack', streamId, routeId, ackId })
+            return Promise.resolve({ ok: true })
+          } catch {
+            // Fall back to main-process IPC ack if port closed mid-flight.
+          }
+        }
+        return ipcRenderer.invoke(IPC.invoke.engineStreamAck, streamId, ackId)
+      }
     },
 
     /** 订阅状态变更，返回取消订阅函数 */
@@ -381,9 +502,30 @@ const api = {
     },
 
     onStreamEvent: (listener: (event: StreamEvent) => void): (() => void) => {
-      const handler = (_e: unknown, event: StreamEvent): void => listener(event)
-      ipcRenderer.on(IPC.event.streamEvent, handler)
-      return () => ipcRenderer.removeListener(IPC.event.streamEvent, handler)
+      streamEventListeners.add(listener)
+      return () => {
+        streamEventListeners.delete(listener)
+      }
+    },
+
+    onNotification: (listener: (notification: EngineRpcNotification) => void): (() => void) => {
+      const handler = (_e: unknown, notification: EngineRpcNotification): void => listener(notification)
+      ipcRenderer.on(IPC.event.engineNotification, handler)
+      return () => ipcRenderer.removeListener(IPC.event.engineNotification, handler)
+    },
+
+    subagent: {
+      watch: (input: SubagentWatchInput): Promise<SubagentWatchResult> =>
+        ipcRenderer.invoke(IPC.invoke.subagentWatchStart, input),
+      unwatch: (sessionId?: string): Promise<{ ok: boolean }> =>
+        ipcRenderer.invoke(IPC.invoke.subagentWatchStop, sessionId),
+      onPatch: (listener: (patch: SubagentPatchPayload) => void): (() => void) => {
+        subagentPatchListeners.add(listener)
+        return () => {
+          subagentPatchListeners.delete(listener)
+        }
+      },
+      isUtilityConnected: (): boolean => utilityStreamPort !== null
     }
   },
 
@@ -424,7 +566,7 @@ const api = {
    */
   fs: {
     pickFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC.invoke.fsPickFolder),
-    pickFile: (): Promise<LocalFileSelection | null> => ipcRenderer.invoke(IPC.invoke.fsPickFile),
+    pickFile: (defaultPath?: string): Promise<LocalFileSelection | null> => ipcRenderer.invoke(IPC.invoke.fsPickFile, defaultPath),
     readPickedFile: (token: string): Promise<FsFileContent> => ipcRenderer.invoke(IPC.invoke.fsReadPickedFile, token, 'preview'),
     readPickedFileBytes: (token: string): Promise<ArrayBuffer> => ipcRenderer.invoke(IPC.invoke.fsReadPickedFile, token, 'attachment'),
     releasePickedFile: (token: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.fsReleasePickedFile, token),
@@ -434,6 +576,8 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.fsReadFile, path),
     readExternalFile: (path: string): Promise<FsFileContent> =>
       ipcRenderer.invoke(IPC.invoke.fsReadExternalFile, path),
+    writeExternalFile: (path: string, content: string): Promise<FsStat> =>
+      ipcRenderer.invoke(IPC.invoke.fsWriteExternalFile, path, content),
     writeFile: (path: string, content: string): Promise<FsStat> =>
       ipcRenderer.invoke(IPC.invoke.fsWriteFile, path, content),
     createFile: (path: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.fsCreateFile, path),
@@ -446,6 +590,7 @@ const api = {
     trash: (path: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.fsTrash, path),
     stat: (path: string): Promise<FsStat> => ipcRenderer.invoke(IPC.invoke.fsStat, path),
     reveal: (path: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.fsReveal, path),
+    openInSystem: (path: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.fsOpenInSystem, path),
     watchDocuments: (paths: string[]): Promise<void> => ipcRenderer.invoke(IPC.invoke.fsWatchDocuments, paths),
     onDocumentsChanged: (listener: (paths: string[]) => void): (() => void) => {
       const handler = (_event: Electron.IpcRendererEvent, paths: string[]): void => listener(paths)
@@ -630,7 +775,23 @@ const api = {
     listAuthors: (cwd: string): Promise<GitUserListResult> =>
       ipcRenderer.invoke(IPC.invoke.gitListAuthors, cwd),
     conflictAuthors: (cwd: string, path: string, incomingRef?: string): Promise<GitConflictAuthorsResult> =>
-      ipcRenderer.invoke(IPC.invoke.gitConflictAuthors, cwd, path, incomingRef)
+      ipcRenderer.invoke(IPC.invoke.gitConflictAuthors, cwd, path, incomingRef),
+    worktreeList: (cwd: string): Promise<GitWorktreeListResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitWorktreeList, cwd),
+    worktreeAdd: (cwd: string, options: GitWorktreeAddOptions): Promise<GitWorktreeAddResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitWorktreeAdd, cwd, options),
+    worktreeRemove: (
+      cwd: string,
+      worktreePath: string,
+      options?: GitWorktreeRemoveOptions
+    ): Promise<GitResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitWorktreeRemove, cwd, worktreePath, options),
+    worktreeLock: (cwd: string, worktreePath: string, reason?: string): Promise<GitResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitWorktreeLock, cwd, worktreePath, reason),
+    worktreeUnlock: (cwd: string, worktreePath: string): Promise<GitResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitWorktreeUnlock, cwd, worktreePath),
+    worktreePrune: (cwd: string): Promise<GitResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitWorktreePrune, cwd)
   },
 
   /** 全局搜索：git 仓库用 git grep，其余退回文件遍历 */
@@ -717,7 +878,7 @@ const api = {
 
   /** 窗口控制：无边框窗口下由自绘标题栏按钮驱动 */
   window: {
-    isDevInstance: process.env.AETHER_DESKTOP_INSTANCE_ID === 'dev' || Boolean(process.env.ELECTRON_RENDERER_URL),
+    isDevInstance: preloadArgs.isDevInstance,
     minimize: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.windowMinimize),
     toggleMaximize: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.windowToggleMaximize),
     close: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.windowClose),
@@ -729,15 +890,51 @@ const api = {
       ipcRenderer.on(IPC.event.windowVisibility, handler)
       return () => ipcRenderer.removeListener(IPC.event.windowVisibility, handler)
     }
+  },
+
+  /**
+   * 离主线程异步防抖大对象 KV 存储（经 MessagePort 直发 utilityProcess 序列化并原子落盘，
+   * 绕过渲染端阻塞型 localStorage LevelDB）。
+   */
+  storage: {
+    set: (key: string, value: unknown): boolean => {
+      if (!utilityStreamPort || typeof key !== 'string' || !key) return false
+      try {
+        utilityStreamPort.postMessage({ type: 'kv-set', key, value })
+        return true
+      } catch {
+        return false
+      }
+    },
+    delete: (key: string): boolean => {
+      if (!utilityStreamPort || typeof key !== 'string' || !key) return false
+      try {
+        utilityStreamPort.postMessage({ type: 'kv-delete', key })
+        return true
+      } catch {
+        return false
+      }
+    },
+    flush: (): void => {
+      if (utilityStreamPort) {
+        try {
+          utilityStreamPort.postMessage({ type: 'kv-flush' })
+          return
+        } catch {
+          // Fall back to IPC flush below.
+        }
+      }
+      void ipcRenderer.invoke(IPC.invoke.kvFlush).catch(() => {})
+    },
+    loadAll: (): Promise<{ ok: boolean; entries: Record<string, unknown> }> =>
+      ipcRenderer.invoke(IPC.invoke.kvLoadAll),
+    isAvailable: (): boolean => utilityStreamPort !== null
   }
 }
 
 export type AetherIdeApi = typeof api
 
-const trustedDocument = process.isMainFrame && (
-  isTrustedWorkbenchUrl(location.href, pathToFileURL(join(__dirname, '../renderer/index.html')).href) ||
-  Boolean(process.env.ELECTRON_RENDERER_URL && isTrustedWorkbenchUrl(location.href, process.env.ELECTRON_RENDERER_URL))
-)
+const trustedDocument = isTrustedPreloadDocument(process.isMainFrame, location.href, preloadArgs)
 
 // A generic Electron bridge exposes arbitrary IPC and a copy of process.env.
 // Only the explicit business contract is needed by the workbench document.

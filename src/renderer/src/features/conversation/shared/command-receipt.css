@@ -11,3 +11,7 @@
 .command-receipt__actions > button:hover:not(:disabled) { background: var(--bg-hover); }
 .command-receipt__actions > button:disabled { opacity: .5; cursor: default; }
 .command-receipt__actions > button:focus-visible, .command-receipt__command > summary:focus-visible, .command-receipt__log:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.command-live-output { margin: 4px 0 2px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-inset); overflow: hidden; }
+.command-live-output__notice { padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); color: var(--fg-muted); font-size: 11px; line-height: 1.4; }
+.command-live-output .command-live-output__log { margin: 0; max-height: 220px; overflow-y: auto; padding: 8px 10px; border-radius: 0; background: var(--bg-inset); color: var(--fg); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.command-live-output .command-live-output__log:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

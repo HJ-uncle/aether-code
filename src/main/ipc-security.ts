@@ -7,15 +7,28 @@
  * the sender.  The check is deliberately kept in the main process so a
  * compromised renderer cannot opt out of it by changing the preload payload.
  */
-import { app, BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isTrustedWorkbenchUrl } from '../shared/workbench-url'
+import {
+  isTrustedWorkbenchUrl,
+  WORKBENCH_DEV_INSTANCE_ARG,
+  WORKBENCH_ENTRY_ARG_PREFIX
+} from '../shared/workbench-url'
 
 export function workbenchEntryUrl(): string {
   return !app.isPackaged && process.env.ELECTRON_RENDERER_URL
     ? process.env.ELECTRON_RENDERER_URL
     : pathToFileURL(join(__dirname, '../renderer/index.html')).href
+}
+
+/** Arguments forwarded to the sandboxed workbench preload (no Node modules in preload). */
+export function workbenchPreloadArguments(): string[] {
+  const args = [`${WORKBENCH_ENTRY_ARG_PREFIX}${workbenchEntryUrl()}`]
+  if (process.env.AETHER_DESKTOP_INSTANCE_ID === 'dev' || Boolean(process.env.ELECTRON_RENDERER_URL)) {
+    args.push(WORKBENCH_DEV_INSTANCE_ARG)
+  }
+  return args
 }
 
 /** Pure portion of the sender check; kept exportable for contract tests. */
@@ -45,5 +58,17 @@ export function assertTrustedRenderer(
     isTrustedWorkbenchUrl(event.senderFrame?.url ?? '', workbenchEntryUrl())
   if (!valid) throw new Error(`${operation}只能由 Aether 工作台主窗口发起`)
   return owner!
+}
+
+/** Register a main-window-only invoke handler with uniform sender/frame/URL gating. */
+export function handleTrusted<Args extends unknown[], Result>(
+  channel: string,
+  operation: string,
+  handler: (event: IpcMainInvokeEvent, ...args: Args) => Result
+): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    assertTrustedRenderer(event, operation)
+    return handler(event, ...(args as Args))
+  })
 }
 

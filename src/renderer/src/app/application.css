@@ -1294,19 +1294,10 @@
   color: var(--fg-muted);
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  @supports (background-clip: text) {
-    .work-message__processing-text {
-      --ui-text-sweep-width: 4.5em;
-      background-color: var(--fg-muted);
-      background-image: linear-gradient(110deg, transparent 12%, var(--fg-strong) 50%, transparent 88%);
-      background-size: var(--ui-text-sweep-width) 100%;
-      background-repeat: no-repeat;
-      background-position: calc(0px - var(--ui-text-sweep-width)) center;
-      background-clip: text;
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      animation: ui-text-sweep 2s linear infinite;
-    }
+  .work-message__processing-text {
+    color: var(--fg-muted);
+    will-change: opacity;
+    animation: ui-text-sweep 2.2s ease-in-out infinite;
   }
 }
 .work-message__followup {
@@ -2019,25 +2010,15 @@
   color: var(--fg-strong);
 }
 
-/* Single paint surface gives stage label and inline activity the same smooth sweep. */
+/* Compositor-only opacity breath keeps running feedback smooth on 144Hz displays with zero main-thread Paint. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  @supports (background-clip: text) {
-    [data-feedback-sweep] {
-      --ui-text-sweep-width: 6em;
-      background-color: var(--fg-muted);
-      background-image: linear-gradient(120deg, transparent 8%, var(--fg-strong) 50%, transparent 92%);
-      background-size: var(--ui-text-sweep-width) 100%;
-      background-repeat: no-repeat;
-      background-position: calc(0px - var(--ui-text-sweep-width)) center;
-      background-clip: text;
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      animation: ui-text-sweep 2.2s linear infinite;
-    }
-    [data-feedback-sweep="status"] { --ui-text-sweep-end: min(calc(100% + var(--ui-text-sweep-width)), 20em); }
-    [data-feedback-sweep] .work-run-status__name {
-      -webkit-text-fill-color: color-mix(in srgb, currentColor 76%, transparent);
-    }
+  [data-feedback-sweep] {
+    color: var(--fg-muted);
+    will-change: opacity;
+    animation: ui-text-sweep 2.4s ease-in-out infinite;
+  }
+  [data-feedback-sweep] .work-run-status__name {
+    color: var(--fg);
   }
 }
 

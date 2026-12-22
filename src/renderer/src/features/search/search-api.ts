@@ -24,7 +24,7 @@ function decodeResult(raw: unknown, target: SessionFileTarget): SearchOutcome {
     throw new Error('任务工作区已变化，请重新打开工作区搜索')
   }
   if (!Array.isArray(result.hits) || result.hits.length > 2000 || typeof result.truncated !== 'boolean' ||
-      typeof result.strategy !== 'string' || !['git', 'scan'].includes(result.strategy) || result.error !== undefined && typeof result.error !== 'string') {
+      typeof result.strategy !== 'string' || !['rg', 'git', 'scan'].includes(result.strategy) || result.error !== undefined && typeof result.error !== 'string') {
     throw new Error('工作区搜索响应无效，请更新引擎后重试')
   }
   const hits: SearchHit[] = result.hits.map((value: unknown) => {

@@ -207,24 +207,10 @@
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  @supports (background-clip: text) {
-    .next-step-status__shimmer {
-      --ui-text-sweep-width: 4.5em;
-      background-color: var(--fg-faint);
-      background-image: linear-gradient(
-        110deg,
-        transparent 12%,
-        var(--fg) 50%,
-        transparent 88%
-      );
-      background-size: var(--ui-text-sweep-width) 100%;
-      background-repeat: no-repeat;
-      background-position: calc(0px - var(--ui-text-sweep-width)) center;
-      background-clip: text;
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      animation: ui-text-sweep 2s linear infinite;
-    }
+  .next-step-status__shimmer {
+    color: var(--fg-muted);
+    will-change: opacity;
+    animation: ui-text-sweep 2.2s ease-in-out infinite;
   }
 }
 

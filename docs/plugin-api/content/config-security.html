@@ -34,13 +34,13 @@
   <tbody>
     <tr>
       <td class="nowrap"><code>safe</code><span class="cell-sub">安全</span></td>
-      <td>严格限制在绑定工作区内；命中 <code>deny</code> 直接拒绝，未知命令人工审批；29 类宿主脚本解释器受保护，规则无法弱化为自动放行</td>
+      <td>严格限制在绑定工作区内；命中 <code>deny</code> 直接拒绝，未知命令人工审批；29 类宿主脚本解释器受保护，规则无法弱化为自动放行；Windows 下免审批放行的只读白名单命令强制运行在 OS 级只读沙箱（Restricted Token + Low IL <code>S-1-16-4096</code> + Job Object）内，沙箱不可用时 Fail-Closed 退回人工审批（不含内核级断网）</td>
       <td>拦截未受隔离的外部扩展；强制开启 <code>blockPrivateIP</code> 拦截内网 SSRF</td>
       <td>审查陌生代码库、处理高敏感资产或家庭子账号场景</td>
     </tr>
     <tr>
       <td class="nowrap"><code>standard</code><span class="cell-sub">标准，默认</span></td>
-      <td>常规读写与安全命令放行（允许读写绑定工作区外的本机路径，多租户场景仍保跨租户隔离）；命中规则时柔和降级（<code>deny → ask</code>、<code>ask → allow</code>），命令注入特征触发 <code>ask</code></td>
+      <td>常规读写与安全命令放行（允许读写绑定工作区外的本机路径，多租户场景仍保跨租户隔离；Windows 沙箱可用时对只读白名单命令自动启用只读沙箱）；命中规则时柔和降级（<code>deny → ask</code>、<code>ask → allow</code>），命令注入特征触发 <code>ask</code></td>
       <td>按已授权的规则与网络策略放行受控扩展；<code>blockPrivateIP</code> 默认不强制拦截</td>
       <td>日常功能开发、问题排查与文档协作</td>
     </tr>
@@ -75,6 +75,12 @@
   <li><strong>路径穿越检测</strong>：扫描参数中固定敏感路径片段（如 <code>..</code>、<code>/etc/</code>、<code>/root/</code>、<code>C:\Windows\System32</code>；不做动态工作区越界判定），<code>safe</code> 模式触发 <code>ask</code>，<code>standard</code> 模式放行；</li>
   <li><strong>剩余数据库规则与默认兜底</strong>：未命中上述规则时按优先级补查数据库规则，仍无命中则在 <code>safe</code> 下默认 <code>ask</code>、<code>standard</code> 下默认 <code>allow</code>（注：仅在禁用或删除第 21 条内置兜底规则 <code>default-ask</code> 后才会落入第 7、8 步）。</li>
 </ol>
+
+<h3 id="guardian-auto-approval">Guardian 语义自动审批与受控桌面 CUA 边界</h3>
+<ul>
+  <li><strong>Guardian 语义自动审批（默认关闭）</strong>：可在「设置 → 高级 → 安全」开启（也可指定独立审查模型与 <code>2000–15000 ms</code> 超时）。开启后，仅对常规未知/普通 <code>ask</code> 命令发起隔离、无工具的单次审查，且<strong>仅在返回严格 JSON 的 <code>approve + low</code> 风险时单次自动放行</strong>并记录审计；任何硬删除、显式 <code>deny</code> 规则（含 <code>standard</code> 降级）、命令注入、<code>safe</code> 宿主解释器保护与路径穿越均不可送审，审查超时、网络异常、输出非法或中高风险均 Fail-Closed 退回人工确认。</li>
+  <li><strong>受控 Windows 桌面 CUA（默认关闭）</strong>：仅在 Windows 显式开启（<code>AETHER_DESKTOP_CUA_ENABLED=1</code> 或配置 <code>desktopCua.enabled: true</code>）时注册为 <code>Desktop</code> 按需加载工具集；<code>safe</code> 模式下默认全面拒绝，<code>standard</code> 模式下只读观察允许、操控动作逐次强制人工审批并校验目标前台窗口未漂移，全模式（含 <code>full-access</code>）均强制拦截 UAC / 锁屏 / 任务管理器 / 主流密码管理器窗口与危险系统热键，并执行操作冷却、速率限流与会话取消急停。</li>
+</ul>
 
 <h2 id="policy-rules">全局策略与项目级规则（.ae/rules）</h2>
 <p>命令策略由「全局数据库规则」与「项目级规则文件」共同构成。两者的维护方式分工明确，适用场景不同：</p>

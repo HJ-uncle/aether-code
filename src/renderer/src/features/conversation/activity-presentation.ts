@@ -18,6 +18,36 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
 
+const READ_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
+  FILE_NOT_FOUND: '文件不存在',
+  ENOENT: '文件不存在',
+  DIRECTORY_NOT_FOUND: '目录不存在',
+  EACCES: '没有访问权限',
+  EPERM: '没有访问权限',
+  PERMISSION_DENIED: '没有访问权限',
+  ACCESS_DENIED: '没有访问权限',
+  FULL_READ_RANGE_CONFLICT: '读取参数冲突：全文读取不能与行/列范围同时使用',
+  INVALID_IMAGE_DETAIL: '图片精度参数无效',
+  COLUMN_PAGING_UNSUPPORTED: '该文件不支持按列分页读取',
+  FORMAT_READER_REQUIRED: '该文件格式不支持原始文本读取',
+  TEXT_ENCODING_UNSUPPORTED: '文件编码不受支持',
+  FILE_BATCH_REQUIRES_SINGLE_READ: '该类型文件需单独读取',
+  FILE_BATCH_OUTPUT_BUDGET: '批量读取超出输出限制',
+  FILE_BATCH_INVALID_ARGUMENTS: '读取参数无效',
+  FILE_BATCH_POLICY_CHANGED: '访问策略已变更，未能读取'
+}
+
+function friendlyReadFailure(error: unknown, output: Record<string, unknown> | null, rawOutput: unknown): string | undefined {
+  const code = typeof error === 'string' ? error.trim() : typeof output?.code === 'string' ? output.code.trim() : ''
+  if (code && Object.hasOwn(READ_FAILURE_MESSAGES, code)) return READ_FAILURE_MESSAGES[code]
+  const text = typeof output?.message === 'string' ? output.message.trim() : typeof rawOutput === 'string' ? rawOutput.trim() : ''
+  if (!text) return undefined
+  if (/^File not found:/i.test(text)) return '文件不存在'
+  if (/^Path is not a regular file:/i.test(text)) return '目标不是普通文件'
+  if (/^File too large\b/i.test(text)) return '文件过大，超出读取限制'
+  return undefined
+}
+
 function batchReadPreview(fields: Record<string, unknown>, name: string, metadata?: Record<string, unknown>): { content: string } | null {
   if (fields.batch !== true || !Array.isArray(fields.files) || fields.files.length === 0 || fields.files.length > 16) return null
   const files = fields.files.map(record)
@@ -31,6 +61,8 @@ function batchReadPreview(fields: Record<string, unknown>, name: string, metadat
     const cancelled = file.status === 'cancelled' || typeof file.error === 'string' && /CANCELLED|CANCELED/.test(file.error)
     if (!file.success) {
       const state = cancelled ? '已取消' : file.executed === false ? '未执行' : '读取失败'
+      const friendly = friendlyReadFailure(file.error, output, file.output)
+      if (friendly) return `${file.path} · ${state}\n${friendly}`
       const reason = typeof output?.message === 'string' ? output.message : typeof file.output === 'string' ? file.output : ''
       const error = typeof file.error === 'string' && !reason.includes(file.error) ? file.error : ''
       return [`${file.path} · ${state}`, reason, error].filter(Boolean).join('\n')
@@ -181,7 +213,8 @@ export function readActivityFiles(tool: ReadActivityFileTool): ReadActivityFileS
       const item = row!, path = item.path as string
       if (!item.success) {
         const state = readItemState(item), failure = parsedReadRecord(item.output)
-        const detail = typeof failure?.message === 'string' ? failure.message : typeof item.error === 'string' ? item.error : ''
+        const friendly = friendlyReadFailure(item.error, failure, item.output)
+        const detail = friendly ?? (typeof failure?.message === 'string' ? failure.message : typeof item.error === 'string' ? item.error : '')
         return { path, label: '', title: [path, state === 'cancelled' ? '读取已取消' : state === 'pending' ? '尚未读取' : '读取失败', detail].filter(Boolean).join('\n'), state }
       }
       const candidates = [...new Set([record(item.metadata), ...metadataRows, ...(metadataBatch && !outputBatch ? [item] : [])])]

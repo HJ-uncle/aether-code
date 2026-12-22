@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { getEngineStorageKey, sessionStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
+import { onOffThreadStorageHydrated, readOffThreadJson, writeOffThreadJson } from '@renderer/core/platform/off-thread-storage'
 
 const STORAGE_KEY = 'aether:sessionThinkingVisibility'
 const tables = new Map<string, Record<string, boolean>>()
@@ -11,7 +12,7 @@ function tableFor(source: string): Record<string, boolean> {
   if (cached) return cached
   const table = Object.create(null) as Record<string, boolean>
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? '{}')
+    const parsed = readOffThreadJson(key)
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       for (const [sessionId, visible] of Object.entries(parsed)) {
         if (typeof visible === 'boolean') table[sessionId] = visible
@@ -51,12 +52,23 @@ export function saveSessionThinkingVisible(sessionId: string, visible: boolean, 
   if (table[sessionId] === visible) return
   table[sessionId] = visible
   try {
-    localStorage.setItem(sessionStorageKey(STORAGE_KEY, source), JSON.stringify(table))
+    writeOffThreadJson(sessionStorageKey(STORAGE_KEY, source), table)
   } catch {
     // The local display choice still updates every mounted message when persistence fails.
   }
   changed()
 }
+
+onOffThreadStorageHydrated((hydratedKeys) => {
+  let touched = false
+  for (const key of hydratedKeys) {
+    if (key === STORAGE_KEY || key.startsWith(`${STORAGE_KEY}:`)) {
+      tables.delete(key)
+      touched = true
+    }
+  }
+  if (touched) changed()
+})
 
 /** Display preference only: hiding reasoning never changes the model's requested effort. */
 export function useSessionThinkingVisible(sessionId: string): readonly [boolean, (visible: boolean) => void] {

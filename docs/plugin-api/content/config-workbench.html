@@ -156,6 +156,30 @@
       <td class="nowrap"><code>true</code></td>
       <td>实时生效；控制是否允许 AI 读取页面内容、截图与执行浏览器自动化（见 <a href="ext-tools-cli.html#browser-automation">浏览器自动化套件</a>）</td>
     </tr>
+    <tr>
+      <td>浏览器连接模式<span class="cell-sub"><code class="code-wrap">browser.connectionMode</code></span></td>
+      <td>设置 → 功能 → 浏览器<span class="cell-sub">连接模式与外部登录态</span></td>
+      <td class="nowrap"><code>builtin</code></td>
+      <td>支持 <code>builtin</code>（内置浏览器）、<code>persistent-profile</code>（独立持久化 Chrome/Edge 目录，推荐复用真实登录态并绕开 Chrome 136+ 默认目录 CDP 限制）与 <code>external-cdp</code>（附着已开启本机回环 CDP 的外部浏览器）；断开时仅解除调试附着，绝不关闭外部浏览器或清理外部数据</td>
+    </tr>
+    <tr>
+      <td>外部浏览器通道<span class="cell-sub"><code class="code-wrap">browser.externalChannel</code></span></td>
+      <td>设置 → 功能 → 浏览器<span class="cell-sub">连接模式与外部登录态</span></td>
+      <td class="nowrap"><code>auto</code></td>
+      <td><code>persistent-profile</code> 模式下优先使用的外部浏览器（<code>auto</code> / <code>chrome</code> / <code>msedge</code>）；设置页提供「打开登录窗口」「测试连接」「仅断开连接」与 Chrome 136+ 兼容启动命令复制</td>
+    </tr>
+    <tr>
+      <td>外部调试地址（CDP）<span class="cell-sub"><code>browser.cdpUrl</code></span></td>
+      <td>设置 → 功能 → 浏览器<span class="cell-sub">连接模式与外部登录态</span></td>
+      <td class="nowrap"><code>http://127.0.0.1:9222</code></td>
+      <td>仅限 <code>external-cdp</code> 模式；严格校验为本机回环地址（<code>127.0.0.1</code> / <code>localhost</code> / <code>[::1]</code>，端口 <code>1024..65535</code>，禁用 HTTP 重定向并二次校验 WebSocket 端点），防 SSRF</td>
+    </tr>
+    <tr>
+      <td>允许接管外部已有标签<span class="cell-sub"><code class="code-wrap">browser.externalAutoAttachExistingTabs</code></span></td>
+      <td>设置 → 功能 → 浏览器<span class="cell-sub">连接模式与外部登录态</span></td>
+      <td class="nowrap"><code>false</code></td>
+      <td>默认仅操作 Aether 新建的普通 <code>http(s)</code> 外部标签页，保护用户隐私页；外部模式下始终过滤 <code>chrome://</code> / <code>file://</code> / 扩展页，且禁止关闭非 Aether 创建或仅剩的最后一个标签</td>
+    </tr>
   </tbody>
 </table>
 

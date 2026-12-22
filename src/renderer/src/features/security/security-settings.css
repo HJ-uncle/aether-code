@@ -45,3 +45,37 @@
 @media (prefers-reduced-motion: no-preference) {
   .security-mode, .security-mode__radio { transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out); }
 }
+.security-guardian-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 156px auto;
+  align-items: end;
+  gap: 10px 12px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--border);
+}
+.security-guardian-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.security-guardian-field > span {
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.security-guardian-field .field__input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.security-guardian-actions {
+  display: flex;
+  align-items: center;
+}
+@container settings-body (max-width: 520px) {
+  .security-guardian-fields {
+    grid-template-columns: 1fr;
+  }
+  .security-guardian-actions {
+    justify-content: flex-end;
+  }
+}

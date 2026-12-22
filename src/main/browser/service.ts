@@ -4,10 +4,12 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type {
   BrowserAction, BrowserBoundsInput, BrowserClickInteraction, BrowserConsoleEntry, BrowserContext, BrowserCreateInput,
-  BrowserElement, BrowserEvent, BrowserExecutionIdentity, BrowserLocalFileContent, BrowserLocalFileInfo, BrowserReadKind, BrowserScreenshot,
-  BrowserSettings, BrowserSnapshot, BrowserSurfaceOwner, BrowserTabPresentation, BrowserTabState, BrowserToolRequest, BrowserToolResult, BrowserUnavailableSnapshot
+  BrowserElement, BrowserEvent, BrowserExecutionIdentity, BrowserExternalChannel, BrowserLocalFileContent, BrowserLocalFileInfo, BrowserReadKind, BrowserScreenshot,
+  BrowserSettings, BrowserSnapshot, BrowserSurfaceOwner, BrowserTabPresentation, BrowserTabState, BrowserToolRequest, BrowserToolResult, BrowserUnavailableSnapshot,
+  ExternalBrowserLaunchCommand, ExternalBrowserStatus
 } from '../../shared/browser'
 import { BrowserSettingsStore } from './settings'
+import { ExternalBrowserBackend } from './external-backend'
 import { BrowserNetworkCollector } from './network-collector'
 import type { BrowserNetworkDetail, BrowserNetworkDetailOptions, BrowserNetworkList, BrowserNetworkQuery } from '../../shared/browser-network'
 import type { BrowserConnectInput } from '../../shared/browser-api'
@@ -179,6 +181,10 @@ export class BrowserService {
   private readonly inputQueue = new OwnedBrowserInputQueue()
   private readonly surfaceOwnership = new BrowserSurfaceOwnership()
   private readonly presentations = new BrowserPresentationRegistry()
+  private readonly external = new ExternalBrowserBackend({
+    getSettings: () => this.settings.get(),
+    getUserDataDir: () => app.getPath('userData')
+  })
   private disposed = false
 
   constructor(private readonly getWindow: () => BrowserWindow | undefined, private readonly emit: (event: BrowserEvent) => void,
@@ -186,7 +192,43 @@ export class BrowserService {
 
   getSettings(): BrowserSettings { return this.settings.get() }
 
-  updateSettings(patch: Partial<BrowserSettings>): BrowserSettings { return this.settings.update(patch) }
+  updateSettings(patch: Partial<BrowserSettings>): BrowserSettings {
+    const previous = this.settings.get()
+    const next = this.settings.update(patch)
+    if (
+      !next.aiEnabled ||
+      next.connectionMode === 'builtin' ||
+      next.connectionMode !== previous.connectionMode ||
+      next.externalChannel !== previous.externalChannel ||
+      next.cdpUrl !== previous.cdpUrl
+    ) {
+      void this.external.disconnect()
+    }
+    return next
+  }
+
+  externalStatus(): Promise<ExternalBrowserStatus> {
+    return this.external.getStatus()
+  }
+
+  externalTestConnection(
+    override?: Partial<Pick<BrowserSettings, 'connectionMode' | 'externalChannel' | 'cdpUrl'>>
+  ): Promise<ExternalBrowserStatus> {
+    return this.external.testConnection(override)
+  }
+
+  externalLaunchLoginWindow(input?: { channel?: BrowserExternalChannel; url?: string }): Promise<ExternalBrowserStatus> {
+    return this.external.launchLoginWindow(input)
+  }
+
+  async externalDisconnect(): Promise<ExternalBrowserStatus> {
+    await this.external.disconnect()
+    return this.external.getStatus()
+  }
+
+  externalLaunchCommand(input?: { channel?: BrowserExternalChannel; cdpUrl?: string }): ExternalBrowserLaunchCommand {
+    return this.external.getLaunchCommand(input)
+  }
 
   list(): BrowserTabState[] { return [...this.tabs.values()].map((entry) => this.state(entry)) }
 
@@ -506,6 +548,7 @@ export class BrowserService {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    void this.external.dispose()
     this.inputQueue.dispose()
     this.localFiles.dispose()
     this.presentations.clear()
@@ -560,6 +603,22 @@ export class BrowserService {
       if (!this.settings.get().aiEnabled) throw new Error('内置浏览器的 AI 操作已在设置中关闭')
       if (!request || typeof request !== 'object') throw new Error('浏览器工具请求无效')
       request = structuredClone(request)
+      if (this.settings.get().connectionMode !== 'builtin') {
+        const builtinTabHit = Boolean(request.tabId && this.tabs.has(request.tabId))
+        if (!builtinTabHit) {
+          if (request.action === 'open') {
+            const isLocal = request.url !== undefined && isLocalFileUrl(request.url)
+            const previewUrl = !isLocal && request.url !== undefined ? await this.workspacePreview?.(context, request.url) : undefined
+            assertConnection()
+            // Local HTML files and workspace previews always remain isolated in the builtin browser.
+            if (!isLocal && !previewUrl) {
+              return await this.external.execute(request, context, signal)
+            }
+          } else {
+            return await this.external.execute(request, context, signal)
+          }
+        }
+      }
       if (request.action === 'tabs') return { success: true, output: this.list().filter((tab) => contextsMatch(tab.context, context)), metadata: metadata(true) }
       if (request.action === 'open') {
         const url = request.url === undefined ? undefined : await this.workspacePreview?.(context, request.url)

@@ -7,8 +7,9 @@ import { join } from 'node:path'
 import { assertUpdateAdmission } from '../updates/admission'
 import { leaseAdminWindow } from './admin-lease'
 import { parseSseBlock } from './sse'
-import type { EngineSnapshot, StreamEvent } from '../../shared/ipc'
+import type { EngineRequestInput, EngineRequestResult, EngineSnapshot, StreamEvent } from '../../shared/ipc'
 import { formatEngineStartupStage } from '../../shared/ipc'
+import type { EngineRpcNotification } from '../../shared/engine-rpc'
 import { isExplicitRequestRejection } from '../../shared/stream-event'
 import type { EngineHealthDiagnostics, EngineHealthProbe } from '../../shared/engine-diagnostics'
 import { getSettings } from '../settings-store'
@@ -31,6 +32,12 @@ import { verifyChatDirectMedia } from './verify-direct-media'
 import { embeddedStartupStage } from './startup-diagnostics'
 import { reserveAvailablePort } from './sdk/port-finder'
 import { startProcess, type ProcessHandle } from './sdk/process-manager'
+import {
+  createLocalRpcCredentials,
+  EngineRpcClient,
+  isLocalRpcDisabled,
+  type LocalRpcCredentials
+} from './rpc-client'
 import { OwnedProcessLedger } from './sdk/process-lifecycle'
 import { waitUntilReady } from './sdk/readiness-probe'
 import { isHealthProbeCurrent } from './health-probe'
@@ -112,9 +119,35 @@ export class EngineHost extends EventEmitter {
   // handled only by dedicated main-process handlers and never returned to the renderer.
   private instanceToken = ''
   private activeRemoteWorkspaceRoot = ''
+  private rpcClient: EngineRpcClient | null = null
+  private rpcNotificationUnsubscribe: (() => void) | null = null
+  private readonly rpcNotificationListeners = new Set<(notification: EngineRpcNotification) => void>()
 
   getSnapshot(): EngineSnapshot {
     return this.snapshot
+  }
+
+  isRpcReady(): boolean {
+    return this.snapshot.mode === 'embedded' && this.rpcClient !== null && this.rpcClient.isReady()
+  }
+
+  getRpcClient(): EngineRpcClient | null {
+    return this.snapshot.mode === 'embedded' ? this.rpcClient : null
+  }
+
+  onNotification(listener: (notification: EngineRpcNotification) => void): () => void {
+    this.rpcNotificationListeners.add(listener)
+    return () => {
+      this.rpcNotificationListeners.delete(listener)
+    }
+  }
+
+  async request<T = unknown>(
+    input: EngineRequestInput,
+    ownedSignal?: AbortSignal
+  ): Promise<EngineRequestResult<T>> {
+    const { executeEngineRequest } = await import('./client')
+    return executeEngineRequest<T>(this, input, ownedSignal)
   }
 
   /** Diagnostics reuse the existing probes, so opening a monitor adds no HTTP heartbeat. */
@@ -491,6 +524,9 @@ export class EngineHost extends EventEmitter {
       if (!this.current(generation, signal)) return
       const dataDir = engineDataFile()
       this.instanceToken = randomBytes(32).toString('hex')
+      const rpcCredentials: LocalRpcCredentials | null = isLocalRpcDisabled()
+        ? null
+        : createLocalRpcCredentials()
       const handle = startProcess({
         binPath: runtime.entryPath,
         nodePath: runtime.nodePath,
@@ -498,6 +534,7 @@ export class EngineHost extends EventEmitter {
         cwd: runtimeConfig.cwd,
         port,
         dataDir,
+        rpc: rpcCredentials ?? undefined,
         env: {
           ...runtimeConfig.env,
           AETHER_ENGINE_HOST: '127.0.0.1',
@@ -554,6 +591,9 @@ export class EngineHost extends EventEmitter {
       })
       logger.info(`引擎已就绪 ${baseUrl}（pid ${handle.pid ?? '未知'}）`)
       this.startHealthWatch()
+      if (rpcCredentials) {
+        this.connectLocalRpc(generation, rpcCredentials)
+      }
     } finally {
       await reservation.release()
     }
@@ -587,6 +627,7 @@ export class EngineHost extends EventEmitter {
     this.startupController?.abort()
     this.starting = null
     this.stopHealthWatch()
+    this.disposeLocalRpc()
     this.transportController.abort()
     this.instanceToken = ''
     clearRemoteAttachments()
@@ -601,11 +642,62 @@ export class EngineHost extends EventEmitter {
   /** Invalidate transport immediately; retain exact owned handles until actual close. */
   private releaseResources(): Promise<void> {
     this.stopHealthWatch()
+    this.disposeLocalRpc()
     this.transportController.abort()
     this.instanceToken = ''
     this.activeRemoteWorkspaceRoot = ''
     clearRemoteAttachments()
     return this.ownedProcesses.stopAll()
+  }
+
+  private connectLocalRpc(generation: number, credentials: LocalRpcCredentials): void {
+    this.disposeLocalRpc()
+    if (this.snapshot.mode !== 'embedded' || !this.current(generation)) return
+    const client = new EngineRpcClient({
+      pipePath: credentials.pipePath,
+      token: credentials.token,
+      onLog: (level, message) => {
+        if (level === 'error') logger.error(message)
+        else if (level === 'warn') logger.warn(message)
+      }
+    })
+    this.rpcClient = client
+    this.rpcNotificationUnsubscribe = client.onNotification((notification) => {
+      if (this.rpcClient !== client || !this.current(generation)) return
+      this.dispatchRpcNotification(notification)
+    })
+    void client.connect().then(
+      (auth) => {
+        if (this.rpcClient !== client || !this.current(generation)) return
+        logger.info(`本地引擎 RPC 控制面已连接（instanceId=${auth.instanceId || '-'} protocol=${auth.protocolVersion}）`)
+      },
+      (error) => {
+        if (this.rpcClient !== client || !this.current(generation)) return
+        logger.warn(`本地引擎 RPC 控制面连接未就绪，继续使用 HTTP：${error instanceof Error ? error.message : String(error)}`)
+      }
+    )
+  }
+
+  private disposeLocalRpc(): void {
+    if (this.rpcNotificationUnsubscribe) {
+      this.rpcNotificationUnsubscribe()
+      this.rpcNotificationUnsubscribe = null
+    }
+    if (this.rpcClient) {
+      const client = this.rpcClient
+      this.rpcClient = null
+      client.dispose()
+    }
+  }
+
+  private dispatchRpcNotification(notification: EngineRpcNotification): void {
+    for (const listener of this.rpcNotificationListeners) {
+      try {
+        listener(notification)
+      } catch (error) {
+        logger.warn(`引擎 RPC 通知监听异常（${notification.method}）：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
   }
 
   stop(): Promise<EngineSnapshot> {
@@ -735,14 +827,31 @@ export class EngineHost extends EventEmitter {
     try {
       const timeoutMs = snapshot.mode === 'embedded' ? EMBEDDED_HEALTH_TIMEOUT_MS : REMOTE_HEALTH_TIMEOUT_MS
       const signal = AbortSignal.any([transport.signal, AbortSignal.timeout(timeoutMs)])
-      const health = await fetch(`${baseUrl}/health`, { signal, redirect: 'error' })
-      if (!health.ok) throw new Error(`HTTP ${health.status}`)
-      assertEngineHealth(await health.json())
-      endpoint = 'meta'
-      const response = await fetch(`${baseUrl}/meta`, { signal, redirect: 'error' })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const meta = parseEngineMeta(await response.json(), snapshot.buildId ?? undefined)
-      if (meta.instanceId !== instanceId) throw new Error('引擎实例已变化')
+      let healthVerifiedViaRpc = false
+      if (snapshot.mode === 'embedded' && this.rpcClient?.isReady()) {
+        try {
+          const rpcHealth = await this.rpcClient.call('engine.health', undefined, { timeoutMs, signal })
+          if (rpcHealth && (rpcHealth.ok === true || rpcHealth.status === 'ok' || rpcHealth.status === 'healthy')) {
+            if (typeof rpcHealth.instanceId === 'string' && rpcHealth.instanceId && instanceId && rpcHealth.instanceId !== instanceId) {
+              throw new Error('引擎实例已变化')
+            }
+            healthVerifiedViaRpc = true
+          }
+        } catch (rpcError) {
+          if (rpcError instanceof Error && rpcError.message === '引擎实例已变化') throw rpcError
+          // RPC 健康检查失败时透明回落本地 HTTP /health
+        }
+      }
+      if (!healthVerifiedViaRpc) {
+        const health = await fetch(`${baseUrl}/health`, { signal, redirect: 'error' })
+        if (!health.ok) throw new Error(`HTTP ${health.status}`)
+        assertEngineHealth(await health.json())
+        endpoint = 'meta'
+        const response = await fetch(`${baseUrl}/meta`, { signal, redirect: 'error' })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const meta = parseEngineMeta(await response.json(), snapshot.buildId ?? undefined)
+        if (meta.instanceId !== instanceId) throw new Error('引擎实例已变化')
+      }
       if (current()) {
         recordProbe = true
         const previousFailures = this.healthFailures
@@ -828,6 +937,166 @@ export class EngineHost extends EventEmitter {
     }
   }
   // ==================== 流式请求 ====================
+
+  /**
+   * 主进程流式安全控制面预检：执行账号路径拦截、目标引擎与远端工作区校验、
+   * 鉴权头注入以及聊天媒体/附件预检，返回可直接交给 `utilityProcess` 执行的 HTTP 参数。
+   */
+  async prepareSubagentWatchEndpoint(
+    toolProfile: ToolProfile = 'general'
+  ): Promise<{ baseUrl: string; headers: Record<string, string>; protocol: 1 | 2 } | null> {
+    const baseUrl = this.baseUrl
+    if (!baseUrl || this.snapshot.phase !== 'ready') return null
+    try {
+      const headers = {
+        ...subagentProtocolHeaders(2),
+        ...(await this.prepareRequestHeaders(baseUrl, toolProfile))
+      }
+      return { baseUrl, headers, protocol: 2 }
+    } catch {
+      return null
+    }
+  }
+
+  async prepareStreamRequest(
+    streamId: string,
+    path: string,
+    body: unknown,
+    signal: AbortSignal,
+    method: 'GET' | 'POST' = 'POST',
+    query?: Record<string, string>,
+    expectedEngine?: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>,
+    toolProfile: ToolProfile = 'general',
+    subagentProtocol?: 2
+  ): Promise<
+    | {
+        ok: true
+        url: string
+        method: 'GET' | 'POST'
+        headers: Record<string, string>
+        body?: string
+        mode: EngineSnapshot['mode']
+        requestSignal: AbortSignal
+      }
+    | {
+        ok: false
+        aborted?: boolean
+        errorEvent?: StreamEvent
+      }
+  > {
+    if (isAccountRequestPath(path)) {
+      return {
+        ok: false,
+        errorEvent: {
+          streamId,
+          type: 'error',
+          message: '请通过账号入口操作认证。',
+          requestRejected: true
+        }
+      }
+    }
+    const snapshot = this.snapshot
+    const boundExpectedEngine = expectedEngine ?? engineIdentityOf(snapshot)
+    const targetError =
+      engineTargetError(snapshot, boundExpectedEngine) ??
+      remoteRequestError(snapshot.mode, method, path, body) ??
+      remoteWorkspacePathError(snapshot.mode, method, path, body)
+    if (targetError) {
+      return {
+        ok: false,
+        errorEvent: { streamId, type: 'error', message: targetError, requestRejected: true }
+      }
+    }
+    const baseUrl = this.baseUrl
+    const requestSignal = AbortSignal.any([signal, this.requestSignal])
+    if (!baseUrl) {
+      return {
+        ok: false,
+        errorEvent: { streamId, type: 'error', message: '引擎未就绪', requestRejected: true }
+      }
+    }
+    try {
+      let url = `${baseUrl}${normalizeEnginePath(path)}`
+      if (query && Object.keys(query).length > 0) {
+        url += `?${new URLSearchParams(query).toString()}`
+      }
+      const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...subagentProtocolHeaders(subagentProtocol),
+        ...(await this.prepareRequestHeaders(baseUrl, toolProfile))
+      }
+      const chat = isChatSubmission(method, url, baseUrl, body)
+      const prepared =
+        chat && snapshot.mode === 'remote'
+          ? await prepareRemoteChatBody(body, {
+              baseUrl,
+              headers,
+              signal: requestSignal,
+              configuredRoot: this.remoteWorkspaceRoot,
+              target: snapshot
+            })
+          : body
+      const withVerifiedBase = chat
+        ? await verifyChatImageEditBase(prepared, { baseUrl, headers, signal: requestSignal })
+        : prepared
+      const requestBody = chat
+        ? await verifyChatDirectMedia(
+            await verifyChatMediaTurnOverrides(withVerifiedBase, {
+              baseUrl,
+              headers,
+              signal: requestSignal,
+              assertCurrent: () => {
+                const stale = engineTargetError(this.snapshot, boundExpectedEngine)
+                if (stale) throw new Error(stale)
+              }
+            }),
+            {
+              baseUrl,
+              headers,
+              signal: requestSignal,
+              assertCurrent: () => {
+                const stale = engineTargetError(this.snapshot, boundExpectedEngine)
+                if (stale) throw new Error(stale)
+              }
+            }
+          )
+        : withVerifiedBase
+      requestSignal.throwIfAborted()
+      return {
+        ok: true,
+        url,
+        method,
+        headers,
+        body: method === 'POST' ? JSON.stringify(requestBody ?? {}) : undefined,
+        mode: snapshot.mode,
+        requestSignal
+      }
+    } catch (error) {
+      if (requestSignal.aborted) {
+        return {
+          ok: false,
+          aborted: true,
+          errorEvent: {
+            streamId,
+            type: 'error',
+            message: '发送已取消，消息尚未发出',
+            requestRejected: true
+          }
+        }
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      return {
+        ok: false,
+        errorEvent: {
+          streamId,
+          type: 'error',
+          message,
+          requestRejected: true
+        }
+      }
+    }
+  }
 
   /**
    * 发起 SSE 请求并把事件转发给渲染进程。

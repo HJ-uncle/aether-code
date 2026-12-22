@@ -162,3 +162,31 @@ export function toGitPathspec(pattern: string, inSubmodule = false): string[] {
   // 第一条挡同名文件或目录本身，第二条挡该目录下的所有内容
   return [`${prefix}${anchored}`, `${prefix}${anchored}/**`]
 }
+
+/**
+ * 将 FilesExclude 转为 ripgrep `--glob` 排除模式列表。
+ * 与 compileSearchExclude 对齐：
+ *   - 跳过值为 false 的显式不排除条目；
+ *   - 无斜杠模式匹配任意层级的同名文件或目录及其子树；
+ *   - 含斜杠模式锚定工作区根。
+ */
+export function toRipgrepGlobs(exclude: FilesExclude | undefined): string[] {
+  if (!exclude) return []
+
+  const globs: string[] = []
+  for (const [rawPattern, value] of Object.entries(exclude)) {
+    if (value === false) continue
+    const trimmed = rawPattern.trim()
+    if (!trimmed) continue
+
+    const normalized = trimmed.replace(/\/\*\*$/, '').replace(/\/+$/, '')
+    if (!normalized || normalized.startsWith('/')) continue
+
+    if (normalized.includes('/')) {
+      globs.push(`!${normalized}`, `!${normalized}/**`)
+    } else {
+      globs.push(`!${normalized}`, `!${normalized}/**`, `!**/${normalized}/**`)
+    }
+  }
+  return globs
+}

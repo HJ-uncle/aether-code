@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { advanceReadRecovery, nextReadDelay } from '../errors/read-recovery'
 import { getEngineSource, getExpectedEngine, subscribeEngineSource } from './source'
 import type { SubagentRun, SubagentRunsPage, SubagentDiscoveryRef } from '@shared/subagent'
@@ -27,6 +27,11 @@ import {
 
 const runs = new Map<string, SubagentRun>()
 const listeners = new Set<() => void>()
+const runListeners = new Map<string, Set<() => void>>()
+const STREAM_NOTIFY_BATCH_MS = 80
+const pendingStreamRunIds = new Set<string>()
+let pendingStreamGlobal = false
+let streamNotifyTimer: ReturnType<typeof setTimeout> | null = null
 // Directory pagination and discovery polling states are only read by the
 // subagent directory surface. Keeping them on a separate listener set stops
 // periodic loading toggles from waking every run-only consumer in the shell.
@@ -76,8 +81,67 @@ let metaNotificationPending = false
 
 export type SubagentIngestResult = SubagentReduceResult
 
-function notify(): void {
-  if (notificationDepth) { notificationPending = true; return }
+function notifyRunListeners(runId?: string): void {
+  if (runId) {
+    const scoped = runListeners.get(runId)
+    if (scoped) for (const listener of scoped) listener()
+    return
+  }
+  for (const scoped of runListeners.values()) {
+    for (const listener of scoped) listener()
+  }
+}
+
+function flushStreamNotifications(): void {
+  if (streamNotifyTimer !== null) {
+    clearTimeout(streamNotifyTimer)
+    streamNotifyTimer = null
+  }
+  if (notificationDepth) {
+    if (pendingStreamGlobal || pendingStreamRunIds.size > 0) notificationPending = true
+    return
+  }
+  const runIds = pendingStreamRunIds.size > 0 ? [...pendingStreamRunIds] : []
+  const notifyGlobal = pendingStreamGlobal
+  pendingStreamRunIds.clear()
+  pendingStreamGlobal = false
+  for (const runId of runIds) notifyRunListeners(runId)
+  if (notifyGlobal) {
+    for (const listener of listeners) listener()
+  }
+}
+
+function scheduleStreamNotify(runId: string): void {
+  if (notificationDepth) {
+    notificationPending = true
+    pendingStreamRunIds.add(runId)
+    return
+  }
+  pendingStreamRunIds.add(runId)
+  pendingStreamGlobal = true
+  if (streamNotifyTimer === null) {
+    streamNotifyTimer = setTimeout(flushStreamNotifications, STREAM_NOTIFY_BATCH_MS)
+  }
+}
+
+function notify(runId?: string): void {
+  if (notificationDepth) {
+    notificationPending = true
+    if (runId) pendingStreamRunIds.add(runId)
+    return
+  }
+  if (runId) {
+    pendingStreamRunIds.delete(runId)
+    notifyRunListeners(runId)
+  } else {
+    if (streamNotifyTimer !== null) {
+      clearTimeout(streamNotifyTimer)
+      streamNotifyTimer = null
+    }
+    pendingStreamRunIds.clear()
+    pendingStreamGlobal = false
+    notifyRunListeners()
+  }
   for (const listener of listeners) listener()
 }
 
@@ -158,7 +222,7 @@ export function getSubagentCacheStats(): {
   return { residentBytes, residentRuns: runs.size, evictedRunCount }
 }
 
-function commit(result: SubagentIngestResult): SubagentIngestResult {
+function commit(result: SubagentIngestResult, deferStreaming = false): SubagentIngestResult {
   if ((result.status === 'applied' || result.status === 'verified-duplicate') && result.run) {
     if (result.status === 'verified-duplicate' && runs.get(result.run.runId) === result.run) {
       access.set(result.run.runId, ++cacheClock)
@@ -169,10 +233,41 @@ function commit(result: SubagentIngestResult): SubagentIngestResult {
     cacheRun(next)
     access.set(next.runId, ++cacheClock)
     enforceSubagentCacheBudget()
-    if (next !== previous) notify()
+    if (next !== previous) {
+      const canDefer =
+        deferStreaming &&
+        previous !== undefined &&
+        previous.status === next.status &&
+        previous.resultRef === next.resultRef &&
+        previous.stopReason === next.stopReason &&
+        previous.error?.message === next.error?.message &&
+        previous.agentName === next.agentName &&
+        previous.description === next.description
+      if (canDefer) scheduleStreamNotify(next.runId)
+      else notify(next.runId)
+    }
     return { ...result, run: runs.get(next.runId) ?? next }
   }
   return result
+}
+
+export function subscribeSubagentRun(runId: string, listener: () => void): () => void {
+  let scoped = runListeners.get(runId)
+  if (!scoped) {
+    scoped = new Set()
+    runListeners.set(runId, scoped)
+  }
+  scoped.add(listener)
+  return () => {
+    const current = runListeners.get(runId)
+    if (!current) return
+    current.delete(listener)
+    if (current.size === 0) runListeners.delete(runId)
+  }
+}
+
+export function getSubagentRunSnapshot(runId: string): SubagentRun | undefined {
+  return runs.get(runId)
 }
 
 export function subscribeSubagents(listener: () => void): () => void {
@@ -221,7 +316,61 @@ export function ingestSubagentEventResult(raw: unknown): SubagentIngestResult {
     raw && typeof raw === 'object' && 'runId' in raw && typeof raw.runId === 'string'
       ? raw.runId
       : undefined
-  return commit(reduceSubagentEvent(id ? runs.get(id) : undefined, raw))
+  return commit(reduceSubagentEvent(id ? runs.get(id) : undefined, raw), true)
+}
+
+/**
+ * Apply an already-reduced minimal incremental patch emitted by `utilityProcess`'s
+ * `SubagentAggregator` over the direct `MessagePort`, bypassing redundant reducer work
+ * on the renderer main thread and notifying only affected `runId` listeners.
+ */
+export function applySubagentPatch(patch: import('@shared/ipc').SubagentPatchPayload): void {
+  if (!patch) return
+  const changedIds = new Set<string>()
+  let structuralChange = false
+
+  if (Array.isArray(patch.removedRunIds)) {
+    for (const removedId of patch.removedRunIds) {
+      if (typeof removedId !== 'string' || !runs.has(removedId)) continue
+      removeCachedRun(removedId)
+      changedIds.add(removedId)
+      structuralChange = true
+    }
+  }
+
+  if (Array.isArray(patch.updatedRuns)) {
+    for (const incoming of patch.updatedRuns) {
+      if (!incoming || typeof incoming.runId !== 'string' || !incoming.runId) continue
+      const previous = runs.get(incoming.runId)
+      // Guard against out-of-order stale patches when renderer already has a newer local snapshot.
+      if (previous && incoming.lastSeq < previous.lastSeq) continue
+      const next = toSubagentView(incoming)
+      cacheRun(next)
+      access.set(next.runId, ++cacheClock)
+      changedIds.add(next.runId)
+      if (!previous || previous.status !== next.status || previous.parentSessionId !== next.parentSessionId) {
+        structuralChange = true
+      }
+    }
+  }
+
+  if (changedIds.size === 0) return
+  enforceSubagentCacheBudget()
+  for (const runId of changedIds) {
+    notifyRunListeners(runId)
+  }
+  if (structuralChange || patch.source !== 'stream') {
+    for (const listener of listeners) listener()
+  } else {
+    // Coalesce global panel list redraws while targeted cards already updated above.
+    const firstChanged = changedIds.values().next().value
+    if (firstChanged) scheduleStreamNotify(firstChanged)
+  }
+}
+
+export function isUtilitySubagentAggregatorActive(): boolean {
+  if (typeof window === 'undefined') return false
+  return Boolean(window.aether?.engine?.subagent?.isUtilityConnected?.())
 }
 
 export function getSubagentRuns(parentSessionId: string | null): SubagentRun[] {
@@ -296,7 +445,11 @@ function matchesRef(run: SubagentRun, ref: SubagentDiscoveryRef): boolean {
 
 const noSubscription = (): (() => void) => () => {}
 export function useSubagentRun(runId: string | undefined, enabled = true): SubagentRun | undefined {
-  return useSyncExternalStore(enabled ? subscribeSubagents : noSubscription, () => (runId ? runs.get(runId) : undefined))
+  const subscribe = useCallback(
+    (listener: () => void) => (enabled && runId ? subscribeSubagentRun(runId, listener) : noSubscription()),
+    [enabled, runId]
+  )
+  return useSyncExternalStore(subscribe, () => (runId ? runs.get(runId) : undefined))
 }
 
 export function forgetSubagentSession(parentSessionId: string): void {
@@ -311,6 +464,13 @@ export function forgetSubagentSession(parentSessionId: string): void {
   cycleNextAt.delete(parentSessionId)
   pendingAnchors.delete(parentSessionId)
   for (const [id, run] of runs) if (run.parentSessionId === parentSessionId) removeCachedRun(id)
+  if (streamNotifyTimer !== null) {
+    clearTimeout(streamNotifyTimer)
+    streamNotifyTimer = null
+  }
+  pendingStreamRunIds.clear()
+  pendingStreamGlobal = false
+  notifyRunListeners()
   for (const listener of listeners) listener()
   for (const listener of metaListeners) listener()
 }
@@ -565,6 +725,16 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
                 state: acknowledgeSubagentDiscoveryRef(latestState, ref.ref.runId, ref.ref.revision) })
             }
           }
+          if (input.mode === 'active' && result.state.baseline?.complete) {
+            // Reconcile any locally-active run absent from the server's complete active baseline:
+            // changes mode starts at baseline.upper and will never replay an already-committed terminal revision.
+            const missingActiveIds = [...runs.values()]
+              .filter(run => run.parentSessionId === parentSessionId && isSubagentActive(run.status) && !result.state.refs.has(run.runId))
+              .map(run => run.runId)
+            for (const runId of missingActiveIds) {
+              void refreshSubagentRun(runId, undefined, 'background').catch(() => {})
+            }
+          }
         } catch (cause) {
           if (!current()) return
           const latest = discovery.get(parentSessionId)?.state
@@ -724,6 +894,54 @@ subscribeEngineSource(() => {
   cycleNextAt.clear()
   pendingAnchors.clear()
   runGenerations.clear()
+  if (streamNotifyTimer !== null) {
+    clearTimeout(streamNotifyTimer)
+    streamNotifyTimer = null
+  }
+  pendingStreamRunIds.clear()
+  pendingStreamGlobal = false
+  notifyRunListeners()
   for (const listener of listeners) listener()
   for (const listener of metaListeners) listener()
 })
+
+let engineNotificationSubscribed = false
+let utilitySubagentPatchSubscribed = false
+
+export function bindUtilitySubagentPatches(): void {
+  if (utilitySubagentPatchSubscribed) return
+  if (typeof window === 'undefined') return
+  const onPatch = window.aether?.engine?.subagent?.onPatch
+  if (typeof onPatch !== 'function') return
+  utilitySubagentPatchSubscribed = true
+  onPatch((patch) => {
+    applySubagentPatch(patch)
+  })
+}
+
+export function bindSubagentRpcNotifications(): void {
+  if (engineNotificationSubscribed) return
+  if (typeof window === 'undefined') return
+  const onNotification = window.aether?.engine?.onNotification
+  if (typeof onNotification !== 'function') return
+  engineNotificationSubscribed = true
+  onNotification((notification) => {
+    if (!notification || notification.method !== 'subagent.lifecycle') return
+    // When utilityProcess SubagentAggregator is connected, main forwards
+    // `subagent.lifecycle` directly to the utility process for background fetch + patch push.
+    if (isUtilitySubagentAggregatorActive()) return
+    const params = notification.params
+    const runId =
+      params && typeof params === 'object' && typeof (params as { runId?: unknown }).runId === 'string'
+        ? (params as { runId: string }).runId.trim()
+        : ''
+    if (!runId) return
+    void refreshSubagentRun(runId, undefined, 'background').catch(() => {
+      // Background refresh failure is non-fatal; existing poll/manual refresh remains available.
+    })
+  })
+}
+
+bindUtilitySubagentPatches()
+bindSubagentRpcNotifications()
+

@@ -14,14 +14,15 @@
 <p>为控制每轮对话的工具定义上下文开销，Aether 按三层机制组织内置工具：</p>
 <ul>
   <li><strong>两套工具档位（<code>code</code> / <code>general</code>）</strong>：按研发或通用任务性质区分默认常驻的核心高频工具。</li>
-  <li><strong>19 类动态按需加载目录</strong>：全部已注册内置工具按 <strong>19 类</strong>（加兜底 <code>Other</code> 类）归档；首轮默认暴露当前档位核心工具，其余档位允许的内置工具由模型调用 <code>load_tools</code> 按需加载，无需用户干预。</li>
+  <li><strong>动态按需加载目录</strong>：全部已注册内置工具按功能域（含可选 Windows <code>Desktop</code> 桌面 CUA 工具集，默认关闭，显式开启后才注册且不向插件开放）归档；首轮默认暴露当前档位核心工具，其余档位允许的内置工具由模型调用 <code>load_tools</code> 按需加载，无需用户干预。</li>
   <li><strong>6 组 <code>@</code> 手动内置工具包</strong>：在 <code>general</code> 工具档位下，用户可在对话输入框键入 <code>@</code>，从<strong>「内置工具包」</strong>分组手动开启 <strong>6 组</strong>管理工具包（如<strong>「Skill 管理」「MCP 管理」</strong>等），让模型协助管理平台配置。</li>
 </ul>
 
-<h3 id="command-jobs">后台命令与交互输入</h3>
-<p>构建、测试等有限命令通常在前台等待退出。在有相应工具权限的 <code>code</code> 或 <code>general</code> 会话中，AI 也可以用 <code>execute_cmd</code> 的 <code>background: true</code> 和 <code>interactive: true</code> 选项启动需要持续输入的命令。</p>
+<h3 id="command-jobs">后台命令、伪终端（PTY）与实时输出</h3>
+<p>构建、测试等有限命令通常在前台等待退出，运行期间会通过实时增量流（<code>commandOutputDelta</code>）向对话过程区推送清洗后的最新输出。</p>
+<p>在有相应权限的 <code>code</code> 或 <code>general</code> 会话中，AI 也可以用 <code>execute_cmd</code> 的 <code>background: true</code>、<code>interactive: true</code> 或 <code>pty: true</code>（可选 <code>cols</code> / <code>rows</code>，Windows 使用系统 ConPTY）启动交互或依赖 TTY 的命令。</p>
 <ul>
-  <li><strong>提交输入</strong>：使用启动时返回的 <code>jobId</code>，调用 <code>write_command_stdin</code> 向同一命令写入 UTF-8 文本，单次最多 64 KiB。输入结束后可传 <code>closeStdin: true</code> 关闭输入并发送 EOF。</li>
+  <li><strong>提交输入与调整窗口</strong>：使用启动时返回的 <code>jobId</code>，调用 <code>write_command_stdin</code> 向同一命令写入 UTF-8 文本（单次最多 64 KiB），也可在 PTY 模式下传入 <code>cols</code> / <code>rows</code> 动态调整终端尺寸。管道模式下输入结束后可传 <code>closeStdin: true</code> 发送 EOF；PTY 模式下建议发送程序退出指令或控制字符。</li>
   <li><strong>跟进任务</strong>：<code>command_output</code> 读取状态与新输出，<code>cancel_command</code> 停止任务。<code>wait_command</code> 和 <code>wait_commands</code> 默认等待 30 秒，最长 5 分钟；等待超时不会取消命令或重新执行。</li>
 </ul>
 
@@ -62,6 +63,7 @@
   <li><strong>页面与标签管理</strong>：<code>browser_tabs</code>、<code>browser_open</code>、<code>browser_navigate</code>、<code>browser_set_viewport</code>、<code>browser_close</code>。</li>
   <li><strong>元素交互与等待</strong>：<code>browser_snapshot</code>、<code>browser_click</code>、<code>browser_fill</code>、<code>browser_scroll</code>、<code>browser_press_key</code>、<code>browser_wait</code>。</li>
   <li><strong>截图与运行观测</strong>：<code>browser_screenshot</code>、<code>browser_save_screenshot</code>、<code>browser_console</code>、<code>browser_network</code>、<code>browser_network_request</code>。</li>
+  <li><strong>外部 Chrome / Edge 复用约束</strong>：切换为 <code>persistent-profile</code> 或 <code>external-cdp</code> 后，仅操作普通 <code>http:</code> / <code>https:</code> 标签，绝不关闭外部浏览器、非 AI 创建标签或清理外部数据。</li>
 </ul>
 
 <div class="callout">

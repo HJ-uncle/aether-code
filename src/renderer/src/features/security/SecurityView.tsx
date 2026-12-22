@@ -2,8 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { useApp } from '@renderer/core/app-context'
 import { getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { useSessionState } from '@renderer/features/sessions/state'
-import { ACTION_LABELS, MODE_DESCRIPTORS, deletePolicy, getSourceChangeProtection, listPolicies, resetPolicies, setSourceChangeProtection, updatePolicy,
-  type PolicyAction, type PolicyRule, type SecurityMode } from '@renderer/core/engine/security'
+import { ACTION_LABELS, DEFAULT_GUARDIAN_CONFIG, GUARDIAN_TIMEOUT_MAX_MS, GUARDIAN_TIMEOUT_MIN_MS, MODE_DESCRIPTORS, SECURITY_AUDIT_EVENT_LABELS,
+  clampGuardianTimeoutMs, deletePolicy, getGuardianConfig, getSourceChangeProtection, listPolicies, normalizeGuardianModelKey, resetPolicies,
+  setSourceChangeProtection, updateGuardianConfig, updatePolicy,
+  type GuardianConfig, type PolicyAction, type PolicyRule, type SecurityMode } from '@renderer/core/engine/security'
 import { changeSecurityMode, useSecurityMode } from '@renderer/core/engine/security-store'
 import { Icon } from '@renderer/ui/icons'
 import { Dialog } from '@renderer/ui/Dialog'
@@ -22,6 +24,7 @@ const MODE_SUMMARIES: Record<SecurityMode, string> = {
   'full-access': '本会话操作确认自动通过；提问仍需回答，保留审计日志。'
 }
 const ACTION_OPTIONS = (Object.keys(ACTION_LABELS) as PolicyAction[]).map(value => ({ value, label: ACTION_LABELS[value] }))
+export { SECURITY_AUDIT_EVENT_LABELS }
 
 export function SecurityView(): JSX.Element {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -44,6 +47,12 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
   const [sourceProtectionLoading, setSourceProtectionLoading] = useState(false)
   const [sourceProtectionSaving, setSourceProtectionSaving] = useState(false)
   const [sourceProtectionError, setSourceProtectionError] = useState('')
+  const [guardian, setGuardian] = useState<GuardianConfig>(DEFAULT_GUARDIAN_CONFIG)
+  const [guardianModelInput, setGuardianModelInput] = useState('')
+  const [guardianTimeoutInput, setGuardianTimeoutInput] = useState(String(DEFAULT_GUARDIAN_CONFIG.timeoutMs))
+  const [guardianLoading, setGuardianLoading] = useState(false)
+  const [guardianSaving, setGuardianSaving] = useState(false)
+  const [guardianError, setGuardianError] = useState('')
   const [busy, setBusy] = useState(false)
   const [query, setQuery] = useState('')
   const [actionFilter, setActionFilter] = useState('all')
@@ -81,7 +90,24 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
       if (current()) setSourceProtectionLoading(false)
     }
   }, [current])
-  useEffect(() => { if (ready) { void loadRules(); void loadSourceProtection() } }, [ready, loadRules, loadSourceProtection])
+  const loadGuardian = useCallback(async (): Promise<void> => {
+    if (!current()) return
+    setGuardianLoading(true)
+    setGuardianError('')
+    try {
+      const config = await getGuardianConfig()
+      if (current()) {
+        setGuardian(config)
+        setGuardianModelInput(config.modelKey ?? '')
+        setGuardianTimeoutInput(String(config.timeoutMs))
+      }
+    } catch (error) {
+      if (current()) setGuardianError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (current()) setGuardianLoading(false)
+    }
+  }, [current])
+  useEffect(() => { if (ready) { void loadRules(); void loadSourceProtection(); void loadGuardian() } }, [ready, loadRules, loadSourceProtection, loadGuardian])
   useEffect(() => { if (ready) void refreshMode(sessionId) }, [ready, sessionId, refreshMode])
   useLayoutEffect(() => {
     if (!focusAfterRemoval.current) return
@@ -153,6 +179,32 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
     const confirmed = await confirmDialog({ title: '恢复默认策略规则', body: '确定恢复默认策略规则吗？现有规则的改动会全部丢失。', confirmText: '恢复默认', danger: true })
     if (confirmed) void mutateRules(async () => { await resetPolicies(); await loadRules() })
   }
+  const saveGuardian = async (nextPatch?: Partial<GuardianConfig>): Promise<void> => {
+    if (!ready || guardianSaving) return
+    setGuardianSaving(true)
+    setGuardianError('')
+    const payload: GuardianConfig = {
+      enabled: nextPatch?.enabled ?? guardian.enabled,
+      maxAutoApproveRisk: 'low',
+      modelKey: normalizeGuardianModelKey(nextPatch?.modelKey !== undefined ? nextPatch.modelKey : guardianModelInput),
+      timeoutMs: clampGuardianTimeoutMs(nextPatch?.timeoutMs !== undefined ? nextPatch.timeoutMs : guardianTimeoutInput)
+    }
+    try {
+      const saved = await updateGuardianConfig(payload)
+      if (current()) {
+        setGuardian(saved)
+        setGuardianModelInput(saved.modelKey ?? '')
+        setGuardianTimeoutInput(String(saved.timeoutMs))
+      }
+    } catch (error) {
+      if (current()) setGuardianError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (current()) setGuardianSaving(false)
+    }
+  }
+  const guardianDirty =
+    normalizeGuardianModelKey(guardianModelInput) !== guardian.modelKey ||
+    clampGuardianTimeoutMs(guardianTimeoutInput) !== guardian.timeoutMs
   const needle = query.trim().toLocaleLowerCase()
   const visibleRules = rules.filter(rule => (actionFilter === 'all' || rule.action === actionFilter) &&
     (!needle || [rule.name, rule.command, rule.argPattern, rule.description].filter(Boolean).join(' ').toLocaleLowerCase().includes(needle)))
@@ -210,6 +262,70 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
         </article>
       </div>
       {sourceProtectionError ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setSourceProtectionError('')}>{sourceProtectionError}</InlineNotice> : null}
+    </section>
+
+    <section className="security-section" aria-label="Guardian 语义自动审批">
+      <ResourceSettingsHeader
+        title="Guardian 语义自动审批"
+        description="仅自动放行低风险未知命令，绝不绕过硬删除与显式拒绝规则，审查超时或异常自动回退人工确认。"
+      />
+      <div className="resource-list security-guardian-card" role="list" aria-label="Guardian 自动审批设置">
+        <article role="listitem" className="resource-row">
+          <div className="resource-row__main">
+            <span className="resource-row__copy">
+              <strong>启用 Guardian 语义自动审批</strong>
+              <span className="security-rule__description">默认关闭；开启后仅自动放行低风险未知命令，硬删除、显式拒绝规则与高风险命令仍由策略或人工确认把关。</span>
+            </span>
+          </div>
+          <div className="resource-row__actions">
+            <Toggle
+              checked={guardian.enabled}
+              disabled={!ready || guardianLoading || guardianSaving}
+              label="启用 Guardian 语义自动审批"
+              onChange={next => void saveGuardian({ enabled: next })}
+            />
+          </div>
+        </article>
+        <div className="security-guardian-fields">
+          <label className="security-guardian-field">
+            <span>独立审查模型（可选）</span>
+            <input
+              type="text"
+              className="field__input"
+              aria-label="独立审查模型"
+              placeholder="留空跟随会话主模型"
+              value={guardianModelInput}
+              disabled={!ready || guardianLoading || guardianSaving}
+              onChange={event => setGuardianModelInput(event.target.value)}
+            />
+          </label>
+          <label className="security-guardian-field security-guardian-field--timeout">
+            <span>审查超时（ms）</span>
+            <input
+              type="number"
+              className="field__input"
+              aria-label="审查超时（ms）"
+              min={GUARDIAN_TIMEOUT_MIN_MS}
+              max={GUARDIAN_TIMEOUT_MAX_MS}
+              step={500}
+              value={guardianTimeoutInput}
+              disabled={!ready || guardianLoading || guardianSaving}
+              onChange={event => setGuardianTimeoutInput(event.target.value)}
+            />
+          </label>
+          <div className="security-guardian-actions">
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={!ready || guardianLoading || guardianSaving || !guardianDirty}
+              onClick={() => void saveGuardian()}
+            >
+              {guardianSaving ? '保存中…' : '保存配置'}
+            </button>
+          </div>
+        </div>
+      </div>
+      {guardianError ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setGuardianError('')}>{guardianError}</InlineNotice> : null}
     </section>
 
     <section ref={rulesSection} tabIndex={-1} className="security-section" aria-label="策略规则">

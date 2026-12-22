@@ -1,4 +1,4 @@
-import type { ChatSsePayload } from '@shared/ipc'
+import type { ChatSsePayload, EngineCommandOutputDelta } from '@shared/ipc'
 import type { ChatMessage, TimelineItem } from './useChat'
 import { finishTool, normalizeTool } from './chat-history'
 import { mergePending, normalizePending } from './pending'
@@ -15,6 +15,55 @@ function appendTimeline(items: TimelineItem[], kind: 'thinking' | 'content', tex
   } else {
     items.push({ kind, text })
   }
+}
+
+export const DEFAULT_LIVE_TOOL_OUTPUT_LIMIT = 64 * 1024
+
+export function commandOutputDeltaKey(delta: EngineCommandOutputDelta): string {
+  return delta.toolCallId ? `call:${delta.toolCallId}` : `job:${delta.jobId}`
+}
+
+export function mergeCommandOutputDelta(
+  prev: EngineCommandOutputDelta,
+  next: EngineCommandOutputDelta
+): EngineCommandOutputDelta {
+  const dropped = (prev.droppedBytes ?? 0) + (next.droppedBytes ?? 0)
+  const pty = prev.pty || next.pty ? true : next.pty ?? prev.pty
+  return {
+    ...prev,
+    ...next,
+    toolCallId: next.toolCallId ?? prev.toolCallId,
+    jobId: next.jobId || prev.jobId,
+    delta: `${prev.delta}${next.delta}`,
+    offset: next.offset,
+    seq: next.seq,
+    ...(dropped > 0 ? { droppedBytes: dropped } : {}),
+    ...(pty !== undefined ? { pty } : {})
+  }
+}
+
+export function appendLiveToolOutput(
+  prev: string,
+  delta: string,
+  limit = DEFAULT_LIVE_TOOL_OUTPUT_LIMIT
+): { text: string; truncated: boolean } {
+  const combined = prev ? (delta ? `${prev}${delta}` : prev) : delta
+  if (limit <= 0) return { text: '', truncated: combined.length > 0 }
+  if (combined.length <= limit) return { text: combined, truncated: false }
+  const cutIndex = combined.length - limit
+  let tail = combined.slice(cutIndex)
+  // 若裁切点落在行中，尽量对齐其后的首个 \n 避免首行半截（且保证不会把仅有一行的输出裁空）
+  if (combined[cutIndex - 1] !== '\n') {
+    const firstNewline = tail.indexOf('\n')
+    if (firstNewline >= 0 && firstNewline + 1 < tail.length) {
+      tail = tail.slice(firstNewline + 1)
+    } else if (tail.length > 1) {
+      // 避免裁切点恰好拆开 UTF-16 代理对，丢弃孤立的低代理码元
+      const firstCode = tail.charCodeAt(0)
+      if (firstCode >= 0xdc00 && firstCode <= 0xdfff) tail = tail.slice(1)
+    }
+  }
+  return { text: tail, truncated: true }
 }
 
 export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
@@ -211,6 +260,42 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       state: 'unknown'
     }, raw))
     return { ...message, tools, items: [...message.items, { kind: 'tool', id }] }
+  }
+
+  if (payload.commandOutputDelta) {
+    const delta = payload.commandOutputDelta
+    let index = -1
+    if (delta.toolCallId) {
+      index = message.tools.findIndex((tool) => tool.id === delta.toolCallId)
+    }
+    if (index < 0 && delta.jobId) {
+      index = message.tools.findIndex((tool) => tool.commandJob?.jobId === delta.jobId)
+    }
+    if (index < 0) {
+      for (let i = message.tools.length - 1; i >= 0; i -= 1) {
+        const candidate = message.tools[i]
+        if (candidate.state === 'running' && candidate.name === 'execute_cmd') {
+          index = i
+          break
+        }
+      }
+    }
+    if (index < 0) return message
+    const target = message.tools[index]
+    if (target.state !== 'running') return message
+    const appended = appendLiveToolOutput(target.liveOutput ?? '', delta.delta)
+    const droppedBytes = (target.liveOutputDroppedBytes ?? 0) + (delta.droppedBytes ?? 0)
+    const liveOutputTruncated = Boolean(target.liveOutputTruncated || appended.truncated)
+    const liveOutputPty = delta.pty !== undefined ? delta.pty : target.liveOutputPty
+    const tools = message.tools.slice()
+    tools[index] = {
+      ...target,
+      liveOutput: appended.text,
+      liveOutputTruncated,
+      ...(droppedBytes > 0 ? { liveOutputDroppedBytes: droppedBytes } : {}),
+      ...(liveOutputPty !== undefined ? { liveOutputPty } : {})
+    }
+    return { ...message, tools }
   }
 
   return message

@@ -316,7 +316,7 @@ function JobOutput({ initial, sessionId, source, enabled, ready, position, onRes
     {outputError ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={outputError} fallback="暂时无法读取命令日志。" /><button type="button" aria-label="重试读取日志" title="重试" disabled={!enabled || !ready || loading} onClick={() => setRetry(value => value + 1)}><Icon name="refresh" size={14} /></button><DismissButton onDismiss={() => setOutputError('')} disabled={loading} /></div> : null}
     {job.error && !stopMessage ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={job.error.message || job.error.code} fallback="命令执行失败。" /></div> : stopMessage ? <p className="work-terminal-panel__notice">{stopMessage}</p> : null}
     {output?.truncated ? <p className="work-terminal-panel__notice">仅显示最近保留的日志，较早内容已截断。</p> : null}
-    {output?.tail && !output.truncated ? <p className="work-terminal-panel__notice">仅显示最近输出，较早日志仍保留在磁盘。</p> : null}
+    {output?.tail && !output.truncated && ((output.entries[0]?.seq ?? 1) > 1 || job.earliestCursor > 0) ? <p className="work-terminal-panel__notice">仅显示最近输出，较早日志仍保留在磁盘。</p> : null}
     <pre ref={scroller} className="work-terminal-panel__output" aria-label="命令输出" tabIndex={0} onScroll={() => {
       if (!enabled || scrollFrame.current !== null) return
       scrollFrame.current = requestAnimationFrame(() => { scrollFrame.current = null; sampleScroll() })

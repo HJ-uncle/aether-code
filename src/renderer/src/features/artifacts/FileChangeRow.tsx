@@ -36,10 +36,11 @@ export const FileChangeRow = memo(function FileChangeRow({ change, state, onOpen
     <span className="work-file-change-row__action">{action}</span>
     <span className="work-file-change-row__name">{name}</span>
     {state !== 'done' ? <span className="work-file-change-row__state">{stateLabels[state]}</span> : null}
-    {stats ? <span className="work-file-change-row__stats"
+    {stats && (stats.added > 0 || stats.removed > 0) ? <span className="work-file-change-row__stats"
       aria-label={`${stats.approximate ? '估算：' : ''}新增 ${stats.added} 行，删除 ${stats.removed} 行`}>
       {stats.approximate ? <span className="work-file-change-row__estimate">估算</span> : null}
-      <span className="work-file-change-row__added">+{stats.added}</span><span className="work-file-change-row__removed">-{stats.removed}</span>
+      {stats.added > 0 ? <span className="work-file-change-row__added">+{stats.added}</span> : null}
+      {stats.removed > 0 ? <span className="work-file-change-row__removed">-{stats.removed}</span> : null}
     </span> : <span className="work-file-change-row__code" data-change-code={sessionFileChangeCode(change)}>{sessionFileChangeCode(change)}</span>}
     <Icon name="chevron-right" size={12} className="work-file-change-row__chevron" />
   </button>{tooltip}</>

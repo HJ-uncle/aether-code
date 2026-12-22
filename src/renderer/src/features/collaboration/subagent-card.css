@@ -45,19 +45,10 @@
 .work-subagent-card--compact[data-running='true'] .work-subagent-card__icon { color: var(--accent); }
 .work-subagent-card--compact .work-subagent-card__action { flex: 0 0 9em; color: var(--fg-muted); white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  @supports (background-clip: text) {
-    .work-subagent-card--compact[data-running='true'] .work-subagent-card__action {
-      --ui-text-sweep-width: 4.5em;
-      background-color: var(--fg-muted);
-      background-image: linear-gradient(110deg, transparent 12%, var(--fg-strong) 50%, transparent 88%);
-      background-size: var(--ui-text-sweep-width) 100%;
-      background-repeat: no-repeat;
-      background-position: calc(0px - var(--ui-text-sweep-width)) center;
-      background-clip: text;
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      animation: ui-text-sweep 2s linear infinite;
-    }
+  .work-subagent-card--compact[data-running='true'] .work-subagent-card__action {
+    color: var(--fg-muted);
+    will-change: opacity;
+    animation: ui-text-sweep 2.2s ease-in-out infinite;
   }
 }
 .work-subagent-card--compact .work-subagent-card__identity { flex: 1; }

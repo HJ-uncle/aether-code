@@ -107,9 +107,12 @@
   50% { transform: scaleY(0.95); opacity: 1; }
 }
 
+/* Compositor-only subtle pulse replaces non-composited background-position sweep
+   so high-refresh displays (120/144Hz) do not trigger main-thread Paint + GPU
+   texture uploads on every frame while tasks or subagents are running. */
 @keyframes ui-text-sweep {
-  0%, 10% { background-position: calc(0px - var(--ui-text-sweep-width, 4.5em)) center; }
-  86%, 100% { background-position: var(--ui-text-sweep-end, calc(100% + var(--ui-text-sweep-width, 4.5em))) center; }
+  0%, 100% { opacity: 0.96; }
+  50% { opacity: 0.54; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -9435,6 +9438,72 @@ select.field__input {
   color: var(--fg-faint);
   font-size: 10px;
   flex-shrink: 0;
+}
+.git-branchbar__option-tag {
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.git-branchbar__group--row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.git-branchbar__group-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.git-branchbar__mini-btn {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.git-branchbar__mini-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.git-branchbar__mini-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.git-branchbar__worktree {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.git-branchbar__worktree.is-current .git-branchbar__worktree-btn {
+  background: var(--menu-selected-bg);
+}
+.git-branchbar__worktree-btn {
+  flex: 1;
+  min-width: 0;
+}
+.git-branchbar__worktree-remove {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: var(--menu-row-radius);
+  flex-shrink: 0;
+}
+.git-branchbar__worktree-remove:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
 }
 .git-branchbar__option-detail {
   color: var(--fg-faint);

@@ -227,6 +227,78 @@ const pty = require('node-pty')
 check(typeof pty.spawn === 'function', 'PTY native module failed to load')
 require(join(root, 'node_modules/node-pty/prebuilds/win32-x64/conpty.node'))
 
+// Real ConPTY spawn smoke test under bundled Node 24.24.0: verify process.stdout.isTTY === true and clean exit.
+async function verifyPtySpawnRuntime() {
+  const marker = '__AETHER_PTY_TTY_OK__:true'
+  return await new Promise((resolve, reject) => {
+    let output = ''
+    let settled = false
+    let exited = false
+    let exitCodeSeen = null
+    let drainTimer = null
+    let proc = null
+    const finish = (err, result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(hardTimer)
+      if (drainTimer) clearTimeout(drainTimer)
+      if (err) {
+        try { proc?.kill() } catch {}
+        reject(err)
+        return
+      }
+      resolve(result)
+    }
+    const hardTimer = setTimeout(() => {
+      finish(new Error(`PTY spawn smoke timed out after 8000ms (output=${JSON.stringify(output.slice(-200))})`))
+    }, 8_000)
+    try {
+      proc = pty.spawn(
+        process.execPath,
+        ['-e', "console.log('__AETHER_PTY_TTY_OK__:' + String(Boolean(process.stdout.isTTY)))"],
+        {
+          cwd: root,
+          env: process.env,
+          useConpty: true,
+          useConptyDll: false,
+          cols: 80,
+          rows: 24
+        }
+      )
+    } catch (err) {
+      finish(err instanceof Error ? err : new Error(String(err)))
+      return
+    }
+    proc.onData((chunk) => {
+      output += chunk
+      if (exited && exitCodeSeen === 0 && output.includes(marker)) {
+        finish(null, { exitCode: 0, isTTY: true })
+      }
+    })
+    proc.onExit(({ exitCode }) => {
+      exited = true
+      exitCodeSeen = exitCode
+      if (exitCode !== 0) {
+        finish(new Error(`PTY spawn smoke exited with code ${exitCode} (output=${JSON.stringify(output.slice(-200))})`))
+        return
+      }
+      if (output.includes(marker)) {
+        finish(null, { exitCode: 0, isTTY: true })
+        return
+      }
+      drainTimer = setTimeout(() => {
+        if (output.includes(marker)) {
+          finish(null, { exitCode: 0, isTTY: true })
+        } else {
+          finish(new Error(`PTY spawn smoke expected process.stdout.isTTY === true, got: ${JSON.stringify(output.slice(-200))}`))
+        }
+      }, 250)
+    })
+  })
+}
+const ptyRuntime = await verifyPtySpawnRuntime()
+check(ptyRuntime.exitCode === 0 && ptyRuntime.isTTY === true, 'PTY spawn smoke failed')
+
 // Pruning guard #3: verify TypeScript runtime, default lib.*.d.ts, zh-cn locale and decoupled TLS fallbackPath.
 const ts = require('typescript')
 check(typeof ts.createLanguageService === 'function', 'TypeScript API missing')
@@ -335,6 +407,7 @@ console.log(JSON.stringify({
   imageDecoder: imagePixelProbe ? 'pixel-verified' : imageCapable ? 'files-verified' : 'not-applicable',
   officeRecalculate: officeRecalculateVerified,
   pty: true,
+  ptyRuntime,
   typescript: ts.version,
   typescriptLocaleZhCn: true,
   languageServer: languageServer.stdout.trim(),

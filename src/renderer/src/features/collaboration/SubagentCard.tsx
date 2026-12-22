@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useState, type JSX } from 'react'
+import { createContext, useContext, useMemo, type JSX } from 'react'
+import { useSecondClock } from '@renderer/core/shared-second-clock'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { isSubagentActive, mergeSubagentRun, toolStatusLabel } from '@renderer/core/engine/subagent-state'
@@ -41,13 +42,7 @@ export function SubagentCard({ tool, fileContext, active = true }: {
   const status = reference && !run ? '已发布' : reference && run && isSubagentActive(run.status) ? '记录时运行中'
     : rawStatus === '成功' ? '已完成' : rawStatus === '运行中' ? '正在运行' : rawStatus
   const failed = !reference && ['失败', '受阻', '已中断'].includes(status)
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    if (!active || !running) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [active, running])
+  const now = useSecondClock(active && running)
   const timing = sessionSubagentTiming(current, now)
   const identity = run ?? reference?.identity
   const canNavigate = !fileContext.receiptParentSessionId || fileContext.receiptParentSessionId === fileContext.sessionId

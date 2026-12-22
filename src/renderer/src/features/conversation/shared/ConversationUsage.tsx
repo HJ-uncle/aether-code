@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useMemo, type JSX } from 'react'
+import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
@@ -173,13 +174,7 @@ export function TurnUsage({
   streaming: boolean
 }): JSX.Element | null {
   const { settings } = useApp()
-  const [now, setNow] = useState(() => Date.now())
-
-  useEffect(() => {
-    if (!streaming) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [streaming])
+  const now = useSecondClock(streaming)
 
   const end = streaming ? now : endedAt
   if (!settings.showConversationUsage) {
@@ -343,15 +338,8 @@ export function UsageMeter({
   const { settings } = useApp()
   const timing = useMemo(() => sessionExecutionTiming(messages), [messages])
   const active = timing.intervals.some(interval => interval.end === undefined)
-  const [clock, setClock] = useState(() => ({ timing, now: Date.now() }))
-  // Switching tasks must not reuse an earlier task's last clock tick.
-  const now = clock.timing === timing ? clock.now : Date.now()
-
-  useEffect(() => {
-    if (!active || !settings.showConversationUsage) return
-    const timer = window.setInterval(() => setClock({ timing, now: Date.now() }), 1000)
-    return () => window.clearInterval(timer)
-  }, [timing, active, settings.showConversationUsage])
+  const clockNow = useSecondClock(active && settings.showConversationUsage)
+  const now = active ? clockNow : Date.now()
 
   const duration = settings.showConversationUsage
     ? formatElapsedDuration(sessionExecutionDuration(timing, now))

@@ -17,6 +17,7 @@
  */
 import type { ChatSsePayload } from '@shared/ipc'
 import type { RootPending } from '@shared/root-run'
+import { normalizeGuardianDecisionMeta, type GuardianDecisionMeta } from './security'
 import { toolDisplayName } from './tool-labels'
 
 export interface PendingOption {
@@ -107,6 +108,8 @@ export interface PendingInteraction {
   groups: PendingQuestionGroup[]
   /** Present only when the engine explicitly parked a source-change choice. */
   sourceChange?: { choices: SourceChangeChoice[]; wait?: SourceChangeWait }
+  /** Guardian 自动审批审查结果（升级人工确认或回退时随 pendingAction 下发）。 */
+  guardianReview?: GuardianDecisionMeta
 }
 
 /** 授权场景的固定选项：值必须与引擎严格匹配 */
@@ -227,39 +230,45 @@ function sourceChangeWaitFrom(source: Record<string, unknown>): SourceChangeWait
  * 同时返回 permission 与 ask 两种可能的解析结果由调用方按 toolCallId 去重
  * （引擎对授权场景会连发两帧），见 mergePending。
  */
+export function normalizePendingPermission(raw: unknown): PendingInteraction | null {
+  const permission = asRecord(raw)
+  if (!permission) return null
+  const toolName = readString(permission, 'toolName', 'name') || 'unknown'
+  const toolCallId = readString(permission, 'requestId', 'toolCallId', 'id')
+  if (!toolCallId) return null
+
+  // ask_user 的别名 permission 帧（引擎对真正的提问也会补发这一帧）不是安全拦截：
+  // 真实的问题与选项都在 args 里，归一化成 ask，避免被套上「安全策略」的壳
+  if (toolName === 'ask_user') {
+    const args = asRecord(permission.args)
+    if (args && (args.question || args.options || Array.isArray(args.questions))) return askInteraction(toolCallId, args)
+  }
+
+  const description = readString(permission, 'description', 'question', 'message')
+  const question = description || `安全策略拦截了 ${toolDisplayName(toolName)}，是否允许执行？`
+  const args = Array.isArray(permission.args) ? null : asRecord(permission.args)
+  const sourceOptions = sourceChangeOptions(permission.options)
+  const wait = sourceOptions ? sourceChangeWaitFrom(permission) : undefined
+  const options = sourceOptions ?? PERMISSION_OPTIONS
+  const guardianReview = normalizeGuardianDecisionMeta(permission.guardianReview ?? permission.guardian_review)
+  return {
+    kind: 'permission',
+    question,
+    options,
+    toolCallId,
+    // 关键：授权回传必须用被拦截的真实工具名
+    toolName,
+    ...(args ? { args } : {}),
+    multiSelect: false,
+    groups: [{ tab: '', question, options, multiSelect: false, allowInput: false }],
+    ...(sourceOptions ? { sourceChange: { choices: sourceOptions.map(option => option.value as SourceChangeChoice), ...(wait ? { wait } : {}) } } : {}),
+    ...(guardianReview ? { guardianReview } : {})
+  }
+}
+
 export function normalizePending(payload: ChatSsePayload): PendingInteraction | null {
   const permission = asRecord(payload.permissionRequest)
-  if (permission) {
-    const toolName = readString(permission, 'toolName', 'name') || 'unknown'
-    const toolCallId = readString(permission, 'requestId', 'toolCallId', 'id')
-    if (!toolCallId) return null
-
-    // ask_user 的别名 permission 帧（引擎对真正的提问也会补发这一帧）不是安全拦截：
-    // 真实的问题与选项都在 args 里，归一化成 ask，避免被套上「安全策略」的壳
-    if (toolName === 'ask_user') {
-      const args = asRecord(permission.args)
-      if (args && (args.question || args.options || Array.isArray(args.questions))) return askInteraction(toolCallId, args)
-    }
-
-    const description = readString(permission, 'description', 'question', 'message')
-    const question = description || `安全策略拦截了 ${toolDisplayName(toolName)}，是否允许执行？`
-    const args = Array.isArray(permission.args) ? null : asRecord(permission.args)
-    const sourceOptions = sourceChangeOptions(permission.options)
-    const wait = sourceOptions ? sourceChangeWaitFrom(permission) : undefined
-    const options = sourceOptions ?? PERMISSION_OPTIONS
-    return {
-      kind: 'permission',
-      question,
-      options,
-      toolCallId,
-      // 关键：授权回传必须用被拦截的真实工具名
-      toolName,
-      ...(args ? { args } : {}),
-      multiSelect: false,
-      groups: [{ tab: '', question, options, multiSelect: false, allowInput: false }],
-      ...(sourceOptions ? { sourceChange: { choices: sourceOptions.map(option => option.value as SourceChangeChoice), ...(wait ? { wait } : {}) } } : {})
-    }
-  }
+  if (permission) return normalizePendingPermission(permission)
 
   const ask = asRecord(payload.ask_user)
   if (ask) {

@@ -8,6 +8,7 @@ import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { SubagentRun } from '@shared/subagent'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
+import { VirtualList } from '@renderer/ui/VirtualList'
 import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { presentClientIssue, type ClientIssue } from '@renderer/core/errors/client-issue'
 import type { ChatFileContext } from '../conversation/shared/chat-link'
@@ -58,7 +59,7 @@ const TranscriptMessage = memo(function TranscriptMessage({ message, name, isRun
 
 /** Opens and invocation transitions reconcile the complete archive. Reading
  * earlier prose retains its anchor while the live summary updates separately. */
-export function SubagentTranscript({ source, parentSessionId, childSessionId, runId, name, memory, active = true, running = false, status = '', refreshKey = 0, statusNote, liveRun, onHistoryLoaded }: {
+export function SubagentTranscript({ source, parentSessionId, childSessionId, runId, name, memory, active = true, running = false, lastSeq = 0, status = '', refreshKey = 0, statusNote, liveRun, onHistoryLoaded }: {
   source: number; parentSessionId: string; childSessionId: string; runId: string; name: string; memory: SubagentTranscriptMemory
   active?: boolean; running?: boolean; lastSeq?: number; status?: string; refreshKey?: number; statusNote?: string; liveRun?: SubagentRun; onHistoryLoaded?: () => void
 }): JSX.Element {
@@ -76,7 +77,9 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const lastStarted = useRef(0)
   const drainRef = useRef<() => void>(() => {})
+  const scheduleRef = useRef<(explicit?: boolean) => void>(() => {})
   const manualRevision = useRef(refreshKey)
+  const lastLiveSeq = useRef(0)
   const followingTail = useRef(true)
   const anchor = useRef<{ id: string; top: number } | { scrollTop: number } | 'tail' | null>(null)
   const redraw = useCallback((): void => setRevision(value => value + 1), [])
@@ -97,6 +100,7 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
     if (!active || !ready || pending.current || timer.current !== undefined) return
     timer.current = setTimeout(() => { timer.current = undefined; drainRef.current() }, Math.max(0, 1200 - (Date.now() - lastStarted.current)))
   }
+  scheduleRef.current = schedule
   const load = async (followTail: boolean): Promise<void> => {
     if (!active || !ready || pending.current) return
     if (!memory.window && memory.loaded && !followTail) anchor.current = { scrollTop: memory.scrollTop }
@@ -168,6 +172,7 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
     epoch.current++
     pending.current = false
     retryUsed.current = false
+    lastLiveSeq.current = 0
     setLoading(false); setIssue(null); setHasNew(false)
     lastStarted.current = 0
     return () => { epoch.current++; if (timer.current !== undefined) clearTimeout(timer.current); timer.current = undefined }
@@ -181,10 +186,21 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
     const explicit = manualRevision.current !== refreshKey
     manualRevision.current = refreshKey
     schedule(explicit)
-    // Run summaries already supply live prose/tool previews. Re-reading the
-    // entire archive for each lastSeq token/tool update would erase the benefit
-    // of collapsed process content. Settlement and new invocations reconcile it.
   }, [source, parentSessionId, childSessionId, runId, status, refreshKey, active, ready, memory])
+  useEffect(() => {
+    // Keep an already-open running subagent detail view fresh when child steps
+    // advance without requiring the user to exit and re-enter. Throttled by schedule().
+    if (!active || !ready || !running || !lastSeq || lastSeq <= lastLiveSeq.current) return
+    lastLiveSeq.current = lastSeq
+    scheduleRef.current(false)
+  }, [active, ready, running, lastSeq])
+  useEffect(() => {
+    // Fallback live refresh while the detail view stays open on an active run,
+    // covering periods where child archive steps commit between SSE sequence updates.
+    if (!active || !ready || !running) return
+    const interval = setInterval(() => { scheduleRef.current(false) }, 2500)
+    return () => clearInterval(interval)
+  }, [active, ready, running, source, parentSessionId, childSessionId, runId])
   useLayoutEffect(() => { if (scroller.current && memory.window) scroller.current.scrollTop = memory.scrollTop }, [memory, active])
   useLayoutEffect(() => {
     const container = scroller.current, position = anchor.current
@@ -215,11 +231,18 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
       followingTail.current = node.scrollHeight - node.scrollTop - node.clientHeight < 64
     }} aria-busy={loading}>
       {window && (window.endpoint === '/conversation/history' || window.backend !== 'jsonl') ? <p className="work-subagent-transcript__notice">当前引擎仅提供保留的历史，早期记录可能不完整。</p> : null}
-      {messages.map(message => message.role === 'user'
-        ? <SubagentInstruction key={message.id} message={message} memory={memory} redraw={redraw} fileContext={fileContext}
-            senderLabel={message.collaborationOrigin?.participantId.startsWith('child:') ? senderNames.get(message.collaborationOrigin.participantId.slice('child:'.length)) : undefined} />
-        : <TranscriptMessage key={message.id} message={message} name={name} fileContext={fileContext} active={active}
-          isRunning={running && message === lastAssistant && message.runId === runId} />)}
+      <VirtualList
+        items={messages}
+        itemKey={message => message.id}
+        itemHeight={120}
+        threshold={40}
+        scrollParentSelector=".work-subagent-transcript__scroll"
+        renderItem={message => message.role === 'user'
+          ? <SubagentInstruction message={message} memory={memory} redraw={redraw} fileContext={fileContext}
+              senderLabel={message.collaborationOrigin?.participantId.startsWith('child:') ? senderNames.get(message.collaborationOrigin.participantId.slice('child:'.length)) : undefined} />
+          : <TranscriptMessage message={message} name={name} fileContext={fileContext} active={active}
+            isRunning={running && message === lastAssistant && message.runId === runId} />}
+      />
       {liveMessage ? <div className="work-subagent-transcript__live" data-live-run-id={liveMessage.runId}>
         <p className="work-subagent-transcript__notice">实时进度</p>
         <MessageContent message={liveMessage} sessionId={childSessionId} fileContext={fileContext} active={active} readOnly defaultProcessOpen={false} showAllContent />

@@ -6,6 +6,7 @@ import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/so
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
+import { VirtualList } from '@renderer/ui/VirtualList'
 import { ToolResult } from './ToolResult'
 import { looksLikeStructuredResult } from './ToolResultData'
 import { ToolOutcome } from '../ToolOutcome'
@@ -178,7 +179,8 @@ export function SubagentToolHistory({ run, visible = true }: { run: SubagentRunV
     if (ready) void load(true)
     return () => { generation.current++ }
   }, [identity, ready, visible])
-  const calls = window?.items.filter(isVisibleToolActivity) ?? []
+  const calls = useMemo(() => window?.items.filter(isVisibleToolActivity) ?? [], [window])
+  const selectedKeys = useMemo(() => (selected ? new Set<string>([selected]) : undefined), [selected])
   return <div className="subagent-history subagent-history--work" aria-busy={loading}>
     <div className="subagent-history__toolbar"><span>{window ? `已显示 ${calls.length.toLocaleString()} / ${window.totalCount.toLocaleString()} 条记录` : '正在读取记录'}</span>
       <button type="button" disabled={!ready || loading} onClick={() => void load(true)}><Icon name="restart" size={14} />更新记录</button></div>
@@ -186,7 +188,24 @@ export function SubagentToolHistory({ run, visible = true }: { run: SubagentRunV
     {window?.droppedCount ? <p className="subagent-history__notice">已读取 {window.loadedCount.toLocaleString()} 项，当前显示最近读取的记录；更早内容保留在服务端，可更新记录从头读取。</p> : null}
     {error ? <IssueNotice compact issue={presentClientIssue(error, { operation: 'subagent-history', intent: 'user-read', hasContent: Boolean(window) })}
       busy={loading} action={{ label: '重试', disabled: !ready, onClick: () => load(retryRefresh.current) }} /> : null}
-    <div className="subagent-card__tools-list">{calls.map(call => <SubagentToolRow key={call.id} call={call} run={anchor} latestSeq={run.lastSeq} open={selected === call.id} onToggle={() => setSelected(selected === call.id ? null : call.id)} visible={visible} />)}</div>
+    <VirtualList
+      items={calls}
+      itemKey={call => call.id}
+      itemHeight={38}
+      threshold={40}
+      className="subagent-card__tools-list"
+      retainedKeys={selectedKeys}
+      renderItem={call => (
+        <SubagentToolRow
+          call={call}
+          run={anchor}
+          latestSeq={run.lastSeq}
+          open={selected === call.id}
+          onToggle={() => setSelected(selected === call.id ? null : call.id)}
+          visible={visible}
+        />
+      )}
+    />
     {window?.hasMore ? <button type="button" className="subagent-history__more" disabled={!ready || loading} onClick={() => void load()}>{loading ? <Spinner size={14} /> : null}加载更多记录</button> : loading ? <p className="subagent-history__notice" role="status">正在读取工具记录…</p> : !calls.length && !error ? <p className="subagent-history__notice">此页没有可显示的工具记录。</p> : null}
   </div>
 }

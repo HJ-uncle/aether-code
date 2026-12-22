@@ -194,6 +194,11 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
       <td>鉴权开默认 <code>restricted-files</code><br>关默认 <code>host</code></td>
       <td>命令执行运行时、不可变 <code>sha256</code> Linux 镜像摘要与自定义 Docker 路径（详见 <a href="config-workspace.html#workspace-runtime">容器隔离规格</a>）</td>
     </tr>
+    <tr>
+      <td><code class="code-wrap">AETHER_DESKTOP_CUA_ENABLED</code></td>
+      <td class="nowrap"><code>false</code></td>
+      <td>Windows 专属受控桌面 CUA 开关（也可在 <code>aether.json</code> 的 <code>desktopCua.enabled</code> 配置）；默认关闭，开启后通过 <code>load_tools</code> 按需加载 8 项 <code>desktop_*</code> 工具，受安全模式、敏感窗口黑名单与逐次审批约束</td>
+    </tr>
   </tbody>
 </table>
 

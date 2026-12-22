@@ -3,6 +3,7 @@ import type { SubagentRun } from '@shared/subagent'
 import { builtinAgentName } from '@shared/builtin-agents'
 import type { PublishedChildReference } from '@shared/published-child'
 import { useApp } from '@renderer/core/app-context'
+import { useSecondClock } from '@renderer/core/shared-second-clock'
 import type { ChatAttachment, ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
@@ -16,6 +17,7 @@ import { presentClientIssue, type ClientIssue } from '@renderer/core/errors/clie
 import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Popover } from '@renderer/ui/Popover'
+import { VirtualList } from '@renderer/ui/VirtualList'
 import { SubagentCard } from '../conversation/shared/SubagentCard'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { SubagentFollowupInput } from '../conversation/shared/SubagentFollowup'
@@ -107,7 +109,6 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
   const [conversationControl, setConversationControl] = useState<{ scope: string; key: string; run: SubagentRun } | null>(null)
   const [sendingKey, setSendingKey] = useState<string | null>(null)
   const [cancellingKey, setCancellingKey] = useState<string | null>(null)
-  const [now, setNow] = useState(Date.now)
   const sendingRef = useRef(false)
   const continuingRef = useRef<{ scope: string; key: string; runId: string; childSessionId: string; draft: string; files?: Set<string> } | null>(null)
   const cancellingRef = useRef(false)
@@ -162,7 +163,19 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
   }, [scope])
   useEffect(() => {
     if (!sessionId || !ready || !panelActive || publishedFixedChildren) return
+    let alive = true
     let pending = false
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null
+    let delegatedToUtility = false
+    const subagentBridge = window.aether?.engine?.subagent
+
+    const stopFallbackTimer = (): void => {
+      if (fallbackTimer !== null) {
+        clearInterval(fallbackTimer)
+        fallbackTimer = null
+      }
+    }
+
     const refresh = async (): Promise<void> => {
       if (pending || document.hidden) return
       pending = true
@@ -174,10 +187,64 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
         // The store counts completed cycles, including shared background reads.
       } finally { pending = false }
     }
+
+    const startFallbackPolling = (): void => {
+      if (!alive || fallbackTimer !== null) return
+      fallbackTimer = setInterval(() => void refresh(), 5000)
+    }
+
+    const syncDelegatedWatch = async (): Promise<void> => {
+      if (!alive) return
+      if (document.hidden) {
+        stopFallbackTimer()
+        if (delegatedToUtility) {
+          delegatedToUtility = false
+          void subagentBridge?.unwatch(sessionId).catch(() => {})
+        }
+        return
+      }
+      if (subagentBridge?.watch) {
+        try {
+          const result = await subagentBridge.watch({
+            sessionId,
+            selectedRunId: selectedRunIdRef.current,
+            intervalMs: 5000
+          })
+          if (!alive) {
+            if (result?.delegated) void subagentBridge.unwatch(sessionId).catch(() => {})
+            return
+          }
+          if (result?.delegated) {
+            delegatedToUtility = true
+            stopFallbackTimer()
+            return
+          }
+        } catch {
+          // Fall back to renderer polling when utility watch delegation is unavailable.
+        }
+      }
+      delegatedToUtility = false
+      startFallbackPolling()
+    }
+
+    // Initial full directory metadata sync (and explicit manual refresh); steady-state 5s polling
+    // is offloaded to `utilityProcess` whenever available.
     void refresh()
-    const timer = setInterval(() => void refresh(), 5000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
+    void syncDelegatedWatch()
+    const onVisibilityChange = (): void => {
+      if (!document.hidden && !delegatedToUtility) void refresh()
+      void syncDelegatedWatch()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      alive = false
+      stopFallbackTimer()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      if (delegatedToUtility) {
+        delegatedToUtility = false
+        void subagentBridge?.unwatch(sessionId).catch(() => {})
+      }
+    }
   }, [sessionId, ready, source, refreshKey, panelActive, publishedFixedChildren])
 
   const groups = useMemo(() => sessionId ? sessionSubagentGroups(sessionId, tools.map(tool => tool.subagentRef && fixedDetails.has(publishedDetailKey(tool.subagentRef))
@@ -284,6 +351,8 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
   }
   const followupErrorNotice = useDismissedValue(steerError || null, selectionKey)
   const selectedMemoryError = selected ? memory.errors.get(selected.key) : undefined
+  const timingActive = panelActive && Boolean(selected?.active)
+  const now = useSecondClock(timingActive)
   const selectedStats = selected ? sessionSubagentStats(selected, now) : null
   const selectedTiming = selected ? sessionSubagentTiming(selected.latest, now) : null
   useEffect(() => { setRoundCount(64) }, [selected?.key])
@@ -301,13 +370,6 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
   const trimTranscriptWindows = (): void => trimSessionSubagentTranscriptWindows(memoryBySession,
     panelActive && selected ? memory.transcripts.get(selected.key) : undefined)
   trimTranscriptWindows()
-  const timingActive = panelActive && Boolean(selected?.active)
-  useEffect(() => {
-    if (!timingActive) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [timingActive])
   useLayoutEffect(() => {
     if (!panelActive) return
     if (selected) {
@@ -595,10 +657,10 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
           ? { label: '刷新状态', disabled: !ready || discovery.loading, onClick: refreshStatus } : undefined} />
     </> : <div className="work-subagents__list" ref={listRef} onScroll={event => { memory.listTop = event.currentTarget.scrollTop }}>
       {groups.length ? <>
-        {visibleAwaitingRoot.length ? <section className="work-subagents__group" aria-label="等待主代理处理的子代理"><h4>待主代理处理 <span>{awaitingRoot.length}</span></h4>{visibleAwaitingRoot.map(renderRow)}</section> : null}
-        {visibleAwaitingAnswer.length ? <section className="work-subagents__group" aria-label="等待回答的子代理"><h4>待回答 <span>{awaitingAnswer.length}</span></h4>{visibleAwaitingAnswer.map(renderRow)}</section> : null}
-        {visibleRunning.length ? <section className="work-subagents__group" aria-label="正在运行的子代理"><h4>进行中 <span>{filteredRunning.length}</span></h4>{visibleRunning.map(renderRow)}</section> : null}
-        {visibleCompleted.length ? <section className="work-subagents__group" aria-label="已结束的子代理"><h4>{publishedFixedChildren ? '已发布记录' : '已结束'} <span>{completed.length}</span></h4>{visibleCompleted.map(renderRow)}</section> : null}
+        {visibleAwaitingRoot.length ? <section className="work-subagents__group" aria-label="等待主代理处理的子代理"><h4>待主代理处理 <span>{awaitingRoot.length}</span></h4><VirtualList items={visibleAwaitingRoot} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
+        {visibleAwaitingAnswer.length ? <section className="work-subagents__group" aria-label="等待回答的子代理"><h4>待回答 <span>{awaitingAnswer.length}</span></h4><VirtualList items={visibleAwaitingAnswer} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
+        {visibleRunning.length ? <section className="work-subagents__group" aria-label="正在运行的子代理"><h4>进行中 <span>{filteredRunning.length}</span></h4><VirtualList items={visibleRunning} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
+        {visibleCompleted.length ? <section className="work-subagents__group" aria-label="已结束的子代理"><h4>{publishedFixedChildren ? '已发布记录' : '已结束'} <span>{completed.length}</span></h4><VirtualList items={visibleCompleted} itemKey={group => group.key} itemHeight={64} threshold={30} scrollParentSelector=".work-subagents__list" renderItem={renderRow} /></section> : null}
         {!filteredGroups.length ? <p className="work-subagents__search-empty">已载入的代理中没有匹配结果。</p> : null}
       </> : syncIssue ? null : <div className="work-subagents__empty"><Icon name="users" size={28} /><h4>让 Agent 协作完成任务</h4><p>使用 @ 选择调研、执行或通用角色。同一角色可以添加多个，完成后也能继续安排下一步。</p></div>}
       {filteredGroups.length > 64 ? <div className="work-subagents__pagination"><span>代理 {groupWindow.start + 1}–{groupWindow.end} / {filteredGroups.length}{memory.query.trim() ? ' 个匹配' : ''}</span>

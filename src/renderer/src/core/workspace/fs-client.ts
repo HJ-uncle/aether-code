@@ -216,6 +216,25 @@ async function readSessionWorkspaceContextWithEntries(sessionId: string, target:
   return { sessionId: id, root, entries: result.entries, bindingEpoch: typeof result.bindingEpoch === 'string' ? result.bindingEpoch : undefined }
 }
 
+const OUTSIDE_WORKSPACE_ERROR_RE = /文件不(?:属于|在)当前任务工作区|拒绝访问工作区之外的路径|outside\s+(?:the\s+)?(?:bound\s+)?workspace|workspace\s+boundary|PATH_OUTSIDE_WORKSPACE/i
+
+export function isOutsideWorkspaceError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return OUTSIDE_WORKSPACE_ERROR_RE.test(message)
+}
+
+export function isCleanAbsolutePath(candidate: string): boolean {
+  if (!candidate || hasEncodedPathTraversal(candidate) || /[\u0000-\u001f\u007f]/.test(candidate)) return false
+  const normalized = candidate.replace(/\\/g, '/')
+  if (!(/^(?:[A-Za-z]:\/|\/)/.test(normalized))) return false
+  const withoutDrive = /^[A-Za-z]:\//.test(normalized) ? normalized.slice(2) : normalized
+  return !withoutDrive.split('/').some(part => part === '.' || part === '..')
+}
+
+function canUseLocalExternalFile(target?: SessionFileTarget): boolean {
+  return !isRemoteEngine() && target?.expectedEngine?.mode !== 'remote'
+}
+
 function sessionRelativePath(root: string, candidate: string, allowDirectoryRoot = false): string {
   if (hasEncodedPathTraversal(candidate)) throw new Error('任务文件路径无效')
   const normalizedRoot = root.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -226,7 +245,7 @@ function sessionRelativePath(root: string, candidate: string, allowDirectoryRoot
   let relative = normalized
   if (candidateForCompare === rootForCompare || candidateForCompare.startsWith(`${rootForCompare}/`)) {
     relative = normalized.slice(normalizedRoot.length).replace(/^\/+/, '')
-  } else if (/^(?:[A-Za-z]:|\/)/.test(normalized)) throw new Error('文件不属于当前任务工作区')
+  } else if (/^(?:[A-Za-z]:|\/)/.test(normalized)) throw new Error('文件不在当前任务工作区')
   if (!relative && allowDirectoryRoot) return ''
   if (!relative || relative.split('/').some(part => !part || part === '.' || part === '..' || /[\u0000-\u001f\u007f:]/.test(part))) {
     throw new Error('任务文件路径无效')
@@ -659,13 +678,30 @@ async function walkReferenceFiles(root: string, list: (dir: string) => Promise<F
 
 export async function readFile(path: string, target?: SessionFileTarget): Promise<FsFileContent> {
   if (target) {
-    const relative = sessionRelativePath(target.root, path)
+    let relative: string
+    try {
+      relative = sessionRelativePath(target.root, path)
+    } catch (error) {
+      if (canUseLocalExternalFile(target) && isOutsideWorkspaceError(error) && isCleanAbsolutePath(path)) {
+        return bridge().fs.readExternalFile(path)
+      }
+      throw error
+    }
     const result = await sessionRequest<SessionContentResponse>(target.sessionId, target, { method: 'GET', path: '/workspace/file/content',
       query: readQuery(target, relative) })
     assertSessionContentTarget(target, result)
     return sessionFileContent(path, result)
   }
-  if (!isRemoteEngine()) return bridge().fs.readFile(path)
+  if (!isRemoteEngine()) {
+    try {
+      return await bridge().fs.readFile(path)
+    } catch (error) {
+      if (isOutsideWorkspaceError(error) && isCleanAbsolutePath(path)) {
+        return bridge().fs.readExternalFile(path)
+      }
+      throw error
+    }
+  }
   const context = await remoteWorkspaceContext()
   const result = await remoteRequest<{ content: string; isBinary: boolean; totalSize: number; originalLength?: number; truncated?: boolean; tooLarge?: boolean }>(context.target, {
     method: 'GET', path: '/workspace/file/content',
@@ -682,14 +718,21 @@ export async function readFile(path: string, target?: SessionFileTarget): Promis
 }
 
 /**
- * Read-only local preview for a file explicitly selected by the user (native
- * picker or OS drag-and-drop).  It deliberately bypasses workspace/session
- * routing and exposes no write capability; remote engine files continue to
- * use readFile/readSessionFile with their authenticated scope.
+ * Local external file access (outside the bound task workspace).
+ * Remote engines keep strict workspace isolation and reject these calls.
  */
 export function readExternalFile(path: string): Promise<FsFileContent> {
   if (isRemoteEngine()) return Promise.reject(new Error('远端引擎不能读取本机外部文件，请先下载后打开'))
   return bridge().fs.readExternalFile(path)
+}
+
+export function writeExternalFile(path: string, content: string): Promise<FsStat> {
+  if (isRemoteEngine()) return Promise.reject(new Error('远端引擎不能编辑本机外部文件'))
+  return bridge().fs.writeExternalFile(path, content)
+}
+
+export function openInSystem(path: string): Promise<void> {
+  return bridge().fs.openInSystem(path)
 }
 
 /**
@@ -882,7 +925,15 @@ export async function stat(path: string, target?: SessionFileTarget): Promise<Fs
 }
 export async function writeFile(path: string, content: string, target?: SessionFileTarget): Promise<FsStat> {
   if (target) {
-    const relative = sessionRelativePath(target.root, path)
+    let relative: string
+    try {
+      relative = sessionRelativePath(target.root, path)
+    } catch (error) {
+      if (canUseLocalExternalFile(target) && isOutsideWorkspaceError(error) && isCleanAbsolutePath(path)) {
+        return bridge().fs.writeExternalFile(path, content)
+      }
+      throw error
+    }
     await verifySessionBinding(target)
     await sessionRequest(target.sessionId, target, { method: 'POST', path: '/workspace/file',
       body: { ...sessionScope(target), path: relative, content }, expectedEngine: target.expectedEngine })
@@ -894,7 +945,16 @@ export async function writeFile(path: string, content: string, target?: SessionF
     if (typeof result.isDirectory !== 'boolean') throw new Error('任务文件元数据协议不兼容，请升级引擎')
     return { path, isDirectory: result.isDirectory, size: result.size, mtimeMs: result.mtimeMs ?? result.mtime ?? 0 }
   }
-  if (!isRemoteEngine()) return bridge().fs.writeFile(path, content)
+  if (!isRemoteEngine()) {
+    try {
+      return await bridge().fs.writeFile(path, content)
+    } catch (error) {
+      if (isOutsideWorkspaceError(error) && isCleanAbsolutePath(path)) {
+        return bridge().fs.writeExternalFile(path, content)
+      }
+      throw error
+    }
+  }
   const context = await remoteWorkspaceContext()
   await remoteRequest(context.target, {
     method: 'POST', path: '/workspace/file',

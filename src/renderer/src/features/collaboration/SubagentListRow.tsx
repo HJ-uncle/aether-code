@@ -1,4 +1,5 @@
-import { useEffect, useState, type JSX } from 'react'
+import type { JSX } from 'react'
+import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { Icon } from '@renderer/ui/icons'
 import type { SessionSubagentGroup, sessionSubagentStats } from './subagents'
 import { sessionSubagentTiming } from './subagent-timing'
@@ -18,13 +19,9 @@ interface SubagentListRowProps {
 }
 
 export function SubagentListRow({ group, stats, now: settledAt, status, task, role, tone, onOpen, rowRef, active = true }: SubagentListRowProps): JSX.Element {
-  const [now, setNow] = useState(settledAt)
-  useEffect(() => {
-    setNow(Date.now())
-    if (!active || !group.active) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [group, group.active, active])
+  const ticking = active && group.active
+  const clockNow = useSecondClock(ticking)
+  const now = ticking ? clockNow : settledAt
 
   const timing = sessionSubagentTiming(group.latest, now)
   const title = group.label.replace(/\s+/g, ' ').trim()

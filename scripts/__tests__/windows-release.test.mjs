@@ -58,7 +58,10 @@ test('the NSIS signing policy selects exactly three known paths and leaves vendo
   for (const path of [
     'resources/elevate.exe',
     'resources/toolchains/win32-x64/git/cmd/git.exe',
-    'resources/app.asar.unpacked/node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe'
+    'resources/app.asar.unpacked/node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe',
+    'resources/engine/win32-x64/dist/core/command-jobs/assets/command-supervisor.exe',
+    'resources/engine/win32-x64/dist/core/command-jobs/assets/aether-sandbox-runner.exe',
+    'resources/engine/win32-x64/dist/tools/desktop/assets/aether-desktop-cua.exe'
   ]) {
     assert.equal(signingRole(output, join(output, 'win-unpacked', path), paths), null)
   }
@@ -80,7 +83,7 @@ test('the release config inherits default NSIS resources and enables one SHA-256
       assert.equal(config.nsis.artifactName, '\${name}-\${version}-setup.\${ext}')
       assert.equal(config.nsis.script, undefined)
       assert.deepEqual(config.win.target, [{ target: 'nsis', arch: ['x64'] }])
-      assert.deepEqual(config.win.signExts, ['!repository-supervisor.exe'])
+      assert.deepEqual(config.win.signExts, ['!repository-supervisor.exe', '!command-supervisor.exe', '!aether-sandbox-runner.exe', '!aether-desktop-cua.exe'])
       assert.equal(config.win.forceCodeSigning, true)
       assert.equal(config.win.signtoolOptions.sign, './scripts/sign-windows-release.cjs')
       assert.deepEqual(config.win.signtoolOptions.signingHashAlgorithms, ['sha256'])

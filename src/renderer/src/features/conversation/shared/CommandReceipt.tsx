@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { cleanTerminalOutput } from '@shared/ansi'
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { useApp } from '@renderer/core/app-context'
 import { commandStatusLabels } from '@renderer/core/engine/command-job-state'
@@ -9,6 +10,7 @@ import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
 import { useMotionVisibility } from '@renderer/ui/MotionPresence'
+import { VirtualLog } from '@renderer/ui/VirtualLog'
 import type { ChatFileContext } from './chat-link'
 import type { CommandReceipt as Receipt, CommandReceiptItem } from '@shared/command-receipt'
 import { commandReceiptBelongs, commandReceiptJob, readCommandReceiptPage } from './command-receipt-client'
@@ -64,6 +66,10 @@ function ReceiptPage({ initial, job, context, active, args }: {
     finally { if (current()) { pending.current = false; setLoading(false) } }
   }
   const running = page.status === 'running' || page.status === 'cancelling'
+  const cleanedEntries = useMemo(
+    () => page.entries.map((entry) => ({ seq: entry.seq, stream: entry.stream, text: cleanTerminalOutput(entry.text) })),
+    [page.entries]
+  )
   return <section className="command-receipt" aria-label="命令结果" aria-busy={loading} data-command-job-id={initial.jobId}>
     <div className="command-receipt__status" role="status"><span>{commandStatusLabels[page.status]}</span>
       {page.exitCode !== null ? <span>退出码 {page.exitCode}</span> : null}{page.signal ? <span>信号 {page.signal}</span> : null}
@@ -74,8 +80,7 @@ function ReceiptPage({ initial, job, context, active, args }: {
       operation: 'command-run', intent: 'execution', hasContent: Boolean(page.entries.length), code: page.error.code
     })} /> : null}
     {page.truncated ? <p className="command-receipt__notice">较早的日志已超出保留范围，以下为仍可读取的输出。</p> : null}
-    {page.entries.length ? <pre className="command-receipt__log" tabIndex={0} aria-label="命令输出">{page.entries.map((entry, index) =>
-      <span key={`${entry.seq}:${index}`} data-stream={entry.stream}>{entry.text}</span>)}</pre> : <p className="command-receipt__notice">{running ? '暂时没有新输出' : '此页没有输出'}</p>}
+    {cleanedEntries.length ? <VirtualLog entries={cleanedEntries} className="command-receipt__log" tabIndex={0} ariaLabel="命令输出" /> : <p className="command-receipt__notice">{running ? '暂时没有新输出' : '此页没有输出'}</p>}
     <IssueNotice compact issue={error} busy={loading} action={error?.recovery === 'read' ? {
       label: retryPrevious ? '重读上一页' : '重新读取输出', onClick: () => read(retryPrevious), disabled: !canRead
     } : undefined} />
@@ -102,5 +107,5 @@ export function CommandReceipts({ receipts, metadata, context, active = true, ar
 export function LegacyCommandResult({ text, metadata, args }: { text: string; metadata?: Record<string, unknown>; args?: unknown }): JSX.Element {
   const value = metadata?.commandJob
   const job = value && typeof value === 'object' && 'jobId' in value && typeof value.jobId === 'string' ? commandReceiptJob(value.jobId, metadata) : undefined
-  return <div className="command-receipt"><Invocation job={job} args={args} /><pre className="command-receipt__log" tabIndex={0} aria-label="命令输出">{text}</pre></div>
+  return <div className="command-receipt"><Invocation job={job} args={args} /><VirtualLog text={cleanTerminalOutput(text)} className="command-receipt__log" tabIndex={0} ariaLabel="命令输出" /></div>
 }

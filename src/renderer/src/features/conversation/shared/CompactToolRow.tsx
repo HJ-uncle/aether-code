@@ -1,5 +1,9 @@
-import { memo, useId, useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react'
+import { cleanTerminalOutput } from '@shared/ansi'
+import { isCommandTool } from '@shared/command-receipt'
 import { useApp } from '@renderer/core/app-context'
+import { readGuardianApproval } from '@renderer/core/engine/chat-history'
+import type { GuardianDecisionMeta } from '@renderer/core/engine/security'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
 import { isNotExecutedTool, toolStatusLabel } from '@renderer/core/engine/subagent-state'
@@ -21,6 +25,82 @@ import { directoryListingFeedback, isInvalidArgumentFailure, sessionToolFeedback
 import type { ReadActivityFileSummary, ReadActivityLineRange } from '../activity-presentation'
 import { quietToolIcon } from './quiet-tool-icon'
 import { FileGlyph } from '../../explorer/FileGlyph'
+import './command-receipt.css'
+
+const LIVE_OUTPUT_PIN_THRESHOLD_PX = 24
+const GUARDIAN_RISK_TEXT: Record<GuardianDecisionMeta['riskLevel'], string> = {
+  low: '低风险',
+  medium: '中风险',
+  high: '高风险',
+  unknown: '未知风险'
+}
+const GUARDIAN_BADGE_STYLE = {
+  flex: 'none',
+  display: 'inline-flex',
+  alignItems: 'center',
+  padding: '1px 6px',
+  borderRadius: 'var(--radius-round)',
+  border: '1px solid color-mix(in srgb, var(--ok) 32%, transparent)',
+  background: 'var(--ok-soft)',
+  color: 'var(--ok-fg)',
+  fontSize: '10.5px',
+  fontWeight: 500,
+  lineHeight: 1.4,
+  whiteSpace: 'nowrap' as const
+}
+
+function guardianApprovalTitle(approval: GuardianDecisionMeta): string {
+  const risk = GUARDIAN_RISK_TEXT[approval.riskLevel] ?? GUARDIAN_RISK_TEXT.unknown
+  return approval.reason
+    ? `Guardian 自动放行 · ${risk}：${approval.reason}`
+    : `Guardian 自动放行 · ${risk}`
+}
+
+function LiveCommandOutputPreview({
+  output,
+  truncated,
+  droppedBytes
+}: {
+  output: string
+  truncated?: boolean
+  droppedBytes?: number
+}): JSX.Element {
+  const preRef = useRef<HTMLPreElement | null>(null)
+  const pinnedRef = useRef(true)
+  const cleaned = useMemo(() => cleanTerminalOutput(output), [output])
+
+  useLayoutEffect(() => {
+    const el = preRef.current
+    if (!el || !pinnedRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [cleaned])
+
+  const handleScroll = (): void => {
+    const el = preRef.current
+    if (!el) return
+    pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= LIVE_OUTPUT_PIN_THRESHOLD_PX
+  }
+
+  const droppedKb = droppedBytes && droppedBytes > 0 ? Math.max(1, Math.round(droppedBytes / 1024)) : 0
+  const notices: string[] = []
+  if (truncated) notices.push('仅展示最近 64KB 实时输出')
+  if (droppedKb > 0) notices.push(`已省略 ${droppedKb} KB 高频中间输出，完整日志已落盘`)
+
+  return (
+    <div className="command-live-output" data-live-output="true">
+      {notices.length > 0 ? <div className="command-live-output__notice">{notices.join(' · ')}</div> : null}
+      <pre
+        ref={preRef}
+        className="command-live-output__log"
+        tabIndex={0}
+        aria-label="命令实时输出"
+        onScroll={handleScroll}
+      >
+        {cleaned}
+      </pre>
+    </div>
+  )
+}
 
 /** Code and Work share the same one-line receipt and result-only disclosure. */
 export const CompactToolRow = memo(function CompactToolRow({
@@ -55,6 +135,7 @@ export const CompactToolRow = memo(function CompactToolRow({
   // Collaboration receipts can include entire child replies, even on errors. Do not
   // feed them to the generic media, diagnostic, hover or copy renderers.
   const collaboration = tool.name === 'subagent' || tool.name.startsWith('subagent_') || Boolean(tool.subagent || tool.subagentRef)
+  const guardianApproval = useMemo(() => readGuardianApproval(tool.metadata), [tool.metadata])
   const baseOutcome = isTaskPlanControl(tool.name) || isNotExecutedTool(tool) || state === 'cancelled' || state === 'error' || (!collaboration && quiet) ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
   const outcome = recovered && baseOutcome && isInvalidArgumentFailure(tool, state)
     ? { ...baseOutcome, label: '已重试', detail: '参数校验未通过，模型已自动调整并重新执行。', routine: true, summaryOnly: true }
@@ -90,7 +171,8 @@ export const CompactToolRow = memo(function CompactToolRow({
   // and long logs must remain readable here without copying them elsewhere.
   const duplicateSessionFailure = Boolean(quiet && failure && feedback?.detail === failure.trim()
     && !/[\r\n]/.test(failure) && result.text.trim() === failure.trim() && !result.images.length && !result.browserSnapshots?.length)
-  const hasDetail = summaryOnly ? Boolean(feedback?.detail) : collaboration ? Boolean(feedback || ((!quiet || tool.name !== 'subagent_send') && (tool.result || tool.error || tool.durationMs !== undefined))) : Boolean(tool.deferredBody || result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter)
+  const hasLiveCommandOutput = !summaryOnly && !collaboration && isCommandTool(tool.name) && state === 'running' && Boolean(tool.liveOutput)
+  const hasDetail = summaryOnly ? Boolean(feedback?.detail) : collaboration ? Boolean(feedback || ((!quiet || tool.name !== 'subagent_send') && (tool.result || tool.error || tool.durationMs !== undefined))) : Boolean(tool.deferredBody || result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter || hasLiveCommandOutput)
   const pathArg = collaboration || summaryOnly ? undefined : toolPathArg(tool.args)
   // Routine Work targets describe an operation; only explicit change receipts
   // navigate to its artifacts. Code retains its editor and remote policy.
@@ -161,6 +243,15 @@ export const CompactToolRow = memo(function CompactToolRow({
         {/* Work 把“命令跑完但退出码非零”当正常迭代：行内不再重复失败文案，
             退出码与诊断仍保留在展开后的处理结果里。未启动/超时/被终止仍要提示。 */}
         {quiet && includeStatus && !feedback?.routine ? <span className="logline__status">{statusLabel}</span> : null}
+        {guardianApproval ? (
+          <span
+            className="logline__guardian-badge"
+            title={guardianApprovalTitle(guardianApproval)}
+            style={GUARDIAN_BADGE_STYLE}
+          >
+            Guardian 已放行
+          </span>
+        ) : null}
         {visibleReadRange ? <span className="logline__read-range">{visibleReadRange.label}</span> : null}
         {hasDetail ? <Icon name={quiet ? 'chevron-right' : 'chevron'} size={quiet ? 12 : 16} className="logline__chevron" /> : null}
       </button>
@@ -180,6 +271,13 @@ export const CompactToolRow = memo(function CompactToolRow({
               code: typeof tool.metadata?.code === 'string' || typeof tool.metadata?.code === 'number' ? tool.metadata.code : undefined
             })} />
           ) : null)}
+          {!deferredStatus && hasLiveCommandOutput ? (
+            <LiveCommandOutputPreview
+              output={tool.liveOutput!}
+              truncated={tool.liveOutputTruncated}
+              droppedBytes={tool.liveOutputDroppedBytes}
+            />
+          ) : null}
           {!deferredStatus && !explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} structured={structuredResult} surfaceMode={quiet ? 'work' : 'code'} /> : null}
           {detailFooter}
         </div>

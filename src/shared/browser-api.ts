@@ -2,7 +2,8 @@ import type { EngineSnapshot } from './ipc'
 import type { BrowserNetworkQuery, BrowserNetworkList, BrowserNetworkDetail, BrowserNetworkDetailOptions } from './browser-network'
 import type {
   BrowserAction, BrowserBoundsInput, BrowserContext, BrowserCreateInput, BrowserEvent,
-  BrowserReadKind, BrowserSettings, BrowserSurfaceOwner, BrowserTabState, BrowserToolResult, BrowserLocalFileContent
+  BrowserExternalChannel, BrowserReadKind, BrowserSettings, BrowserSurfaceOwner, BrowserTabState,
+  BrowserToolResult, BrowserLocalFileContent, ExternalBrowserLaunchCommand, ExternalBrowserStatus
 } from './browser'
 
 export const BROWSER_IPC = { invoke: 'browser:invoke', event: 'browser:event', connection: 'browser:connection' } as const
@@ -42,6 +43,11 @@ export interface BrowserApi {
   getSettings(): Promise<BrowserSettings>
   updateSettings(patch: Partial<BrowserSettings>): Promise<BrowserSettings>
   clearData(): Promise<void>
+  externalStatus(): Promise<ExternalBrowserStatus>
+  externalTestConnection(override?: Partial<Pick<BrowserSettings, 'connectionMode' | 'externalChannel' | 'cdpUrl'>>): Promise<ExternalBrowserStatus>
+  externalLaunchLoginWindow(input?: { channel?: BrowserExternalChannel; url?: string }): Promise<ExternalBrowserStatus>
+  externalDisconnect(): Promise<ExternalBrowserStatus>
+  externalLaunchCommand(input?: { channel?: BrowserExternalChannel; cdpUrl?: string }): Promise<ExternalBrowserLaunchCommand>
   read(tabId: string, kind: BrowserReadKind): Promise<BrowserToolResult>
   network(tabId: string, query?: BrowserNetworkQuery): Promise<BrowserNetworkList>
   networkRequest(tabId: string, requestId: string, options?: BrowserNetworkDetailOptions): Promise<BrowserNetworkDetail>

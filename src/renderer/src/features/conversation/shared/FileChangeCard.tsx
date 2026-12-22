@@ -60,7 +60,7 @@ export function FileChangeCard({
   const [manualCollapsed, setCollapsed] = useCollapseMemory(memoryKey ?? `file-change:${change.id}`)
   const collapsed = embedded ? false : manualCollapsed ?? (defaultOpen === undefined ? fileChangeInitiallyCollapsed(change) : !defaultOpen)
   const failed = state === 'error'
-  const outcome = useSyncExternalStore(subscribeReverts, () => getRevertOutcome(change.id))
+  const outcome = useSyncExternalStore(subscribeReverts, () => getRevertOutcome(change.id), () => getRevertOutcome(change.id))
   const rollbackLabel = outcome ? revertStatusLabel[outcome.status] : change.status === 'reverted' ? '已撤回' : null
 
   const isNew = sessionFileIsNew(change)
@@ -134,13 +134,13 @@ export function FileChangeCard({
         </button>
         {stats === null ? (
           <span className="diff-card__hint">内容未存档</span>
-        ) : (
+        ) : stats.added > 0 || stats.removed > 0 ? (
           <span className="diff-card__stats" title={stats.approximate ? DIFF_APPROXIMATION_HINT : undefined}>
             {stats.approximate ? <span className="diff-card__hint">估算</span> : null}
-            <span className="diff-card__add">{stats.approximate ? '≈' : ''}+{stats.added}</span>
-            <span className="diff-card__del">{stats.approximate ? '≈' : ''}-{stats.removed}</span>
+            {stats.added > 0 ? <span className="diff-card__add">{stats.approximate ? '≈' : ''}+{stats.added}</span> : null}
+            {stats.removed > 0 ? <span className="diff-card__del">{stats.approximate ? '≈' : ''}-{stats.removed}</span> : null}
           </span>
-        )}
+        ) : null}
         <Icon name="chevron" size={16} className="diff-card__chevron" />
       </div>}
       {remoteReadOnly || rollbackLabel ? (

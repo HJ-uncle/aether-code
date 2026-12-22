@@ -78,7 +78,7 @@ export interface SearchState {
   filtersVisible: boolean
   hits: SearchHit[]
   truncated: boolean
-  strategy: 'git' | 'scan' | null
+  strategy: 'rg' | 'git' | 'scan' | null
   errorMessage: string | null
   searching: boolean
   /** 折叠的文件（相对路径 → true） */

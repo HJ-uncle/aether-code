@@ -1,4 +1,5 @@
 import { getEngineStorageKey, isRemoteEngine, sessionStorageKey, subscribeEngineSource } from '../../core/engine/source'
+import { onOffThreadStorageHydrated, readOffThreadJson, writeOffThreadJson } from '../../core/platform/off-thread-storage'
 
 /**
  * 会话本地元数据（对齐 wuzu-client codeSessionMeta.ts）
@@ -42,9 +43,7 @@ const listeners = new Set<() => void>()
 
 function load(): Record<string, SessionMeta> {
   try {
-    const raw = localStorage.getItem(sessionStorageKey(STORAGE_KEY, storageSource))
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
+    const parsed = readOffThreadJson(sessionStorageKey(STORAGE_KEY, storageSource))
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, SessionMeta>)
       : {}
@@ -55,11 +54,17 @@ function load(): Record<string, SessionMeta> {
 
 function persist(): void {
   try {
-    localStorage.setItem(sessionStorageKey(STORAGE_KEY, storageSource), JSON.stringify(table))
+    writeOffThreadJson(sessionStorageKey(STORAGE_KEY, storageSource), table)
   } catch {
     // 存储满等极端情况：丢了偏好不影响主流程，静默
   }
 }
+
+onOffThreadStorageHydrated((hydratedKeys) => {
+  if (!hydratedKeys.has(sessionStorageKey(STORAGE_KEY, storageSource))) return
+  table = load()
+  notify()
+})
 
 function notify(): void {
   for (const listener of listeners) listener()

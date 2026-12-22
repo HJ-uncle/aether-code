@@ -22,10 +22,10 @@ export function isGraphicsMode(value: unknown): value is GraphicsMode {
   return value === 'auto' || value === 'enabled' || value === 'software'
 }
 
-/** Existing Windows installations keep their proven compatibility path;
- * acceleration is an explicit, reversible rollout until validated in that environment. */
-export function defaultGraphicsMode(platform: string): GraphicsMode {
-  return platform === 'win32' ? 'software' : 'auto'
+/** Hardware acceleration defaults to auto on all platforms; GPU process failures
+ * automatically fall back to software via graphics-recovery.json on next launch. */
+export function defaultGraphicsMode(_platform: string): GraphicsMode {
+  return 'auto'
 }
 
 export function isVisualEffects(value: unknown): value is VisualEffects {

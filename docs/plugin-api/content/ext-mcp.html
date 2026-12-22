@@ -4,6 +4,7 @@
     <li>在「设置 → 高级 → MCP」新增、测试、逐项开关工具与批量导入 JSON 的完整操作</li>
     <li>双层 <code>mcp.json</code> 合并规则、<code>MCP_CONFIG_PATH</code> 独占模式及生效时机</li>
     <li>四种传输协议、完整字段规范（含服务 ID 与 <code>disabledTools</code> 规则）与示例</li>
+    <li>会话级双向通知、结构化 <code>elicitation</code> 表单交互、<code>resources</code> 与 <code>prompts</code> 能力</li>
     <li>对话挂载 MCP 服务、安全模式边界以及与 Skills、插件的选型对比</li>
   </ul>
 </div>
@@ -215,7 +216,7 @@
 <p>除直接编辑 <code>mcp.json</code> 外，推荐在桌面端<strong>「设置 → 高级 → MCP」</strong>中完成全流程管理；界面保存后会自动写回对应层级的 <code>mcp.json</code>，并在<strong>下一轮对话</strong>按新配置生效：</p>
 <ul>
   <li><strong>新增、编辑与删除服务器</strong>：点击右上角<strong>「新增服务器」</strong>（或点<strong>「刷新」</strong>同步磁盘变更），填写「显示名称」「标识」「连接方式」「保存到」（选「项目」写入 <code>&lt;项目&gt;/.ae/mcp.json</code>，选「全局」写入 <code>~/.aether/mcp.json</code>）、「启动命令」或「服务地址」「启动参数」「描述 · 可选」；展开<strong>「高级选项」</strong>可设置「环境变量（JSON）」或「请求头（JSON）」「禁用工具」「请求超时（毫秒）」。对已有服务点行末 <code>⋯</code> 可选<strong>「编辑」</strong>（编辑时锁定「标识」与「保存到」）或<strong>「删除」</strong>。</li>
-  <li><strong>连通性测试与逐工具开关</strong>：点击服务行内的<strong>「测试」</strong>检查连接并拉取工具清单；展开<strong>「工具 N」</strong>即可逐条切换单个工具的启停开关，界面会自动将对应原始工具名写回 <code>disabledTools</code>，无需手工抄写。</li>
+  <li><strong>连通性测试与逐工具开关</strong>：点击服务行内的<strong>「测试」</strong>检查连接并拉取工具、资源与提示模板摘要（显示 <code>resourceCount</code>、<code>promptCount</code> 与服务端声明能力徽标）；展开<strong>「工具 N」</strong>即可逐条切换单个工具的启停开关，界面会自动将对应原始工具名写回 <code>disabledTools</code>，无需手工抄写。</li>
   <li><strong>批量 JSON 导入与合并</strong>：展开页面底部<strong>「JSON 配置」</strong>，先选「保存到」（项目或全局），可点<strong>「导入 JSON 文件」</strong>载入已有文件，或点<strong>「读取当前配置」</strong>载入文本框修改，确认后点<strong>「应用 JSON」</strong>按服务标识<strong>合并更新</strong>（从 JSON 中删去某项不会删除已有服务，需用行末 <code>⋯ → 删除</code>）。界面导出文本使用 <code>type</code> 字段，手工覆盖磁盘文件前请改回 <code>transportType</code>。</li>
   <li><strong>在对话中按需挂载</strong>：在对话输入框键入 <code>/</code>，从<strong>「MCP 服务」</strong>列表勾选当前会话需要的已启用服务；在 <code>general</code> 工具档位下键入 <code>@</code>，还可选用<strong>「MCP 管理」</strong>内置工具包让模型协助维护服务配置。</li>
 </ul>
@@ -224,6 +225,14 @@
   <p class="callout__title">提示</p>
   <p>若某个 MCP 服务暴露了数十个工具，建议通过行内「测试 → 工具 N」逐条关闭无关或写操作工具。精简工具面既能降低误操作风险，也能显著减少每轮对话的上下文开销。</p>
 </div>
+
+<h2 id="mcp-bidirectional">双向通知、Elicitation 表单、Resources 与 Prompts</h2>
+<p>除标准工具调用外，Aether 引擎维护会话级 MCP 持久连接池，完整支持以下双向与扩展协议能力：</p>
+<ul>
+  <li><strong>服务端双向通知</strong>：支持 <code>stdio</code>、Legacy SSE 与 <code>streamableHttp</code>（含独立 <code>GET</code> SSE 监听通道）接收 <code>tools/list_changed</code>（自动去抖热更新会话内工具清单）、<code>resources/list_changed</code>、<code>prompts/list_changed</code>、<code>resources/updated</code>、<code>progress</code> 进度推送与 <code>logging/message</code> 日志通知。</li>
+  <li><strong>结构化交互输入（<code>elicitation/create</code>）</strong>：当 MCP 工具执行中途需要用户补充参数时，桌面端在对话输入区上方渲染结构化中文表单卡片（支持 <code>string</code>、<code>enum</code>、<code>number</code>、<code>integer</code>、<code>boolean</code> 标量字段，拒绝嵌套对象/数组/外部 Schema），提供<strong>确认提交</strong>、<strong>拒绝</strong>与<strong>取消</strong>操作，并在超时、停止生成或无交互/子代理场景下自动安全降级，绝不永久挂起。</li>
+  <li><strong>资源与提示模板工具</strong>：会话已绑定 MCP 服务时，模型可通过 <code>load_tools</code> 按需加载 6 项内置能力工具：<code>mcp_list_resources</code>、<code>mcp_read_resource</code>、<code>mcp_subscribe_resource</code>、<code>mcp_unsubscribe_resource</code>、<code>mcp_list_prompts</code> 与 <code>mcp_get_prompt</code>，并统一受 <code>safe</code> 安全模式与扩展策略门控。</li>
+</ul>
 
 <h2 id="security-boundaries">安全模式与配置边界</h2>
 <div class="callout callout--pitfall">

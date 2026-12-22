@@ -176,6 +176,7 @@ const REMOTE_READ_ROUTES = [
   /^\/api\/v1\/git\/(status|branch-info|divergence|incoming|diff|head-file|head-file-content|list-branches|list-remote-branches|list-remotes|list-stashes|stash-show|stash-show-files|list-tags|log|commit-show|show-commit-file|file-history|blame|user-name|list-authors)$/,
   /^\/api\/v1\/terminal\/create$/,
   /^\/api\/v1\/mcp\/config\/export$/,
+  /^\/api\/v1\/mcp\/servers\/[a-zA-Z0-9_-]+\/(?:resources|prompts)$/,
   /^\/api\/v1\/codegraph\/status$/,
   // Remote Monaco language service requests are session-scoped by the
   // engine and never resolve a client-local workspace path.
@@ -224,6 +225,7 @@ const REMOTE_CHAT_ROUTES = [
   /^\/api\/v1\/cron(?:\/[a-zA-Z0-9_-]+(?:\/(?:enable|disable))?)?$/,
   /^\/api\/v1\/mcp\/servers\/[a-zA-Z0-9_-]+\/test$/,
   /^\/api\/v1\/mcp\/servers(?:\/[a-zA-Z0-9_-]+)?\/(?:enable|disable)$/,
+  /^\/api\/v1\/mcp\/elicitations\/[a-zA-Z0-9_-]+\/respond$/,
   /^\/api\/v1\/skills\/imports(?:\/chunks)?(?:\/[a-zA-Z0-9_-]+)?(?:\/merge)?$/,
   /^\/api\/v1\/knowledge\/(documents|bases|search)$/,
   /^\/api\/v1\/memory\/(remember|nodes|link|consolidate)$/,

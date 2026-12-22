@@ -6,6 +6,10 @@ import type {
   GitCloneOptions,
   GitCloneProgressPayload,
   GitCloneResult,
+  GitWorktreeAddOptions,
+  GitWorktreeAddResult,
+  GitWorktreeListResult,
+  GitWorktreeRemoveOptions,
   GitCommitInfoResult,
   GitConflictAuthorsResult,
   GitDiffResult,
@@ -803,3 +807,38 @@ export const gitCancelClone = (cloneId: string): Promise<GitResult> =>
 export const onGitCloneProgress = (
   listener: (payload: GitCloneProgressPayload) => void
 ): (() => void) => (isRemoteEngine() ? () => undefined : bridge().git.onCloneProgress(listener))
+
+const REMOTE_WORKTREE_UNSUPPORTED: GitResult = {
+  success: false,
+  error: '远程引擎模式下暂不支持并行工作树管理，请在本地工作区使用。'
+}
+
+export const gitWorktreeList = (cwd: string): Promise<GitWorktreeListResult> =>
+  isRemoteEngine() ? Promise.resolve(REMOTE_WORKTREE_UNSUPPORTED) : bridge().git.worktreeList(cwd)
+export const gitWorktreeAdd = (
+  cwd: string,
+  options: GitWorktreeAddOptions
+): Promise<GitWorktreeAddResult> =>
+  isRemoteEngine() ? Promise.resolve(REMOTE_WORKTREE_UNSUPPORTED) : bridge().git.worktreeAdd(cwd, options)
+export const gitWorktreeRemove = (
+  cwd: string,
+  worktreePath: string,
+  options?: GitWorktreeRemoveOptions
+): Promise<GitResult> =>
+  isRemoteEngine()
+    ? Promise.resolve(REMOTE_WORKTREE_UNSUPPORTED)
+    : bridge().git.worktreeRemove(cwd, worktreePath, options)
+export const gitWorktreeLock = (
+  cwd: string,
+  worktreePath: string,
+  reason?: string
+): Promise<GitResult> =>
+  isRemoteEngine()
+    ? Promise.resolve(REMOTE_WORKTREE_UNSUPPORTED)
+    : bridge().git.worktreeLock(cwd, worktreePath, reason)
+export const gitWorktreeUnlock = (cwd: string, worktreePath: string): Promise<GitResult> =>
+  isRemoteEngine()
+    ? Promise.resolve(REMOTE_WORKTREE_UNSUPPORTED)
+    : bridge().git.worktreeUnlock(cwd, worktreePath)
+export const gitWorktreePrune = (cwd: string): Promise<GitResult> =>
+  isRemoteEngine() ? Promise.resolve(REMOTE_WORKTREE_UNSUPPORTED) : bridge().git.worktreePrune(cwd)

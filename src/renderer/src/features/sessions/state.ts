@@ -12,6 +12,7 @@ import { persistedMediaTurnDraft, type MediaTurnDraft } from '@renderer/core/eng
 import type { RootRun, RootRunActivity, RootRunStatus } from '@shared/root-run'
 import { normalizeSessionTaskActivity, sessionTaskStatusFromRun } from './status-poller'
 import { trackSessionTaskCompletion } from '../conversation/completion-state'
+import { onOffThreadStorageHydrated, readOffThreadJson, writeOffThreadJson } from '@renderer/core/platform/off-thread-storage'
 
 export type TaskStatus =
   'draft' | 'running' | 'waiting' | 'done' | 'error' | 'stopped' | 'interrupted'
@@ -442,13 +443,27 @@ export function getSessionState(source: string): SessionState {
   if (cached) return cached
   let state = emptyState()
   try {
-    state = normalizeSessionState(JSON.parse(localStorage.getItem(sessionStorageKey(source)) ?? 'null'))
+    state = normalizeSessionState(readOffThreadJson(sessionStorageKey(source)) ?? null)
   } catch {
     /* A damaged preference must not prevent opening Work. */
   }
   states.set(source, state)
   return state
 }
+
+onOffThreadStorageHydrated((hydratedKeys) => {
+  for (const [source, listenerSet] of listeners.entries()) {
+    const storageKey = sessionStorageKey(source)
+    if (!hydratedKeys.has(storageKey)) continue
+    states.delete(source)
+    for (const listener of listenerSet) listener()
+  }
+  for (const source of [...states.keys()]) {
+    if (hydratedKeys.has(sessionStorageKey(source))) {
+      states.delete(source)
+    }
+  }
+})
 
 export interface UpdateSessionStateOptions {
   /** Set false when inserting an already-settled session (e.g. fork) that should not raise an unread badge. */
@@ -505,7 +520,7 @@ export function updateSessionState(
     for (const listener of draftListeners.get(source)?.get(id) ?? []) listener()
   }
   try {
-    localStorage.setItem(sessionStorageKey(source), JSON.stringify(next))
+    writeOffThreadJson(sessionStorageKey(source), next)
   } catch {
     /* In-memory tasks remain usable when storage is full. */
   }

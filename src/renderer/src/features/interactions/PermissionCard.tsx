@@ -501,6 +501,21 @@ export function PermissionCard({
             ))}
           </div>
         </div>
+        {presentation.guardianNotice ? (
+          <div
+            className={`work-permission__guardian work-permission__guardian--${presentation.guardianNotice.tone} work-permission__guardian--compact`}
+            role="note"
+            aria-label="Guardian 风险审查提示"
+          >
+            <Icon name={presentation.guardianNotice.isFallback ? 'info' : 'shield'} size={13} />
+            <span className="work-permission__guardian-text">
+              <strong>{presentation.guardianNotice.headline}</strong>
+              {presentation.guardianNotice.reason ? (
+                <span className="work-permission__guardian-reason"> · {presentation.guardianNotice.reason}</span>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
         {detailsExpanded ? (
           <section id={`${panelId}-details`} className="work-permission__command-details" aria-label="命令详情">
             {reasonText ? <p className="work-permission__reason">{reasonText}</p> : null}
@@ -595,6 +610,21 @@ export function PermissionCard({
         </div>
         {!pages.length ? rawButton : null}
       </header>
+      {presentation.guardianNotice ? (
+        <div
+          className={`work-permission__guardian work-permission__guardian--${presentation.guardianNotice.tone}`}
+          role="note"
+          aria-label="Guardian 风险审查提示"
+        >
+          <Icon name={presentation.guardianNotice.isFallback ? 'info' : 'shield'} size={14} />
+          <span className="work-permission__guardian-text">
+            <strong>{presentation.guardianNotice.headline}</strong>
+            {presentation.guardianNotice.reason ? (
+              <span className="work-permission__guardian-reason"> · {presentation.guardianNotice.reason}</span>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
       {hasOverview ? (
         <div className="work-permission__overview">
           {presentation.summary ? (

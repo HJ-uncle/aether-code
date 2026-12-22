@@ -257,3 +257,91 @@
   padding: var(--space-2);
   color: var(--fg-muted);
 }
+
+/* Software compositing rasterizes frames on CPU and ships bitmaps over IPC to main;
+   disable continuous non-composited text-sweep and spinner animations to avoid pegging CPU. */
+:root[data-graphics-rendering='software']
+  :is(
+    [data-feedback-sweep],
+    .work-message__processing-text,
+    .work-subagent-card--compact[data-running='true'] .work-subagent-card__action,
+    .compact-tool-row--quiet[data-tool-state='running'] > .logline > .logline__name,
+    .compact-tool-row--quiet[data-tool-state='running'] > .command-job-card__head > .logline > .logline__name,
+    .work-process--running > .work-process__label,
+    .next-step-status__shimmer,
+    .work-process-section__running,
+    .work-file-change-row[data-tool-state='running'] .work-file-change-row__action
+  ) {
+  animation: none !important;
+  background-image: none !important;
+  background-color: transparent !important;
+  background-clip: border-box !important;
+  -webkit-background-clip: border-box !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+
+:root[data-graphics-rendering='software']
+  :is(
+    .ui-spinner,
+    .ui-spinner::after,
+    .ui-spinner > i,
+    .context-ring.context-ring--busy .context-ring__bar,
+    .work-sidebar__running-dots > i,
+    .logline__dot--running,
+    .status-dot--starting,
+    .status-dot--installing,
+    .status-dot--stopping,
+    .work-agent-manager__skeleton-lines > span,
+    .status-bar__git-spin
+  ) {
+  animation: none !important;
+}
+
+/* Pause all continuous infinite indicators whenever the window is hidden/minimized
+   so background tabs never wake the compositor or GPU process at 144Hz. */
+:root[data-window-hidden='true']
+  :is(
+    [data-feedback-sweep],
+    .work-message__processing-text,
+    .work-subagent-card--compact[data-running='true'] .work-subagent-card__action,
+    .compact-tool-row--quiet[data-tool-state='running'] > .logline > .logline__name,
+    .compact-tool-row--quiet[data-tool-state='running'] > .command-job-card__head > .logline > .logline__name,
+    .work-process--running > .work-process__label,
+    .next-step-status__shimmer,
+    .work-process-section__running,
+    .work-file-change-row[data-tool-state='running'] .work-file-change-row__action,
+    .ui-spinner,
+    .ui-spinner::after,
+    .ui-spinner > i,
+    .context-ring.context-ring--busy .context-ring__bar,
+    .work-sidebar__running-dots > i,
+    .logline__dot--running,
+    .status-dot--starting,
+    .status-dot--installing,
+    .status-dot--stopping,
+    .work-agent-manager__skeleton-lines > span,
+    .status-bar__git-spin
+  ) {
+  animation-play-state: paused !important;
+}
+:root[data-graphics-rendering='software'] .ui-spinner--grid > i {
+  opacity: 0.85;
+  transform: none;
+}
+:root[data-graphics-rendering='software'] .ui-spinner--grid > i:nth-child(2),
+:root[data-graphics-rendering='software'] .ui-spinner--grid > i:nth-child(3) {
+  opacity: 0.42;
+}
+:root[data-graphics-rendering='software'] .ui-spinner--pulse::after {
+  opacity: 0.2;
+  transform: scale(0.85);
+}
+:root[data-graphics-rendering='software'] .ui-spinner--bars > i {
+  opacity: 0.85;
+  transform: scaleY(0.75);
+}
+:root[data-graphics-rendering='software'] .ui-spinner--bars > i:nth-child(1),
+:root[data-graphics-rendering='software'] .ui-spinner--bars > i:nth-child(3) {
+  transform: scaleY(0.48);
+  opacity: 0.55;
+}

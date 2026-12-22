@@ -1,4 +1,5 @@
 import { getEngineStorageKey, sessionStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
+import { onOffThreadStorageHydrated, readOffThreadJson, writeOffThreadJson } from '@renderer/core/platform/off-thread-storage'
 import type { ServiceItem, ServiceNotification } from './service-model'
 
 export interface ActivityHistoryEntry {
@@ -62,15 +63,20 @@ function merge(values: readonly ActivityHistoryEntry[], previous: readonly Activ
 
 function load(): ActivityHistoryEntry[] {
   try {
-    const raw = localStorage.getItem(sessionStorageKey(STORAGE_KEY, storageSource))
-    const parsed: unknown = raw ? JSON.parse(raw) : []
+    const parsed = readOffThreadJson(sessionStorageKey(STORAGE_KEY, storageSource))
     return Array.isArray(parsed) ? merge(parsed as ActivityHistoryEntry[], []) : []
   } catch { return [] }
 }
 
 function persist(): void {
-  try { localStorage.setItem(sessionStorageKey(STORAGE_KEY, storageSource), JSON.stringify(entries)) } catch { /* 历史写入失败不影响活动操作。 */ }
+  try { writeOffThreadJson(sessionStorageKey(STORAGE_KEY, storageSource), entries) } catch { /* 历史写入失败不影响活动操作。 */ }
 }
+
+onOffThreadStorageHydrated((hydratedKeys) => {
+  if (!hydratedKeys.has(sessionStorageKey(STORAGE_KEY, storageSource))) return
+  entries = load()
+  notify()
+})
 
 function notify(): void { for (const listener of listeners) listener() }
 

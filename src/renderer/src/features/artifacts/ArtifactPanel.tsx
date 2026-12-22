@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import type { SessionArtifact } from '../sessions/state'
-import { captureSessionFileTarget, isWorkspaceRecoveryPath, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates, writeFile, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
+import { captureSessionFileTarget, isCleanAbsolutePath, isOutsideWorkspaceError, isWorkspaceRecoveryPath, openInSystem, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates, writeExternalFile, writeFile, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { openFileFromChat } from '@renderer/features/conversation/shared/open-file'
 import { Markdown } from '@renderer/features/conversation/shared/Markdown'
 import { Icon } from '@renderer/ui/icons'
@@ -23,7 +23,7 @@ import { isLargeSessionText } from '../workspace/TextPreview'
 import { CodePreview } from '../workspace/CodePreview'
 import type { Mention } from '../conversation/shared/mention-context'
 import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
-import { readSessionFileCached } from '../workspace/file-read-cache'
+import { invalidateSessionFileReadCachePaths, readSessionFileCached } from '../workspace/file-read-cache'
 import { subscribeSessionPreview, sessionPreviewRevision } from '@renderer/core/workbench/preview-request'
 import { observePreviewSelection } from '@renderer/features/documents/document-selection'
 import { runHtmlFile } from '../editor/run-html'
@@ -157,12 +157,17 @@ function ArtifactContent({
   externalPath,
   epoch
 }: ArtifactPanelProps & { epoch: number }): JSX.Element {
-  const localResource = Boolean(externalFile || externalPath || pickedFileToken)
+  const [fallbackPickedToken, setFallbackPickedToken] = useState<string | null>(null)
+  const fallbackPickedTokenRef = useRef<string | null>(null)
+  const [boundaryActionError, setBoundaryActionError] = useState('')
+  const [openingInSystem, setOpeningInSystem] = useState(false)
+  const effectivePickedToken = pickedFileToken ?? fallbackPickedToken ?? undefined
+  const localResource = Boolean(externalFile || externalPath || effectivePickedToken)
   const [readVersion, setReadVersion] = useState(0)
   const previousReadVersion = useRef(-1)
   const requestRevision = useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(epoch, sessionId, artifact?.path, workspaceRoot))
   const previousRequestRevision = useRef(0)
-  const readKey = `${artifact?.deferredReceipt ? 'deferred' : 'inline'}:${artifact?.content ?? ''}:${readVersion}:${requestRevision}`
+  const readKey = `${artifact?.deferredReceipt ? 'deferred' : 'inline'}:${artifact?.content ?? ''}:${effectivePickedToken ?? ''}:${readVersion}:${requestRevision}`
   const [read, setRead] = useState<{ receipt: string; value: SessionArtifactContent | null; path?: string }>({ receipt: readKey, value: null })
   const value = artifact && !artifact.path
     ? { content: null, coverage: 'unavailable' as const, notice: '该成果没有有效的文件路径，无法读取。' }
@@ -170,6 +175,7 @@ function ArtifactContent({
   const content = value?.content ?? null
   const loading = Boolean(artifact && !value)
   const error = value?.coverage === 'unavailable' && !value.isBinary ? value.notice : ''
+  const outsideWorkspace = Boolean(error && isOutsideWorkspaceError(error))
   const degradeNoticeText = value && value.coverage !== 'current' && value.coverage !== 'unavailable' ? value.notice ?? null : null
   const degradeNotice = useDismissedValue(degradeNoticeText, artifact ? `${artifact.id}:${artifact.path}` : null)
   const [saving, setSaving] = useState(false)
@@ -203,7 +209,12 @@ function ArtifactContent({
 
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
+    return () => {
+      mounted.current = false
+      const token = fallbackPickedTokenRef.current
+      fallbackPickedTokenRef.current = null
+      if (token) void window.aether.fs.releasePickedFile(token).catch(() => {})
+    }
   }, [])
 
   useEffect(() => {
@@ -224,6 +235,7 @@ function ArtifactContent({
           return await reader()
         } catch (reason) {
           last = reason
+          if (isOutsideWorkspaceError(reason)) throw reason
           if (attempt < 2) await new Promise<void>(resolve => setTimeout(resolve, 120 * (attempt + 1)))
           if (!active) throw reason
         }
@@ -236,7 +248,7 @@ function ArtifactContent({
     previousReadVersion.current = readVersion
     previousRequestRevision.current = requestRevision
     const load = async (): Promise<FsFileContent> => {
-      if (pickedFileToken) return window.aether.fs.readPickedFile(pickedFileToken)
+      if (effectivePickedToken) return window.aether.fs.readPickedFile(effectivePickedToken)
       if (externalFile) return readExternalFile(externalFile)
       if (fileTarget) return readFile(artifact.path, fileTarget)
       if (externalPath) return readLocalRecoveryFile(externalPath)
@@ -250,7 +262,7 @@ function ArtifactContent({
       }
       throw last ?? new Error('文件不在当前工作区。请使用“打开文件”或将文件拖到资源栏。')
     }
-    const reading = pickedFileToken ? load() : readSessionFileCached(cacheKey, fileTarget ? load : () => readWithRetry(load), refresh)
+    const reading = effectivePickedToken ? load() : readSessionFileCached(cacheKey, fileTarget ? load : () => readWithRetry(load), refresh)
     void reading.then((result) => {
         if (active && epoch === getEngineSource()) setRead({ receipt: readKey, value: sessionArtifactReadResult(result), path: result.path })
       })
@@ -270,7 +282,7 @@ function ArtifactContent({
     return () => {
       active = false
     }
-  }, [artifact?.id, artifact?.path, artifact?.content, Boolean(artifact?.deferredReceipt), artifact?.status, workspaceRoot, sessionId, fileTarget, pickedFileToken, externalFile, externalPath, readVersion, requestRevision, epoch])
+  }, [artifact?.id, artifact?.path, artifact?.content, Boolean(artifact?.deferredReceipt), artifact?.status, workspaceRoot, sessionId, fileTarget, effectivePickedToken, externalFile, externalPath, readVersion, requestRevision, epoch])
 
   const language = useMemo(
     () => artifact?.name.split('.').pop()?.toUpperCase() ?? 'TEXT',
@@ -371,7 +383,7 @@ function ArtifactContent({
   const runPath = read.receipt === readKey ? read.path : undefined
   const runRoot = runPath && workspaceRoot && paths.contains(workspaceRoot, runPath)
     ? workspaceRoot : runPath ? paths.dirname(runPath) : undefined
-  const canRun = /\.html?$/i.test(artifact.name) && !externalFile && !pickedFileToken && !isRemoteEngine()
+  const canRun = /\.html?$/i.test(artifact.name) && !externalFile && !effectivePickedToken && !isRemoteEngine()
   const referenceLabel = '添加到对话'
   const copyLabel = value?.coverage === 'partial' ? '复制片段' : value?.coverage === 'receipt' ? '复制回执' : '复制'
   const saveLabel = saving ? '正在保存…' : value?.isBinary ? '保存原文件' : value?.coverage === 'partial' ? '保存预览片段' : value?.coverage === 'receipt' ? '保存历史回执' : '保存副本'
@@ -435,6 +447,58 @@ function ArtifactContent({
             <Spinner size={16} />
             正在读取工作区文件…
           </div>
+        ) : error && outsideWorkspace ? (
+          <div className="work-artifact-panel-v2__error work-artifact-panel-v2__error--boundary" role="alert">
+            <strong>文件不在当前任务工作区</strong>
+            <p className="work-artifact-panel-v2__error-detail">
+              远端引擎保持严格工作区隔离，无法在当前任务中直接读写区外文件。
+            </p>
+            <div className="work-artifact-panel-v2__error-actions">
+              <button
+                type="button"
+                className="work-artifact-panel-v2__error-action"
+                onClick={() => {
+                  setBoundaryActionError('')
+                  void window.aether.fs.pickFile(artifact.path).then(picked => {
+                    if (!picked) return
+                    if (!mounted.current || epoch !== getEngineSource()) {
+                      void window.aether.fs.releasePickedFile(picked.token).catch(() => {})
+                      return
+                    }
+                    const previous = fallbackPickedTokenRef.current
+                    fallbackPickedTokenRef.current = picked.token
+                    if (previous) void window.aether.fs.releasePickedFile(previous).catch(() => {})
+                    setFallbackPickedToken(picked.token)
+                  }).catch(reason => {
+                    if (mounted.current) {
+                      setBoundaryActionError(reason instanceof Error ? reason.message : '无法打开只读预览')
+                    }
+                  })
+                }}
+              >
+                只读预览
+              </button>
+              <button
+                type="button"
+                className="work-artifact-panel-v2__error-action"
+                disabled={openingInSystem}
+                onClick={() => {
+                  setBoundaryActionError('')
+                  setOpeningInSystem(true)
+                  void openInSystem(artifact.path).catch(reason => {
+                    if (mounted.current) {
+                      setBoundaryActionError(reason instanceof Error ? reason.message : '无法在系统中打开该文件')
+                    }
+                  }).finally(() => {
+                    if (mounted.current) setOpeningInSystem(false)
+                  })
+                }}
+              >
+                在系统中打开
+              </button>
+            </div>
+            {boundaryActionError ? <span className="work-artifact-panel-v2__error-feedback">{boundaryActionError}</span> : null}
+          </div>
         ) : error ? (
           <div className="work-artifact-panel-v2__error" role="alert">
             <ErrorText message={error} fallback="无法读取工作区文件。" />
@@ -461,27 +525,43 @@ function ArtifactContent({
           <div className="work-artifact-panel-v2__markdown">
             <Markdown
               text={content}
-              fileContext={sessionId && !pickedFileToken ? { sessionId, workspaceRoot: workspaceRoot ?? undefined } : undefined}
-              readOnly={Boolean(pickedFileToken)} renderImages={!pickedFileToken}
+              fileContext={sessionId && !effectivePickedToken ? { sessionId, workspaceRoot: workspaceRoot ?? undefined } : undefined}
+              readOnly={Boolean(effectivePickedToken)} renderImages={!effectivePickedToken}
             />
           </div>
         ) : (
           <CodePreview key={sessionId ?? 'local'} content={content} name={artifact.name}
-            sessionId={sessionId} workspacePath={workspaceRoot} extensionAccess={!pickedFileToken}
+            sessionId={sessionId} workspacePath={workspaceRoot} extensionAccess={!effectivePickedToken}
             showGitChanges={showGitChanges && !localResource && value?.coverage === 'current'}
-            editable={Boolean(active && !localResource && !pickedFileToken && value?.coverage === 'current' && !value.isBinary && content.length <= 512 * 1024 && sessionId && workspaceRoot && (read.path ?? artifact.path) && paths.contains(workspaceRoot, read.path ?? artifact.path))}
+            editable={Boolean(
+              active && !externalFile && !effectivePickedToken && value?.coverage === 'current' && !value.isBinary && content.length <= 512 * 1024 && (read.path ?? artifact.path) && (
+                (sessionId && workspaceRoot && paths.contains(workspaceRoot, read.path ?? artifact.path)) ||
+                (!isRemoteEngine() && fileTarget?.expectedEngine?.mode !== 'remote' && isCleanAbsolutePath(read.path ?? artifact.path))
+              )
+            )}
             onSave={async (nextContent, explicitPath) => {
               const targetPath = explicitPath ?? read.path ?? artifact.path
-              if (!sessionId || !workspaceRoot || !targetPath) return
-              const target = fileTarget ?? await captureSessionFileTarget(sessionId, workspaceRoot)
-              if (!paths.contains(target.root, targetPath)) throw new Error('文件不在当前工作区内，无法保存')
-              await writeFile(targetPath, nextContent, target)
+              if (!targetPath) return
+              if (sessionId && workspaceRoot && paths.contains(workspaceRoot, targetPath)) {
+                const target = fileTarget ?? await captureSessionFileTarget(sessionId, workspaceRoot)
+                if (!paths.contains(target.root, targetPath)) {
+                  if (isRemoteEngine() || target.expectedEngine?.mode === 'remote') throw new Error('文件不在当前工作区内，无法保存')
+                  await writeExternalFile(targetPath, nextContent)
+                } else {
+                  await writeFile(targetPath, nextContent, target)
+                }
+              } else if (!isRemoteEngine() && fileTarget?.expectedEngine?.mode !== 'remote' && isCleanAbsolutePath(targetPath)) {
+                await writeExternalFile(targetPath, nextContent)
+              } else {
+                throw new Error('文件不在当前工作区内，无法保存')
+              }
+              invalidateSessionFileReadCachePaths([targetPath], workspaceRoot)
               if (targetPath === (read.path ?? artifact.path)) {
                 setRead(previous => previous.receipt === readKey && previous.value ? { ...previous, value: { ...previous.value, content: nextContent } } : previous)
               }
               toast.success('已保存')
             }}
-            path={pickedFileToken ? artifact.name : read.path ?? artifact.path} origin={inResourceTab ? 'workspace' : 'artifact'} reveal={reveal} active={active}
+            path={effectivePickedToken ? artifact.name : read.path ?? artifact.path} origin={inResourceTab ? 'workspace' : 'artifact'} reveal={reveal} active={active}
             onSelectionChange={setCodeSelections} onAddToConversation={onAddToConversation ? addCodeReference : undefined} />
         )}
       </div></DocumentMenuProvider>

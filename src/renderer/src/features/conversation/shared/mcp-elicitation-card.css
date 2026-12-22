@@ -1,0 +1,280 @@
+.mcp-elicit-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.mcp-elicit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  box-shadow: var(--shadow-card);
+}
+
+.mcp-elicit-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mcp-elicit-card__source {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mcp-elicit-card__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft, var(--bg-hover));
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.mcp-elicit-card__server {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-elicit-card__countdown {
+  font-size: 12px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.mcp-elicit-card__countdown.is-urgent {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.mcp-elicit-card__countdown.is-expired {
+  color: var(--danger-fg);
+  font-weight: 600;
+}
+
+.mcp-elicit-card__message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+
+.mcp-elicit-card__form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mcp-elicit-card__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.mcp-elicit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mcp-elicit-field__label,
+.mcp-elicit-field__check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--fg-strong);
+}
+
+.mcp-elicit-field__check-label {
+  cursor: pointer;
+}
+
+.mcp-elicit-field__req {
+  margin-left: 3px;
+  color: var(--danger-fg);
+}
+
+.mcp-elicit-field__desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--fg-muted);
+}
+
+.mcp-elicit-field__control {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--duration-fast, 120ms) ease;
+}
+
+.mcp-elicit-field__control:focus {
+  border-color: var(--accent);
+}
+
+.mcp-elicit-field.is-invalid .mcp-elicit-field__control {
+  border-color: var(--danger);
+}
+
+.mcp-elicit-field__checkbox {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.mcp-elicit-field__error {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--danger-fg);
+}
+
+.mcp-elicit-card__error {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.mcp-elicit-card__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.mcp-elicit-card__btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--duration-fast, 120ms) ease, border-color var(--duration-fast, 120ms) ease, opacity var(--duration-fast, 120ms) ease;
+}
+
+.mcp-elicit-card__btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.mcp-elicit-card__btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mcp-elicit-card__btn--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast, var(--fg-strong));
+}
+
+.mcp-elicit-card__btn--primary:hover:not(:disabled) {
+  filter: brightness(0.95);
+  background: var(--accent);
+}
+
+.mcp-elicit-card__btn--danger {
+  border-color: var(--danger);
+  color: var(--danger-fg);
+  background: transparent;
+}
+
+.mcp-elicit-card__btn--danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.mcp-elicit-card__btn--ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.mcp-event-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.mcp-event-strip__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.mcp-event-strip__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-event-strip__dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-check);
+  background: transparent;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+
+.mcp-event-strip__dismiss:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}

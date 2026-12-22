@@ -1,4 +1,5 @@
-import { useState, useEffect, type JSX } from 'react'
+import type { JSX } from 'react'
+import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { Icon } from '@renderer/ui/icons'
@@ -13,7 +14,6 @@ import { type SessionController, reportError } from '../sessions/session-present
 
 /** Only real engine events change the phase; elapsed time never invents progress. */
 function useSessionRunFeedback(controller: SessionController) {
-  const [now, setNow] = useState(Date.now)
   const waiting = controller.pending.length > 0
   const recovering = !controller.ready || Boolean(controller.historyRecovery &&
     (controller.historyRecovery.phase === 'blocked' || controller.historyRecovery.failures > 0 &&
@@ -76,12 +76,7 @@ function useSessionRunFeedback(controller: SessionController) {
               ? '正在生成回复…'
               : '等待 Agent 响应…'
 
-  useEffect(() => {
-    if (!active) return
-    setNow(Date.now())
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [active])
+  const now = useSecondClock(active)
 
   const seconds = Math.max(0, Math.floor((now - (startedAt ?? now)) / 1000))
   const elapsed = formatSessionElapsed(seconds * 1000)

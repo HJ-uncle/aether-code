@@ -81,6 +81,7 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [discoveredTools, setDiscoveredTools] = useState<Record<string, McpTool[]>>({})
+  const [testSummaries, setTestSummaries] = useState<Record<string, McpTestSummary>>({})
   const [formOpen, setFormOpen] = useState(false)
   const [jsonOpen, setJsonOpen] = useState(false)
   const [jsonText, setJsonText] = useState('{\n  "mcpServers": {}\n}')
@@ -101,11 +102,12 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
     finally { if (isCurrent() && sequence === refreshSequence.current) setLoading(false) }
   }, [query, isCurrent])
   useEffect(() => {
-    setServers([]); setDiscoveredTools({}); setError(''); setNotice(''); setForm(initialForm); setEditing(null); setFormOpen(false)
+    setServers([]); setDiscoveredTools({}); setTestSummaries({}); setError(''); setNotice(''); setForm(initialForm); setEditing(null); setFormOpen(false)
     void refresh()
   }, [refresh, initialForm])
   useEffect(() => subscribeResourceCatalogueChanges(['mcp'], change => {
     setDiscoveredTools(current => { const next = { ...current }; delete next[change.id]; return next })
+    setTestSummaries(current => { const next = { ...current }; delete next[change.id]; return next })
     void refresh()
   }), [refresh, source])
   const update = (key: keyof FormState, value: string): void => setForm(prev => ({ ...prev, [key]: value }))
@@ -139,7 +141,7 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
   const edit = (server: McpServer): void => { setEditing(server.id); setFormOpen(true); setForm({ id: server.id, name: server.name, description: server.description ?? '', transportType: server.transportType, url: server.url ?? '', command: server.command ?? '', args: JSON.stringify(server.args ?? [], null, 2), env: JSON.stringify(server.env ?? {}, null, 2), headers: JSON.stringify(server.headers ?? {}, null, 2), disabledTools: (server.disabledTools ?? []).join('\n'), scope: server.scope ?? 'project', timeoutMs: server.timeoutMs === undefined ? '' : String(server.timeoutMs) }) }
   const toggle = async (server: McpServer, enabled: boolean): Promise<void> => { setBusy(true); setError(''); try { await requestOrThrow({ method: 'POST', path: `/mcp/servers/${encodeURIComponent(server.id)}/${enabled ? 'enable' : 'disable'}`, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); await refresh() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
   const remove = async (server: McpServer): Promise<void> => { if (busy || !isCurrent()) return; const confirmed = await confirmDialog({ title: '删除 MCP 配置', body: `确定删除「${server.name || server.id}」吗？`, confirmText: '删除', danger: true }); if (!confirmed || !isCurrent()) return; setBusy(true); setError(''); try { await requestOrThrow({ method: 'DELETE', path: `/mcp/servers/${encodeURIComponent(server.id)}`, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); await refresh(); setNotice('MCP 配置已删除') } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
-  const test = async (server: McpServer): Promise<void> => { setBusy(true); setError(''); setNotice(''); try { const result = await requestOrThrow<{ toolCount: number; tools?: McpTool[] }>({ method: 'POST', path: `/mcp/servers/${encodeURIComponent(server.id)}/test`, timeoutMs: server.timeoutMs, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); setDiscoveredTools(current => ({ ...current, [server.id]: result.tools ?? [] })); setNotice(`${server.name} 连接成功，发现 ${result.toolCount} 个工具`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
+  const test = async (server: McpServer): Promise<void> => { setBusy(true); setError(''); setNotice(''); try { const result = await requestOrThrow<McpTestResponse>({ method: 'POST', path: `/mcp/servers/${encodeURIComponent(server.id)}/test`, timeoutMs: server.timeoutMs, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); setDiscoveredTools(current => ({ ...current, [server.id]: result.tools ?? [] })); setTestSummaries(current => ({ ...current, [server.id]: { toolCount: result.toolCount, resourceCount: typeof result.resourceCount === 'number' ? result.resourceCount : undefined, promptCount: typeof result.promptCount === 'number' ? result.promptCount : undefined, capabilities: normalizeMcpCapabilities(result.capabilities) } })); const parts = [`发现 ${result.toolCount} 个工具`]; if (typeof result.resourceCount === 'number') parts.push(`${result.resourceCount} 个资源`); if (typeof result.promptCount === 'number') parts.push(`${result.promptCount} 个提示词`); setNotice(`${server.name} 连接成功，${parts.join('、')}`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
   const toolDefinitionName = (server: McpServer, tool: McpTool): string => {
     const prefix = `mcp_${server.id}_`
     return tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name
@@ -199,7 +201,7 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
           <div><strong>{loading ? '正在读取 MCP 服务器…' : loadError ? '暂时无法加载服务器' : '暂无 MCP 服务器'}</strong>
             <p>{loading ? '正在同步当前配置' : loadError ? '点击右上角刷新重试。' : '添加服务器，或从下方 JSON 导入配置。'}</p></div>
         </div> : servers.map(server => <McpServerRow key={(server.scope ?? 'project') + ':' + server.id}
-          server={server} busy={busy} tools={discoveredTools[server.id]}
+          server={server} busy={busy} tools={discoveredTools[server.id]} testSummary={testSummaries[server.id]}
           onToggle={value => void toggle(server, value)} onTest={() => void test(server)}
           onEdit={() => { setError(''); edit(server) }} onRemove={() => void remove(server)}
           onToggleTool={(tool, enabled) => void toggleTool(server, tool, enabled)} />)}
@@ -271,8 +273,36 @@ function McpFormField({ label, wide, children }: { label: string; wide?: boolean
   return <div className={'mcp-form__field' + (wide ? ' is-wide' : '')}><span>{label}</span>{children}</div>
 }
 
-function McpServerRow({ server, busy, tools, onToggle, onTest, onEdit, onRemove, onToggleTool }: {
-  server: McpServer; busy: boolean; tools?: McpTool[]
+interface McpTestResponse {
+  toolCount: number
+  tools?: McpTool[]
+  resourceCount?: number
+  promptCount?: number
+  capabilities?: Record<string, unknown> | string[]
+}
+
+interface McpTestSummary {
+  toolCount: number
+  resourceCount?: number
+  promptCount?: number
+  capabilities: string[]
+}
+
+function normalizeMcpCapabilities(raw?: Record<string, unknown> | string[]): string[] {
+  if (!raw) return []
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+  }
+  if (typeof raw === 'object') {
+    return Object.entries(raw)
+      .filter(([, value]) => Boolean(value))
+      .map(([key]) => key)
+  }
+  return []
+}
+
+function McpServerRow({ server, busy, tools, testSummary, onToggle, onTest, onEdit, onRemove, onToggleTool }: {
+  server: McpServer; busy: boolean; tools?: McpTool[]; testSummary?: McpTestSummary
   onToggle: (value: boolean) => void; onTest: () => void; onEdit: () => void; onRemove: () => void
   onToggleTool: (tool: McpTool, enabled: boolean) => void
 }): JSX.Element {
@@ -307,7 +337,7 @@ function McpServerRow({ server, busy, tools, onToggle, onTest, onEdit, onRemove,
       <span className="mcp-server__icon" aria-hidden="true"><Icon name={server.transportType === 'stdio' ? 'terminal' : 'cloud-upload-outline'} size={18} /></span>
       <div className="mcp-server__copy">
         <h3 title={server.id}>{name}</h3>
-        <div className="mcp-server__metadata"><span>{server.transportType}</span><span>{server.scope === 'global' ? '全局' : '项目'}</span><span>{server.enabled === false ? '已停用' : '已启用'}</span>{server.isBuiltIn ? <span>内置</span> : null}</div>
+        <div className="mcp-server__metadata"><span>{server.transportType}</span><span>{server.scope === 'global' ? '全局' : '项目'}</span><span>{server.enabled === false ? '已停用' : '已启用'}</span>{server.isBuiltIn ? <span>内置</span> : null}{typeof testSummary?.resourceCount === 'number' ? <span className="mcp-server__badge">资源 {testSummary.resourceCount}</span> : null}{typeof testSummary?.promptCount === 'number' ? <span className="mcp-server__badge">提示 {testSummary.promptCount}</span> : null}{testSummary?.capabilities.map(cap => <span key={cap} className="mcp-server__badge mcp-server__badge--cap">{cap}</span>)}</div>
         {server.description ? <p>{server.description}</p> : null}
       </div>
       <div className="mcp-server__actions">

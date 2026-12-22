@@ -430,6 +430,71 @@ export async function listSubagentEvents(runId: string, options: SubagentScope &
   return page
 }
 
+// ==================== MCP 交互与资源/提示查询 ====================
+
+export interface McpElicitationRespondInput {
+  action: 'accept' | 'decline' | 'cancel'
+  content?: Record<string, unknown>
+}
+
+export interface McpElicitationRespondResult {
+  requestId?: string
+  accepted?: boolean
+  action?: 'accept' | 'decline' | 'cancel'
+}
+
+export interface McpResourceItem {
+  uri: string
+  name?: string
+  description?: string
+  mimeType?: string
+}
+
+export interface McpPromptArgument {
+  name: string
+  description?: string
+  required?: boolean
+}
+
+export interface McpPromptItem {
+  name: string
+  description?: string
+  arguments?: McpPromptArgument[]
+}
+
+export function respondMcpElicitation(
+  requestId: string,
+  body: McpElicitationRespondInput
+): Promise<EngineRequestResult<McpElicitationRespondResult>> {
+  return request<McpElicitationRespondResult>({
+    method: 'POST',
+    path: `/mcp/elicitations/${encodeURIComponent(requestId)}/respond`,
+    body
+  })
+}
+
+export function listMcpServerResources(
+  serverId: string,
+  query?: Record<string, string | number | boolean | undefined>
+): Promise<EngineRequestResult<{ resources: McpResourceItem[]; count?: number }>> {
+  return request<{ resources: McpResourceItem[]; count?: number }>({
+    method: 'GET',
+    path: `/mcp/servers/${encodeURIComponent(serverId)}/resources`,
+    query
+  })
+}
+
+export function listMcpServerPrompts(
+  serverId: string,
+  query?: Record<string, string | number | boolean | undefined>
+): Promise<EngineRequestResult<{ prompts: McpPromptItem[]; count?: number }>> {
+  return request<{ prompts: McpPromptItem[]; count?: number }>({
+    method: 'GET',
+    path: `/mcp/servers/${encodeURIComponent(serverId)}/prompts`,
+    query
+  })
+}
+
 // ==================== 流式 ====================
 
 export function startStream(input: StreamStartInput): Promise<StreamStartResult> {

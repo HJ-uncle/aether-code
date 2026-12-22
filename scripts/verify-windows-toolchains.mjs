@@ -20,9 +20,10 @@ export function verifyWindowsToolchains(nodeDir, pythonDir, scratch, tlsCli = ''
   const parent = realpathSync(scratch)
   const probe = mkdtempSync(join(parent, 'offline smoke '))
   const gitRoot = join(dirname(pythonDir), 'git'), gitCmd = join(gitRoot, 'cmd'), git = join(gitCmd, 'git.exe')
+  const ripgrepDir = join(dirname(pythonDir), 'ripgrep'), rg = join(ripgrepDir, 'rg.exe')
   const sysroot = process.env.SystemRoot
   const env = { SystemRoot: sysroot, WINDIR: sysroot, ComSpec: join(sysroot, 'System32', 'cmd.exe'),
-    Path: [nodeDir, pythonDir, gitCmd, join(sysroot, 'System32')].join(';'), PATHEXT: '.COM;.EXE;.BAT;.CMD',
+    Path: [nodeDir, pythonDir, gitCmd, ripgrepDir, join(sysroot, 'System32')].join(';'), PATHEXT: '.COM;.EXE;.BAT;.CMD',
     HOME: probe, USERPROFILE: probe, APPDATA: probe, LOCALAPPDATA: probe, TEMP: probe, TMP: probe,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: 'NUL', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never', GIT_ALLOW_PROTOCOL: 'file',
     PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1', PIP_CONFIG_FILE: 'NUL', PIP_NO_INDEX: '1', PIP_DISABLE_PIP_VERSION_CHECK: '1',
@@ -48,11 +49,14 @@ export function verifyWindowsToolchains(nodeDir, pythonDir, scratch, tlsCli = ''
     }
     // In particular, PowerShell must resolve the .cmd shims even with script execution restricted, and must not invoke system Node or a global npm.
     const powershell = join(sysroot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    const commands = `foreach ($name in @('npm','npx','pip','git')) { $cmd = Get-Command $name -ErrorAction Stop | Select-Object -First 1; $output = & $name --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Write-Output ($cmd.Source + '|' + $output) }`
+    const commands = `foreach ($name in @('npm','npx','pip','git','rg')) { $cmd = Get-Command $name -ErrorAction Stop | Select-Object -First 1; $lines = @(& $name --version); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $output = ($lines | Select-Object -First 1); Write-Output ($cmd.Source + '|' + $output) }`
     const output = run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-Command', commands]).toLowerCase()
     for (const name of ['npm', 'npx']) contains(output, `${join(nodeDir, `${name}.cmd`)}|${lock.node.npm}`.toLowerCase(), name)
     contains(output, `${join(pythonDir, 'pip.cmd')}|pip `.toLowerCase(), 'pip shim')
     contains(output, (git + '|git version ' + lock.git.version).toLowerCase(), 'Git launcher')
+    if (!existsSync(rg) || !existsSync(join(ripgrepDir, 'LICENSE-MIT'))) throw new Error('[offline toolchains] Missing bundled ripgrep files')
+    contains(run(rg, ['--version']), `ripgrep ${lock.ripgrep.version}`, 'ripgrep')
+    contains(output, (rg + '|ripgrep ' + lock.ripgrep.version).toLowerCase(), 'ripgrep launcher')
     // A CLI version alone does not exercise the helpers, templates or file transport of a relocated MinGit.
     for (const name of ['LICENSE.txt', 'etc/package-versions.txt', 'usr/bin/ssh.exe', 'usr/share/licenses/openssh/LICENCE',
       'ucrt64/bin/git-remote-https.exe', 'ucrt64/etc/ssl/certs/ca-bundle.crt', 'ucrt64/bin/git-credential-manager.exe',
@@ -75,7 +79,7 @@ export function verifyWindowsToolchains(nodeDir, pythonDir, scratch, tlsCli = ''
     const vpython = join(venv, 'Scripts', 'python.exe')
     run(vpython, ['-B', '-m', 'pip', 'install', '--no-index', '--no-cache-dir', '--force-reinstall', '--find-links', join(pythonDir, 'Lib', 'ensurepip', '_bundled'), 'pip'])
     contains(run(vpython, ['-IB', '-c', 'import pathlib, pip, sys; assert sys.prefix != sys.base_prefix and pathlib.Path(pip.__file__).is_relative_to(sys.prefix); print(sys.prefix)']).toLowerCase(), venv.toLowerCase(), 'venv pip')
-    console.log(`[toolchains] Offline Windows smoke passed: Node ${lock.node.version}, npm/npx ${lock.node.npm}, Python ${lock.python.version}, pip, venv, Git ${lock.git.version} (commit/clone)`)
+    console.log(`[toolchains] Offline Windows smoke passed: Node ${lock.node.version}, npm/npx ${lock.node.npm}, Python ${lock.python.version}, pip, venv, Git ${lock.git.version} (commit/clone), ripgrep ${lock.ripgrep.version}`)
   } finally {
     const cleanup = realpathSync(probe)
     if (dirname(cleanup) !== parent || !basename(cleanup).startsWith('offline smoke ') || lstatSync(probe).isSymbolicLink()) throw new Error('Unexpected probe cleanup path')
@@ -183,6 +187,53 @@ function verifyPackagedArchive(engine) {
   console.log(`[toolchains] Verified packaged engine archive (${isBundledDist ? 'bundle' : 'tsc'}, ${bundle.fileCount} files, ${(bundle.archiveBytes / (1024 * 1024)).toFixed(1)} MiB, sha256 ok)`)
 }
 
+function assertNonEmptyHelperBinary(filePath, label) {
+  if (!existsSync(filePath)) {
+    throw new Error(`[toolchains] Missing unpacked engine native helper: ${label} (${filePath})`)
+  }
+  const stat = lstatSync(filePath)
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size <= 0) {
+    throw new Error(`[toolchains] Engine native helper must be a non-empty regular file: ${label} (${filePath})`)
+  }
+  const shaPath = filePath.replace(/\.exe$/i, '.sha256')
+  if (existsSync(shaPath)) {
+    const expected = readFileSync(shaPath, 'utf8').trim().toLowerCase()
+    if (/^[a-f0-9]{64}$/.test(expected)) {
+      const actual = createHash('sha256').update(readFileSync(filePath)).digest('hex')
+      if (actual !== expected) {
+        throw new Error(`[toolchains] Engine native helper SHA-256 mismatch for ${label}: expected ${expected}, got ${actual}`)
+      }
+    }
+  }
+}
+
+export function verifyUnpackedEngineNativeHelpers(engineDir) {
+  if (!existsSync(engineDir)) return
+  const candidateSpecs = [
+    { dir: join(engineDir, 'dist', 'core', 'command-jobs', 'assets'), helpers: ['command-supervisor.exe', 'aether-sandbox-runner.exe'], requireWhenDirExists: false },
+    { dir: join(engineDir, 'core', 'command-jobs', 'assets'), helpers: ['command-supervisor.exe', 'aether-sandbox-runner.exe'], requireWhenDirExists: false },
+    { dir: join(engineDir, 'dist', 'core', 'sandbox', 'assets'), helpers: ['aether-sandbox-runner.exe'], requireWhenDirExists: false },
+    { dir: join(engineDir, 'dist', 'sandbox', 'assets'), helpers: ['aether-sandbox-runner.exe'], requireWhenDirExists: false },
+    { dir: join(engineDir, 'dist', 'tools', 'desktop', 'assets'), helpers: ['aether-desktop-cua.exe'], requireWhenDirExists: true },
+    { dir: join(engineDir, 'tools', 'desktop', 'assets'), helpers: ['aether-desktop-cua.exe'], requireWhenDirExists: true }
+  ]
+  const verified = []
+  for (const { dir, helpers, requireWhenDirExists } of candidateSpecs) {
+    if (!existsSync(dir)) continue
+    const entries = new Set(readdirSync(dir))
+    for (const helperName of helpers) {
+      const baseName = helperName.slice(0, -4)
+      const hasAnyHelperAsset = [...entries].some(name => name === helperName || name.startsWith(`${baseName}.`))
+      if (!requireWhenDirExists && !hasAnyHelperAsset) continue
+      assertNonEmptyHelperBinary(join(dir, helperName), helperName)
+      verified.push(relative(engineDir, join(dir, helperName)).split(sep).join('/'))
+    }
+  }
+  if (verified.length > 0) {
+    console.log(`[toolchains] Verified unpacked engine native helpers: ${verified.join(', ')}`)
+  }
+}
+
 function verifyPackagedFlatInventory(engine) {
   const manifest = JSON.parse(readFileSync(join(engine, 'stage-manifest.json'), 'utf8'))
   if (manifest.schemaVersion !== 1 || manifest.platform !== 'win32-x64' || !Array.isArray(manifest.files) || !manifest.files.some(file => file.path.startsWith('node_modules/'))) {
@@ -193,6 +244,7 @@ function verifyPackagedFlatInventory(engine) {
   const missing = manifest.files.filter(file => !copied.has(file.path))
   if (missing.length) throw new Error('[toolchains] Engine files missing after packaging (' + missing.length + '): ' + missing.slice(0, 5).map(file => file.path).join(', '))
   assertWindowsImageRuntimeFiles(engine)
+  verifyUnpackedEngineNativeHelpers(engine)
   console.log('[toolchains] Verified all ' + manifest.files.length + ' engine files in the release directory')
 }
 
@@ -203,6 +255,12 @@ function verifyResources(resources) {
     if (!existsSync(helper) || createHash('sha256').update(readFileSync(helper)).digest('hex') !== expected) {
       throw new Error('[toolchains] The Git panel requires its hash-verified native supervisor outside app.asar')
     }
+    for (const bundle of ['queue-storage-worker.cjs', 'background-utility.cjs']) {
+      const unpacked = join(resources, 'app.asar.unpacked', 'out', 'main', bundle)
+      if (!existsSync(unpacked)) {
+        throw new Error(`[toolchains] Missing unpacked main runtime artifact outside app.asar: ${bundle}`)
+      }
+    }
   }
   for (const name of ['engine', 'toolchains']) {
     if (existsSync(join(resources, 'app.asar.unpacked', 'resources', name))) throw new Error('Duplicate Windows runtime in app.asar.unpacked: ' + name)
@@ -210,8 +268,12 @@ function verifyResources(resources) {
   const engine = join(resources, 'engine', 'win32-x64')
   const toolchainsRoot = join(resources, 'toolchains', 'win32-x64')
   const isArchiveLayout = existsSync(join(engine, 'engine-bundle.json'))
-  if (isArchiveLayout) verifyPackagedArchive(engine)
-  else verifyPackagedFlatInventory(engine)
+  if (isArchiveLayout) {
+    verifyPackagedArchive(engine)
+    verifyUnpackedEngineNativeHelpers(engine)
+  } else {
+    verifyPackagedFlatInventory(engine)
+  }
 
   const decoupledNodeDir = join(toolchainsRoot, 'node')
   const nodeDir = existsSync(join(decoupledNodeDir, 'node.exe')) ? decoupledNodeDir : join(engine, 'runtime')

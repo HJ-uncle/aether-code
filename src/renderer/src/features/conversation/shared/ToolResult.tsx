@@ -12,6 +12,7 @@ import { buildToolImageGallery, toolImageReference, type ToolImageGalleryGroup }
 import { CommandReceipts, LegacyCommandResult } from './CommandReceipt'
 import { commandLogText, isCommandTool, parseCommandReceipts } from '@shared/command-receipt'
 import { boundedToolResultJson, boundedToolResultText } from '@shared/tool-result-limit'
+import { VirtualLog } from '@renderer/ui/VirtualLog'
 import type { ChatFileContext } from './chat-link'
 import './tool-result.css'
 
@@ -95,7 +96,7 @@ export const ToolResult = memo(function ToolResult({
     // Unbounded or incomplete JSON is not a useful user-facing fallback. Keep
     // ordinary prose/logs verbatim, without exposing a second diagnostic view.
     if (surfaceMode === 'work' && looksLikeStructuredResult(result.text)) return <Markdown text={`\`\`\`\n${result.text}\n\`\`\``} fileContext={fileContext} readOnly />
-    return <pre className={textClassName}>{result.text}</pre>
+    return <VirtualLog text={result.text} className={textClassName} />
   }
   return (
     <div className="tool-result">
@@ -106,7 +107,7 @@ export const ToolResult = memo(function ToolResult({
       {result.text && surfaceMode === 'code' ? (
         <details className="tool-result__metadata">
           <summary>{result.browserSnapshots?.length ? '原始数据' : '结果详情'}</summary>
-          <pre className={textClassName}>{result.text}</pre>
+          <VirtualLog text={result.text} className={textClassName} />
         </details>
       ) : null}
       <ImageViewerDialog src={selected?.image.src ?? null} title={selected?.image.alt ?? '工具输出图片'}

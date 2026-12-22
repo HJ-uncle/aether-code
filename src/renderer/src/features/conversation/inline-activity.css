@@ -47,24 +47,15 @@
 .logline-hover__target { white-space: pre-wrap; overflow-wrap: anywhere; }
 .compact-tool-row--quiet .logline__icon--running,
 .compact-tool-row--quiet .logline__icon--waiting { color: var(--accent); }
-/* Running process rows keep their static tool glyph and use a light text sweep
-   so completion never swaps icons or shifts row rhythm. */
+/* Running process rows keep their static tool glyph and use a compositor-only opacity breath
+   so completion never swaps icons or triggers 144Hz main-thread repaints. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  @supports (background-clip: text) {
-    .compact-tool-row--quiet[data-tool-state='running'] > .logline > .logline__name,
-    .compact-tool-row--quiet[data-tool-state='running'] > .command-job-card__head > .logline > .logline__name,
-    .work-process--running > .work-process__label {
-      --ui-text-sweep-width: 4.5em;
-      background-color: var(--fg-muted);
-      background-image: linear-gradient(110deg, transparent 12%, var(--fg-strong) 50%, transparent 88%);
-      background-size: var(--ui-text-sweep-width) 100%;
-      background-repeat: no-repeat;
-      background-position: calc(0px - var(--ui-text-sweep-width)) center;
-      background-clip: text;
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      animation: ui-text-sweep 2s linear infinite;
-    }
+  .compact-tool-row--quiet[data-tool-state='running'] > .logline > .logline__name,
+  .compact-tool-row--quiet[data-tool-state='running'] > .command-job-card__head > .logline > .logline__name,
+  .work-process--running > .work-process__label {
+    color: var(--fg-muted);
+    will-change: opacity;
+    animation: ui-text-sweep 2.2s ease-in-out infinite;
   }
 }
 .compact-tool-row--quiet[data-tool-state='error'] .logline__status,

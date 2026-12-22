@@ -22,12 +22,26 @@ export interface BrowserViewport {
   deviceScaleFactor: number
 }
 
+export type BrowserConnectionMode = 'builtin' | 'persistent-profile' | 'external-cdp'
+export type BrowserExternalChannel = 'auto' | 'chrome' | 'msedge'
+
+export type ExternalBrowserErrorCode =
+  | 'EXTERNAL_BROWSER_UNREACHABLE'
+  | 'EXTERNAL_BROWSER_NOT_FOUND'
+  | 'EXTERNAL_CDP_INVALID_URL'
+  | 'EXTERNAL_TAB_CLOSE_DENIED'
+  | 'EXTERNAL_PAGE_FORBIDDEN'
+
 export interface BrowserSettings {
   homeUrl: string
   zoomFactor: number
   persistSession: boolean
   aiEnabled: boolean
   defaultViewport: BrowserViewport | null
+  connectionMode: BrowserConnectionMode
+  externalChannel: BrowserExternalChannel
+  cdpUrl: string
+  externalAutoAttachExistingTabs: boolean
 }
 
 export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
@@ -35,7 +49,42 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
   zoomFactor: 1,
   persistSession: true,
   aiEnabled: true,
-  defaultViewport: null
+  defaultViewport: null,
+  connectionMode: 'builtin',
+  externalChannel: 'auto',
+  cdpUrl: 'http://127.0.0.1:9222',
+  externalAutoAttachExistingTabs: false
+}
+
+export interface ExternalBrowserCandidate {
+  channel: 'chrome' | 'msedge'
+  displayName: string
+  executablePath: string
+}
+
+export interface ExternalBrowserStatus {
+  mode: BrowserConnectionMode
+  connected: boolean
+  activeChannel?: 'chrome' | 'msedge'
+  browserProduct?: string
+  cdpEndpoint?: string
+  profileDir?: string
+  ownedTabCount: number
+  visibleTabCount: number
+  installedBrowsers: ExternalBrowserCandidate[]
+  chrome136HintNeeded?: boolean
+  launchCommand?: string
+  errorCode?: ExternalBrowserErrorCode | string
+  errorMessage?: string
+}
+
+export interface ExternalBrowserLaunchCommand {
+  channel: 'chrome' | 'msedge'
+  executablePath?: string
+  profileDir: string
+  cdpPort: number
+  command: string
+  platform: string
 }
 
 export interface BrowserTabState {
@@ -160,7 +209,13 @@ export interface BrowserToolResult {
   success: boolean
   output?: unknown
   error?: string
-  metadata?: { code: string; operationPerformed: boolean | 'unknown' }
+  metadata?: {
+    code: string
+    operationPerformed: boolean | 'unknown'
+    chrome136HintNeeded?: boolean
+    launchCommand?: string
+    backend?: BrowserConnectionMode
+  }
 }
 
 /** Negotiated host v2 identity travels outside model-controlled tool arguments. */

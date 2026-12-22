@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { cleanTerminalOutput } from '@shared/ansi'
 import { useApp } from '@renderer/core/app-context'
 import { presentClientIssue, type ClientIssue } from '@renderer/core/errors/client-issue'
 import { nextReadDelay } from '@renderer/core/errors/read-recovery'
@@ -8,6 +9,7 @@ import { getEngineSource } from '@renderer/core/engine/source'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { commandJobActive, commandJobDisplayLabel, commandJobInvocation, commandJobStopMessage, commandToolState, mergeCommandJob } from '@renderer/core/engine/command-job-state'
+import { normalizeGuardianDecisionMeta, type GuardianDecisionMeta } from '@renderer/core/engine/security'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { cancelCommandJob, commandJobMissing, deleteCommandJob, ingestCommandJob, refreshCommandJobs, refreshCommandOutput, restartCommandJob, useCommandJob } from '@renderer/core/engine/command-job-store'
 import { MotionPresence, useMotionVisibility } from '@renderer/ui/MotionPresence'
@@ -19,7 +21,45 @@ import { toast } from '@renderer/core/toast'
 import { ToolOutcome } from '../ToolOutcome'
 import { sessionToolFeedback } from '../tool-feedback'
 
-export function CommandJobCard({ job: initial, sessionId, active: surfaceActive = true, preserveHistory = false, presentation = 'card', readOnly = false }: { job: CommandJobSnapshot; sessionId: string; active?: boolean; preserveHistory?: boolean; presentation?: 'card' | 'service'; readOnly?: boolean }): JSX.Element {
+const GUARDIAN_RISK_TEXT: Record<GuardianDecisionMeta['riskLevel'], string> = {
+  low: '低风险',
+  medium: '中风险',
+  high: '高风险',
+  unknown: '未知风险'
+}
+const GUARDIAN_BADGE_STYLE = {
+  flex: 'none',
+  display: 'inline-flex',
+  alignItems: 'center',
+  padding: '1px 6px',
+  borderRadius: 'var(--radius-round)',
+  border: '1px solid color-mix(in srgb, var(--ok) 32%, transparent)',
+  background: 'var(--ok-soft)',
+  color: 'var(--ok-fg)',
+  fontSize: '10.5px',
+  fontWeight: 500,
+  lineHeight: 1.4,
+  whiteSpace: 'nowrap' as const
+}
+
+function guardianApprovalTitle(approval: GuardianDecisionMeta): string {
+  const risk = GUARDIAN_RISK_TEXT[approval.riskLevel] ?? GUARDIAN_RISK_TEXT.unknown
+  return approval.reason
+    ? `Guardian 自动放行 · ${risk}：${approval.reason}`
+    : `Guardian 自动放行 · ${risk}`
+}
+
+function resolveJobGuardianApproval(job: CommandJobSnapshot, explicit?: GuardianDecisionMeta): GuardianDecisionMeta | undefined {
+  const candidate = explicit ?? normalizeGuardianDecisionMeta(
+    (job as unknown as { guardianApproval?: unknown; guardian_approval?: unknown; metadata?: Record<string, unknown> }).guardianApproval ??
+    (job as unknown as { guardian_approval?: unknown }).guardian_approval ??
+    (job as unknown as { metadata?: Record<string, unknown> }).metadata?.guardianApproval ??
+    (job as unknown as { metadata?: Record<string, unknown> }).metadata?.guardian_approval
+  )
+  return candidate?.decision === 'approve' ? candidate : undefined
+}
+
+export function CommandJobCard({ job: initial, sessionId, active: surfaceActive = true, preserveHistory = false, presentation = 'card', readOnly = false, guardianApproval: explicitGuardianApproval }: { job: CommandJobSnapshot; sessionId: string; active?: boolean; preserveHistory?: boolean; presentation?: 'card' | 'service'; readOnly?: boolean; guardianApproval?: GuardianDecisionMeta }): JSX.Element {
   const { engine, ready } = useApp()
   const visible = useWorkbenchVisible()
   const remoteReadOnly = engine.snapshot.mode === 'remote'
@@ -67,6 +107,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   const stopMessage = commandJobStopMessage(job)
   const label = job.background ? '后台命令' : '执行命令'
   const state = commandToolState(job)
+  const guardianApproval = resolveJobGuardianApproval(job, explicitGuardianApproval)
   const { triggerProps, tooltip } = useHoverDetail({
     enabled: !servicePresentation && Boolean(commandPreview), label, preferredSide: 'above',
     content: <div className="logline-hover__target">{commandText}</div>
@@ -87,6 +128,12 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
     state: commandToolState(job), error: job.error?.code, commandJob: job,
     result: cached?.output.entries.map(entry => entry.text).join('') ?? ''
   }
+  const hasOmittedEarlierLogs = Boolean(cached?.output.tail && !cached.output.truncated && ((cached.output.entries[0]?.seq ?? 1) > 1 || job.earliestCursor > 0))
+  const showChangeTracking = Boolean(job.changeTracking && (job.changeTracking.status === 'observing' || (job.changeTracking.recordedCount ?? 0) > 0))
+  const isRedundantExitOutcome = Boolean(
+    (job.error?.code === 'COMMAND_EXIT_FAILED' || job.error?.code === 'COMMAND_EXIT_NONZERO') &&
+    cached?.output.entries.length
+  )
   const feedback = sessionToolFeedback(outcomeTool)
   const statusLabel = feedback?.label ?? commandJobDisplayLabel(job)
   const includeStatus = state !== 'done' || Boolean(feedback)
@@ -235,6 +282,15 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
             <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
             <strong>{name}</strong>
             <span className="work-service-card__status" role="status" aria-label="命令状态">{commandJobDisplayLabel(job)}</span>
+            {guardianApproval ? (
+              <span
+                className="command-job-card__guardian-badge"
+                title={guardianApprovalTitle(guardianApproval)}
+                style={GUARDIAN_BADGE_STYLE}
+              >
+                Guardian 已放行
+              </span>
+            ) : null}
           </button>
           {active && belongs && !readOnly ? <button type="button" className="work-service-card__action" aria-label="停止命令" title="停止命令" disabled={awaitingCheck || !ready || stopping || job.status === 'cancelling'} onClick={() => void stop()}><Icon name="stop" size={12} /></button> : null}
           {!active && belongs && !readOnly ? <>
@@ -258,8 +314,8 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
               operation: 'command-run', intent: 'execution', hasContent: hasOutput.current, code: job.error.code
             })} /> : null}
             {outputNotice}
-            <div className="work-service-card__detail-head"><span>日志</span>{cached?.output.truncated || cached?.output.tail ? <span>仅显示最近输出</span> : null}</div>
-            <pre className="work-service-card__output" aria-label="命令输出">{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream}>{entry.text}</span>) : '暂无输出'}</pre>
+            <div className="work-service-card__detail-head"><span>日志</span>{cached?.output.truncated || hasOmittedEarlierLogs ? <span>仅显示最近输出</span> : null}</div>
+            <pre className="work-service-card__output" aria-label="命令输出">{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream}>{cleanTerminalOutput(entry.text)}</span>) : '暂无输出'}</pre>
           </div>
         </MotionPresence>
       </section>
@@ -274,6 +330,15 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
         <span className="logline__name">{label}</span>
         <span className="logline__summary">{commandSummary}</span>
         {includeStatus && !feedback?.routine ? <span className={`logline__status command-job-card__status${cancelledByStop ? ' command-job-card__status--stopped' : ''}`} role="status" aria-label="命令状态">{statusLabel}</span> : null}
+        {guardianApproval ? (
+          <span
+            className="command-job-card__guardian-badge"
+            title={guardianApprovalTitle(guardianApproval)}
+            style={GUARDIAN_BADGE_STYLE}
+          >
+            Guardian 已放行
+          </span>
+        ) : null}
         <Icon name="chevron-right" size={12} className="logline__chevron" />
       </button>
       {active && belongs && !readOnly ? <button className="command-job-card__stop" disabled={awaitingCheck || !ready || stopping || job.status === 'cancelling'} aria-label={stopping || job.status === 'cancelling' ? '正在停止命令' : '停止命令'} title={stopping || job.status === 'cancelling' ? '正在停止…' : '停止命令'} onClick={() => { void stop() }}><Icon name="stop" size={12} /></button> : null}
@@ -285,7 +350,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
       {remoteReadOnly ? <div className="command-job-card__meta">远端命令任务</div> : null}
       <div className="command-job-card__meta" title={job.cwd}>工作目录：{job.cwd}{cancelledByStop || job.exitCode === null ? '' : ` · 退出码 ${job.exitCode}`}{!cancelledByStop && job.signal ? ` · ${job.signal}` : ''}</div>
       {job.ownerSessionId !== sessionId ? <div className="command-job-card__meta">子代理任务：{job.ownerRunId ?? job.ownerSessionId}</div> : null}
-      {job.changeTracking ? <div className="command-job-card__meta" role="note" title={job.changeTracking.note}>
+      {showChangeTracking && job.changeTracking ? <div className="command-job-card__meta" role="note" title={job.changeTracking.note}>
         {job.changeTracking.status === 'observing' ? '正在记录工作区文件变化' : `已记录 ${job.changeTracking.recordedCount ?? 0} 项文件变化`}
         {job.changeTracking.status === 'partial' ? ' · 部分文件未纳入记录' : job.changeTracking.status === 'unavailable' ? ' · 记录不可用' : ''}
         {(job.changeTracking.recordedCount ?? 0) > 0 ? ' · 请在改动中逐项确认回退' : ''}
@@ -299,10 +364,10 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
       {job.status === 'interrupted' ? <div className="command-job-card__meta">任务已中断，未自动重新执行。</div> : null}
       {!belongs ? <div className="message__error" role="alert">命令任务不属于当前会话</div> : null}
       {outputNotice}
-      <ToolOutcome tool={outcomeTool} />
+      {!isRedundantExitOutcome ? <ToolOutcome tool={outcomeTool} /> : null}
       {cached?.output.truncated ? <div className="command-job-card__meta">较早输出已截断，仅显示最近保留的内容。</div> : null}
-      {cached?.output.tail && !cached.output.truncated ? <div className="command-job-card__meta">仅显示最近输出，较早日志仍保留在磁盘。</div> : null}
-      <pre className="command-job-card__output" aria-label="命令输出">{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream} className={entry.stream === 'stderr' ? 'command-job-card__stderr' : undefined}>{entry.text}</span>) : '暂无输出'}</pre>
+      {hasOmittedEarlierLogs ? <div className="command-job-card__meta">仅显示最近输出，较早日志仍保留在磁盘。</div> : null}
+      <pre className="command-job-card__output" aria-label="命令输出">{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream} className={entry.stream === 'stderr' ? 'command-job-card__stderr' : undefined}>{cleanTerminalOutput(entry.text)}</span>) : '暂无输出'}</pre>
     </div></MotionPresence>
   </section>
   return <MotionPresence show={!dismissed} className="command-job-card-presence" data-command-presence={job.jobId}>{card}</MotionPresence>

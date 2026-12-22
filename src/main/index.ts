@@ -16,7 +16,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { initializeNativeDiagnostics } from './native-diagnostics'
 import { configureGraphics, confirmGraphicsStartup, initializeGraphicsRecovery } from './graphics'
 import { describeRendererGoneReason, RendererRecoveryTracker } from './renderer-recovery'
-import { workbenchEntryUrl } from './ipc-security'
+import { workbenchEntryUrl, workbenchPreloadArguments } from './ipc-security'
 import { isTrustedWorkbenchUrl } from '../shared/workbench-url'
 import { configureLaunchInstance } from './instance-profile'
 import { bindConversationLinkWindow, queueConversationLink, queueConversationLinkArguments, registerConversationLinkIpc } from './conversation-link'
@@ -33,6 +33,8 @@ import { nextStepCacheStore } from './next-step-cache-instance'
 import { registerNativeApplicationMenu } from './native-application-menu'
 import { createShutdownHandler } from './shutdown'
 import { finishUpdateExit, prepareUpdateExit, startUpdates } from './updates/bootstrap'
+import { BUNDLED_BACKGROUND_UTILITY } from 'virtual:aether-background-utility'
+import { attachUtilityClient, configureBackgroundUtilityBundle, disposeBackgroundUtility } from './utility/supervisor'
 
 // An explicit instance profile is opt-in. It is applied before settings,
 // graphics recovery, or engine state are read so each desktop process gets an
@@ -143,7 +145,10 @@ function createWindow(): void {
     icon: nativeWindowIcon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      additionalArguments: workbenchPreloadArguments(),
       // The Windows Chromium spell-checker can raise STATUS_BREAKPOINT when
       // its per-user dictionary is missing or blocked by enterprise policy.
       // Monaco and the IDE's own inputs provide their own editing feedback.
@@ -163,6 +168,7 @@ function createWindow(): void {
   attachPluginBackground(mainWindow, appIcon)
   const browser = registerBrowserIpc(mainWindow)
   bindConversationLinkWindow(mainWindow)
+  attachUtilityClient(mainWindow.webContents)
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
@@ -344,6 +350,7 @@ if (!gotTheLock) {
     registerInlinePreview()
     registerPluginHost()
     registerMediaStreamProtocol()
+    configureBackgroundUtilityBundle(BUNDLED_BACKGROUND_UTILITY, __dirname)
 
     // 用英文输出，避免在非 UTF-8 控制台（Windows 默认 GBK）下显示成乱码
     console.log(
@@ -388,7 +395,8 @@ if (!gotTheLock) {
       nextTurnQueue: closeSessionNextTurnQueue,
       documentation: () => documentationServer.stop(),
       canvas: () => canvasBoardStore.flush(),
-      nextStepCache: () => nextStepCacheStore.close()
+      nextStepCache: () => nextStepCacheStore.close(),
+      backgroundUtility: disposeBackgroundUtility
     },
     disposeLsp,
     stopEngine: () => engineHost.stop(),

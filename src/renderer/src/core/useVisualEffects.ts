@@ -50,9 +50,16 @@ export function useVisualEffects(preference: VisualEffects): void {
         graphics?.hardwareAcceleration === true,
         media.matches
       )
+      document.documentElement.dataset.graphicsRendering =
+        graphics?.hardwareAcceleration === false ? 'software' : 'hardware'
+      document.documentElement.dataset.windowHidden = document.hidden ? 'true' : 'false'
     }
     apply()
     media.addEventListener('change', apply)
-    return () => media.removeEventListener('change', apply)
+    document.addEventListener('visibilitychange', apply)
+    return () => {
+      media.removeEventListener('change', apply)
+      document.removeEventListener('visibilitychange', apply)
+    }
   }, [preference, graphics])
 }

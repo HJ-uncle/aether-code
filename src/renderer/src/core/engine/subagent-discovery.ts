@@ -8,6 +8,8 @@ const active = (status: string): boolean => ['queued', 'running', 'cancelling'].
 const statuses = ['queued', 'running', 'cancelling', 'succeeded', 'failed', 'cancelled', 'blocked', 'interrupted']
 const identityKeys = ['tenantId', 'runId', 'parentSessionId', 'rootSessionId', 'parentConversationId',
   'parentMessageId', 'parentToolCallId', 'childSessionId', 'modelId', 'createdAt', 'agentId', 'agentName', 'planStepId'] as const
+/** modelId is updated at runtime by usage.updated when the resolved model reports start; keep it in wire parsing but exclude it from immutable identity checks. */
+const immutableIdentityKeys = identityKeys.filter((key): key is Exclude<(typeof identityKeys)[number], 'modelId'> => key !== 'modelId')
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const bytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).byteLength
@@ -36,8 +38,9 @@ export function parseSubagentDiscoveryPage(raw: unknown): SubagentDiscoveryPage 
     if (!object(value) || !['revision', 'createdRevision', 'runSeq'].every(key => integer(value[key])) ||
       !statuses.includes(String(value.status)) || typeof value.deleted !== 'boolean' ||
       value.planStepId !== planStepId(value.planStepId) ||
-      identityKeys.filter(key => !['createdAt', 'agentId', 'agentName', 'planStepId'].includes(key)).some(key =>
+      identityKeys.filter(key => !['createdAt', 'agentId', 'agentName', 'planStepId', 'modelId'].includes(key)).some(key =>
         typeof value[key] !== 'string' || !value[key]) ||
+      typeof value.modelId !== 'string' ||
       !integer(value.createdAt) || ['agentId', 'agentName'].some(key => value[key] !== undefined && typeof value[key] !== 'string') ||
       (value.revision as number) > (raw.asOfRevision as number) || (value.createdRevision as number) > (value.revision as number) ||
       value.tenantId !== scope.tenantId || value.parentSessionId !== scope.parentSessionId ||
@@ -126,10 +129,11 @@ export function subagentDiscoveryRead(state: SubagentDiscoveryState, mode = stat
     ...(selected === 'changes' ? { afterRevision: lane?.cursor ? lane.after : lane?.key ?? state.baseline!.upper } : {}) }
 }
 export function restartSubagentDiscovery(state: SubagentDiscoveryState, reason: string): SubagentDiscoveryState {
-  // Invalidate every old W operation before releasing a terminal/tombstone fence.
+  // Invalidate every old W operation and drop stale unhydrated refs so a restart
+  // never strands mismatched refs that poison future authoritative summary loads.
   return { ...state, epoch: state.epoch + 1, baseline: undefined, changes: undefined,
     baselineAt: undefined,
-    refs: new Map([...state.refs].filter(([, entry]) => !entry.hydrated)), residentPartial: true,
+    refs: new Map(), residentPartial: true,
     nextMode: 'active', stale: true, recoveryRequired: true, error: reason }
 }
 export function acknowledgeSubagentDiscoveryRef(state: SubagentDiscoveryState, runId: string, revision: number): SubagentDiscoveryState {
@@ -142,7 +146,7 @@ export function acknowledgeSubagentDiscoveryRef(state: SubagentDiscoveryState, r
   return { ...state, refs }
 }
 export function sameSubagentDiscoveryIdentity(a: SubagentDiscoveryRef, b: SubagentDiscoveryRef): boolean {
-  return identityKeys.every(key => a[key] === b[key])
+  return immutableIdentityKeys.every(key => a[key] === b[key])
 }
 export type SubagentDiscoveryReduceResult = { status: 'applied' | 'rejected' | 'recovery'; state: SubagentDiscoveryState; reason?: string }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { FsEntry } from '@shared/ipc'
-import { assertSessionFileTarget, captureSessionFileTarget, copy, createFile, createFolder, invalidateSessionFileTarget, paths, readDir, rename, stat, trash, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
+import { assertSessionFileTarget, captureSessionFileTarget, copy, createFile, createFolder, invalidateSessionFileTarget, isOutsideWorkspaceError, paths, readDir, rename, stat, trash, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { captureSessionGitTarget } from '@renderer/core/git/git-target'
 import { createGitClient } from '@renderer/core/git/git-client'
 import { changeCode, changeCodeClass, changeTitle, normalizeGitPath } from '@renderer/core/git/git-format'
@@ -421,7 +421,7 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
     })().catch(reason => {
       if (current()) {
         const message = reason instanceof Error ? reason.message : String(reason)
-        if (!message.includes('文件不属于当前任务工作区')) setError(message)
+        if (!isOutsideWorkspaceError(message)) setError(message)
         onDidReveal?.(revealRequest)
       }
     })

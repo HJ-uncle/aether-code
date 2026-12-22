@@ -1,6 +1,8 @@
 /** Main-process HTTP bridge: shared transport identity and strict response envelopes. */
 import { createHash } from 'node:crypto'
-import { engineHost } from './host'
+import { engineHost, type EngineHost } from './host'
+import { EngineRpcError, type EngineRpcClient } from './rpc-client'
+import type { EngineRpcHttpRequestResult } from '../../shared/engine-rpc'
 import { engineIdentityOf, engineTargetError, isAccountRequestPath, isChatSubmission, normalizeEnginePath, remoteRequestError, remoteWorkspacePathError, subagentProtocolHeaders } from './protocol'
 import { prepareRemoteChatBody } from './remote-workspace'
 import { verifyChatMediaTurnOverrides } from './verify-media-turn-overrides'
@@ -34,7 +36,83 @@ function buildQuery(query: EngineRequestInput['query']): string {
   return qs ? `?${qs}` : ''
 }
 
-export async function engineRequest<T = unknown>(
+function sanitizeRpcQuery(
+  query: EngineRequestInput['query']
+): Record<string, string | number | boolean> | undefined {
+  if (!query) return undefined
+  const out: Record<string, string | number | boolean> = {}
+  let hasAny = false
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === '') continue
+    out[key] = value
+    hasAny = true
+  }
+  return hasAny ? out : undefined
+}
+
+const SSE_OR_STREAM_PATH_RE = /(?:^|\/)(?:chat\/stream|events|stream)(?:\/|$)/i
+
+export function isRpcEligibleRequest(
+  mode: 'embedded' | 'remote',
+  method: string,
+  normalizedPath: string,
+  headers: Record<string, string>
+): boolean {
+  if (mode !== 'embedded') return false
+  if (SSE_OR_STREAM_PATH_RE.test(normalizedPath)) return false
+  for (const [key, value] of Object.entries(headers)) {
+    const lowerKey = key.toLowerCase()
+    const lowerVal = value.toLowerCase()
+    if (lowerKey === 'accept' && lowerVal.includes('text/event-stream')) return false
+    if (lowerKey === 'content-type' && lowerVal.includes('multipart/form-data')) return false
+  }
+  return Boolean(method)
+}
+
+export function canFallbackRpcFailureToHttp(method: string, error: unknown): boolean {
+  if (!(error instanceof EngineRpcError)) return false
+  if (error.code === 'RPC_ABORTED') return false
+  if (error.code === 'RPC_REMOTE_ERROR') {
+    // Older engine versions without engine.request (-32601 Method not found) never executed the route.
+    return error.rpcCode === -32601
+  }
+  // Safe to fall back for any method if no bytes were written to the RPC pipe.
+  if (!error.sent) return true
+  // Once sent over the pipe, only idempotent GET/HEAD may fall back to HTTP on disconnect.
+  const upper = method.toUpperCase()
+  return (upper === 'GET' || upper === 'HEAD') && error.code === 'RPC_DISCONNECTED'
+}
+
+function decodeRpcJsonBody(result: EngineRpcHttpRequestResult): unknown {
+  if (result.encoding === 'json') {
+    if (typeof result.body === 'string') {
+      return JSON.parse(result.body)
+    }
+    return result.body
+  }
+  if (result.encoding === 'base64') {
+    const decoded = Buffer.from(typeof result.body === 'string' ? result.body : String(result.body ?? ''), 'base64').toString('utf8')
+    return JSON.parse(decoded)
+  }
+  const text = typeof result.body === 'string' ? result.body : String(result.body ?? '')
+  return JSON.parse(text)
+}
+
+export type EngineRequestHostLike = Pick<
+  EngineHost,
+  | 'getSnapshot'
+  | 'baseUrl'
+  | 'requestSignal'
+  | 'prepareRequestHeaders'
+  | 'ownedAdminAccess'
+  | 'remoteWorkspaceRoot'
+> & {
+  isRpcReady?: () => boolean
+  getRpcClient?: () => EngineRpcClient | null
+}
+
+export async function executeEngineRequest<T = unknown>(
+  host: EngineRequestHostLike,
   input: EngineRequestInput,
   ownedSignal?: AbortSignal
 ): Promise<EngineRequestResult<T>> {
@@ -42,7 +120,7 @@ export async function engineRequest<T = unknown>(
   try { protocolHeaders = subagentProtocolHeaders(input.subagentProtocol) }
   catch { return { ok: false, code: 400, message: '子 Agent 协议版本无效', data: null } }
   if (isAccountRequestPath(input.path)) return { ok: false, code: 403, message: '请通过账号入口操作认证。', data: null }
-  const snapshot = engineHost.getSnapshot()
+  const snapshot = host.getSnapshot()
   // Bind even legacy callers that omitted expectedEngine to the instance that
   // was current when this request entered the main process.  This closes the
   // delayed-request gap while preserving the existing renderer API shape.
@@ -55,16 +133,16 @@ export async function engineRequest<T = unknown>(
   }
   const unsupported = engineTargetError(snapshot, expectedEngine) ?? remoteRequestError(snapshot.mode, input.method, input.path, input.body) ?? remoteWorkspacePathError(snapshot.mode, input.method, input.path, input.body)
   if (unsupported) return { ok: false, code: 409, message: unsupported, data: null }
-  const baseUrl = engineHost.baseUrl
+  const baseUrl = host.baseUrl
   if (!baseUrl) return { ok: false, code: -1, message: '引擎未就绪', data: null }
   const path = normalizeEnginePath(input.path)
   const url = `${baseUrl}${path}${buildQuery(input.query)}`
-  const managementSignal = managementRequestSignal(input, engineHost.requestSignal)
+  const managementSignal = managementRequestSignal(input, host.requestSignal)
   const signal = ownedSignal ? AbortSignal.any([managementSignal, ownedSignal]) : managementSignal
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...protocolHeaders,
-    ...await engineHost.prepareRequestHeaders(baseUrl, input.toolProfile)
+    ...await host.prepareRequestHeaders(baseUrl, input.toolProfile)
   }
   let requestBody = input.body
   try {
@@ -72,19 +150,19 @@ export async function engineRequest<T = unknown>(
       new URL(url).pathname === new URL(`${baseUrl}/api/v1/model-gateways/import`).pathname) {
       const { importSource, ...body } = requestBody
       requestBody = body
-      if (importSource === 'codex-toml' && snapshot.mode === 'embedded' && engineHost.ownedAdminAccess()?.token()) {
+      if (importSource === 'codex-toml' && snapshot.mode === 'embedded' && host.ownedAdminAccess()?.token()) {
         headers['X-Aether-Import-Source'] = importSource
       }
     }
     if (isChatSubmission(input.method, url, baseUrl, requestBody)) {
-      if (snapshot.mode === 'remote') requestBody = await prepareRemoteChatBody(requestBody, { baseUrl, headers, signal, configuredRoot: engineHost.remoteWorkspaceRoot, target: snapshot })
+      if (snapshot.mode === 'remote') requestBody = await prepareRemoteChatBody(requestBody, { baseUrl, headers, signal, configuredRoot: host.remoteWorkspaceRoot, target: snapshot })
       requestBody = await verifyChatImageEditBase(requestBody, { baseUrl, headers, signal })
       requestBody = await verifyChatMediaTurnOverrides(requestBody, { baseUrl, headers, signal, assertCurrent: () => {
-        const stale = engineTargetError(engineHost.getSnapshot(), expectedEngine)
+        const stale = engineTargetError(host.getSnapshot(), expectedEngine)
         if (stale) throw new Error(stale)
       } })
       requestBody = await verifyChatDirectMedia(requestBody, { baseUrl, headers, signal, assertCurrent: () => {
-        const stale = engineTargetError(engineHost.getSnapshot(), expectedEngine)
+        const stale = engineTargetError(host.getSnapshot(), expectedEngine)
         if (stale) throw new Error(stale)
       } })
     }
@@ -94,39 +172,91 @@ export async function engineRequest<T = unknown>(
   // An empty DELETE with application/json is rejected by Fastify before it reaches the route.
   if (requestBody !== undefined) headers['Content-Type'] = 'application/json'
   const transportFailure = (error: unknown): EngineRequestResult<never> =>
-    engineTransportFailure(error, signal, input.method, engineTargetError(engineHost.getSnapshot(), expectedEngine))
-  let res: Response
-  try {
-    signal.throwIfAborted()
-    res = await fetch(url, {
-      redirect: 'error',
-      method: input.method,
-      headers,
-      body: requestBody === undefined ? undefined : JSON.stringify(requestBody),
-      signal
-    })
-  } catch (error) { return transportFailure(error) }
+    engineTransportFailure(error, signal, input.method, engineTargetError(host.getSnapshot(), expectedEngine))
+
+  let responseStatus = 0
+  let responseOk = false
   let payload: unknown
-  try {
-    payload = await res.json()
-  } catch (error) {
-    // A severed response body is a transport failure, not invalid JSON. For a
-    // mutation its outcome remains unknown even after HTTP headers arrived.
-    if (signal.aborted || !(error instanceof SyntaxError)) return transportFailure(error)
-    return {
-      ok: false,
-      code: res.ok ? -1 : res.status,
-      message: `响应不是合法 JSON（HTTP ${res.status}）${input.method === 'GET' ? '' : '，操作结果尚未确认，请先检查当前状态。'}`,
-      data: null
+  let handledByRpc = false
+
+  const rpcClient = snapshot.mode === 'embedded' ? (host.getRpcClient?.() ?? null) : null
+  if (
+    rpcClient &&
+    rpcClient.isReady() &&
+    isRpcEligibleRequest(snapshot.mode, input.method, path, headers)
+  ) {
+    try {
+      signal.throwIfAborted()
+      const rpcResult = await rpcClient.call(
+        'engine.request',
+        {
+          method: input.method,
+          path,
+          query: sanitizeRpcQuery(input.query),
+          headers,
+          body: requestBody,
+          responseEncoding: 'json'
+        },
+        { signal, timeoutMs: 0 }
+      )
+      responseStatus = typeof rpcResult?.status === 'number' ? rpcResult.status : 500
+      responseOk = responseStatus >= 200 && responseStatus < 300
+      try {
+        payload = decodeRpcJsonBody(rpcResult)
+      } catch (error) {
+        if (signal.aborted || !(error instanceof SyntaxError)) return transportFailure(error)
+        return {
+          ok: false,
+          code: responseOk ? -1 : responseStatus,
+          message: `响应不是合法 JSON（HTTP ${responseStatus}）${input.method === 'GET' ? '' : '，操作结果尚未确认，请先检查当前状态。'}`,
+          data: null
+        }
+      }
+      handledByRpc = true
+    } catch (error) {
+      if (!canFallbackRpcFailureToHttp(input.method, error)) {
+        return transportFailure(error)
+      }
+      // Fall through to transparent local HTTP request below.
     }
   }
-  const staleResponse = engineTargetError(engineHost.getSnapshot(), expectedEngine)
+
+  if (!handledByRpc) {
+    let res: Response
+    try {
+      signal.throwIfAborted()
+      res = await fetch(url, {
+        redirect: 'error',
+        method: input.method,
+        headers,
+        body: requestBody === undefined ? undefined : JSON.stringify(requestBody),
+        signal
+      })
+    } catch (error) { return transportFailure(error) }
+    responseStatus = res.status
+    responseOk = res.ok
+    try {
+      payload = await res.json()
+    } catch (error) {
+      // A severed response body is a transport failure, not invalid JSON. For a
+      // mutation its outcome remains unknown even after HTTP headers arrived.
+      if (signal.aborted || !(error instanceof SyntaxError)) return transportFailure(error)
+      return {
+        ok: false,
+        code: res.ok ? -1 : res.status,
+        message: `响应不是合法 JSON（HTTP ${res.status}）${input.method === 'GET' ? '' : '，操作结果尚未确认，请先检查当前状态。'}`,
+        data: null
+      }
+    }
+  }
+
+  const staleResponse = engineTargetError(host.getSnapshot(), expectedEngine)
   if (staleResponse) return { ok: false, code: 409, message: staleResponse, data: null }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return {
       ok: false,
-      code: res.ok ? -1 : res.status,
-      message: `引擎响应信封无效（HTTP ${res.status}）`,
+      code: responseOk ? -1 : responseStatus,
+      message: `引擎响应信封无效（HTTP ${responseStatus}）`,
       data: null
     }
   }
@@ -140,22 +270,29 @@ export async function engineRequest<T = unknown>(
   if (typeof body.code !== 'number') {
     return {
       ok: false,
-      code: res.ok ? -1 : res.status,
+      code: responseOk ? -1 : responseStatus,
       message:
         typeof body.message === 'string'
           ? body.message
-          : `引擎响应缺少状态码（HTTP ${res.status}）`,
+          : `引擎响应缺少状态码（HTTP ${responseStatus}）`,
       data: null
     }
   }
   return {
-    ok: res.ok && (body.code === 200 || body.code === 0),
-    code: res.ok ? body.code : res.status,
-    message: typeof body.message === 'string' ? body.message : res.ok ? '' : `HTTP ${res.status}`,
+    ok: responseOk && (body.code === 200 || body.code === 0),
+    code: responseOk ? body.code : responseStatus,
+    message: typeof body.message === 'string' ? body.message : responseOk ? '' : `HTTP ${responseStatus}`,
     data: body.data ?? null,
     pagination: body.pagination,
     metadata: body.metadata
   }
+}
+
+export async function engineRequest<T = unknown>(
+  input: EngineRequestInput,
+  ownedSignal?: AbortSignal
+): Promise<EngineRequestResult<T>> {
+  return executeEngineRequest<T>(engineHost, input, ownedSignal)
 }
 
 export async function readResultImage(input: EngineResultImageInput, ownerSignal: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {

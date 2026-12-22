@@ -1,11 +1,20 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { bindSessionWorkspace, captureSessionFileTarget, resolveExistingSessionFilePath, sessionWorkspaceContext, unbindSessionWorkspace, waitForSessionBinding } from './fs-client'
+import { bindSessionWorkspace, captureSessionFileTarget, isOutsideWorkspaceError, readFile, resolveExistingSessionFilePath, sessionWorkspaceContext, unbindSessionWorkspace, waitForSessionBinding, writeExternalFile, writeFile, type SessionFileTarget } from './fs-client'
 
 const request = vi.hoisted(() => vi.fn())
+const engineState = vi.hoisted(() => ({ remote: false }))
+const mockFs = vi.hoisted(() => ({
+  readFile: vi.fn(),
+  readExternalFile: vi.fn(),
+  writeFile: vi.fn(),
+  writeExternalFile: vi.fn(),
+  openInSystem: vi.fn(),
+}))
 vi.mock('../engine/client', () => ({ requestOrThrow: request }))
 vi.mock('../engine/source', () => ({
   getEngineSource: () => 1,
-  getExpectedEngine: () => ({ mode: 'embedded' }),
+  getExpectedEngine: () => ({ mode: engineState.remote ? 'remote' : 'embedded' }),
+  isRemoteEngine: () => engineState.remote,
   assertEngineSource: vi.fn(),
 }))
 vi.mock('./connection', () => ({}))
@@ -17,6 +26,9 @@ function gate() {
 }
 
 beforeEach(() => {
+  engineState.remote = false
+  Object.values(mockFs).forEach(fn => fn.mockReset())
+  ;(globalThis as unknown as { window?: { aether: { fs: typeof mockFs } } }).window = { aether: { fs: mockFs } }
   let root = '/scratch'
   let epoch = 0
   request.mockReset().mockImplementation(async ({ method, body }) => {
@@ -124,4 +136,55 @@ it('does not swallow non-missing errors when resolving existing session file pat
     'C:/run/scratch/default/work-reveal-err/.ae/attachments/preview.html',
     'C:/run/scratch/default/work-reveal-err'
   )).rejects.toThrow('权限不足')
+})
+
+it('allows reading and writing outside-workspace files on local engine while keeping remote engine strictly isolated', async () => {
+  expect(isOutsideWorkspaceError(new Error('文件不在当前任务工作区'))).toBe(true)
+  expect(isOutsideWorkspaceError(new Error('文件不属于当前任务工作区'))).toBe(true)
+  expect(isOutsideWorkspaceError(new Error('拒绝访问工作区之外的路径'))).toBe(true)
+  expect(isOutsideWorkspaceError(new Error('Access denied: path is outside workspace'))).toBe(true)
+  expect(isOutsideWorkspaceError(new Error('权限不足'))).toBe(false)
+
+  const localTarget: SessionFileTarget = {
+    key: '1:embedded:task-1:C:/work/inline-links-a',
+    source: 1,
+    expectedEngine: { mode: 'embedded' },
+    sessionId: 'task-1',
+    root: 'C:/work/inline-links-a',
+    bindingEpoch: '1',
+  }
+  const outsidePath = 'C:/other/.oxlintrc.json'
+
+  mockFs.readExternalFile.mockResolvedValue({ path: outsidePath, content: '{"a":1}', isBinary: false, size: 7 })
+  mockFs.writeExternalFile.mockResolvedValue({ path: outsidePath, isDirectory: false, size: 7, mtimeMs: 123 })
+
+  const readResult = await readFile(outsidePath, localTarget)
+  expect(readResult.content).toBe('{"a":1}')
+  expect(mockFs.readExternalFile).toHaveBeenCalledWith(outsidePath)
+
+  const writeResult = await writeFile(outsidePath, '{"a":2}', localTarget)
+  expect(writeResult.path).toBe(outsidePath)
+  expect(mockFs.writeExternalFile).toHaveBeenCalledWith(outsidePath, '{"a":2}')
+
+  // Local engine without session target also falls back cleanly when outside allowed workspace roots.
+  mockFs.readFile.mockRejectedValueOnce(new Error('拒绝访问工作区之外的路径'))
+  await readFile(outsidePath)
+  expect(mockFs.readExternalFile).toHaveBeenCalledTimes(2)
+
+  mockFs.writeFile.mockRejectedValueOnce(new Error('拒绝访问工作区之外的路径'))
+  await writeFile(outsidePath, '{"a":3}')
+  expect(mockFs.writeExternalFile).toHaveBeenCalledTimes(2)
+
+  // Remote engine keeps strict workspace boundary isolation for both reads and writes.
+  engineState.remote = true
+  const remoteTarget: SessionFileTarget = {
+    ...localTarget,
+    key: '1:remote:task-1:C:/work/inline-links-a',
+    expectedEngine: { mode: 'remote' },
+  }
+  await expect(readFile(outsidePath, remoteTarget)).rejects.toThrow('文件不在当前任务工作区')
+  await expect(writeFile(outsidePath, '{"a":4}', remoteTarget)).rejects.toThrow('文件不在当前任务工作区')
+  await expect(writeExternalFile(outsidePath, '{"a":4}')).rejects.toThrow('远端引擎不能编辑本机外部文件')
+  expect(mockFs.readExternalFile).toHaveBeenCalledTimes(2)
+  expect(mockFs.writeExternalFile).toHaveBeenCalledTimes(2)
 })

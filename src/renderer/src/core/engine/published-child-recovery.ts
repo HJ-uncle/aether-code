@@ -7,6 +7,8 @@ import { planStepId } from './task-plan'
 
 const IDENTITY_KEYS = ['tenantId', 'runId', 'rootSessionId', 'parentSessionId', 'parentConversationId',
   'parentMessageId', 'parentToolCallId', 'childSessionId', 'modelId'] as const
+/** modelId is updated at runtime by usage.updated when the resolved model reports start; keep it in wire parsing but exclude it from immutable identity checks. */
+const IMMUTABLE_IDENTITY_KEYS = IDENTITY_KEYS.filter((key): key is Exclude<(typeof IDENTITY_KEYS)[number], 'modelId'> => key !== 'modelId')
 const FENCE_KEYS = ['tenantId', 'parentSessionId', 'rootSessionId', 'parentTurnId', 'rootRunId',
   'attemptId', 'streamId', 'generation'] as const
 const MAX_REFERENCES = 4096
@@ -184,26 +186,31 @@ export function advancePublishedChild(messages: ChatMessage[], run: SubagentRun,
   if (split < 1 || !scope.eventId) return messages
   const stream = scope.eventId.slice(0, split), sequence = Number(scope.eventId.slice(split + 1))
   if (!integer(sequence, 1)) return messages
-  let changed = false
-  const next = messages.map(message => {
-    if (!message.publishedChildFence) return message
+  let next: ChatMessage[] | null = null
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index]
     const fence = message.publishedChildFence
+    if (!fence) continue
     if (stream !== fence.streamId || sequence <= fence.eventSequence || run.tenantId !== fence.tenantId ||
-      run.parentSessionId !== scope.sessionId || run.parentConversationId !== fence.parentTurnId || run.rootSessionId !== fence.rootSessionId) return message
-    let edited = false
-    const tools = message.tools.map(tool => {
+      run.parentSessionId !== scope.sessionId || run.parentConversationId !== fence.parentTurnId || run.rootSessionId !== fence.rootSessionId) continue
+    let tools: ChatMessage['tools'] | null = null
+    for (let toolIndex = 0; toolIndex < message.tools.length; toolIndex++) {
+      const tool = message.tools[toolIndex]
       const ref = tool.subagentRef
       const identity = ref?.identity ?? tool.subagent
       if (!identity || ref && (ref.source !== scope.source || ref.sessionId !== scope.sessionId) ||
         run.lastSeq <= (ref?.atSeq ?? tool.subagent?.lastSeq ?? 0) ||
-        [...IDENTITY_KEYS, 'createdAt', 'planStepId'].some(key => run[key as keyof PublishedChildIdentity] !== identity[key as keyof PublishedChildIdentity])) return tool
+        [...IMMUTABLE_IDENTITY_KEYS, 'createdAt', 'planStepId'].some(key => run[key as keyof PublishedChildIdentity] !== identity[key as keyof PublishedChildIdentity])) continue
+      if (!tools) tools = message.tools.slice()
       const { subagentRef: _oldRef, ...ordinary } = tool
-      edited = true; changed = true
-      return { ...ordinary, subagent: run, planStepId: ordinary.planStepId ?? run.planStepId, state: run.status === 'succeeded' ? 'done' as const :
+      tools[toolIndex] = { ...ordinary, subagent: run, planStepId: ordinary.planStepId ?? run.planStepId, state: run.status === 'succeeded' ? 'done' as const :
         run.status === 'failed' || run.status === 'blocked' ? 'error' as const :
         run.status === 'cancelled' ? 'cancelled' as const : run.status === 'interrupted' ? 'interrupted' as const : 'running' as const }
-    })
-    return edited ? { ...message, tools } : message
-  })
-  return changed ? next : messages
+    }
+    if (tools) {
+      if (!next) next = messages.slice()
+      next[index] = { ...message, tools }
+    }
+  }
+  return next ?? messages
 }

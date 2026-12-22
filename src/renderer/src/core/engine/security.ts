@@ -26,6 +26,125 @@ import { request } from './client'
 export type SecurityMode = 'safe' | 'standard' | 'full-access'
 export type PolicyAction = 'allow' | 'ask' | 'deny'
 
+export type GuardianRiskLevel = 'low' | 'medium' | 'high' | 'unknown'
+export type GuardianFallbackCode =
+  | 'timeout'
+  | 'no_model'
+  | 'invalid_output'
+  | 'provider_error'
+  | 'risk_threshold_exceeded'
+
+export interface GuardianConfig {
+  enabled: boolean
+  maxAutoApproveRisk: 'low'
+  modelKey: string | null
+  timeoutMs: number
+}
+
+export interface GuardianDecisionMeta {
+  decision: 'approve' | 'escalate'
+  riskLevel: GuardianRiskLevel
+  reason: string
+  modelKey?: string
+  durationMs: number
+  fallback?: boolean
+  fallbackCode?: GuardianFallbackCode
+  reviewedAt: number
+}
+
+export const GUARDIAN_TIMEOUT_MIN_MS = 2000
+export const GUARDIAN_TIMEOUT_MAX_MS = 15000
+export const GUARDIAN_TIMEOUT_DEFAULT_MS = 8000
+
+export const DEFAULT_GUARDIAN_CONFIG: GuardianConfig = {
+  enabled: false,
+  maxAutoApproveRisk: 'low',
+  modelKey: null,
+  timeoutMs: GUARDIAN_TIMEOUT_DEFAULT_MS
+}
+
+export const SECURITY_AUDIT_EVENT_LABELS: Record<string, string> = {
+  guardian_approved: 'Guardian 自动放行',
+  guardian_escalated: 'Guardian 转人工确认',
+  guardian_fallback: 'Guardian 审查回退',
+  guardian_config_updated: '更新 Guardian 配置'
+}
+
+export function getSecurityAuditEventLabel(eventType: string): string {
+  return SECURITY_AUDIT_EVENT_LABELS[eventType] ?? eventType
+}
+
+const GUARDIAN_RISK_LEVELS = new Set<GuardianRiskLevel>(['low', 'medium', 'high', 'unknown'])
+const GUARDIAN_FALLBACK_CODES = new Set<GuardianFallbackCode>([
+  'timeout',
+  'no_model',
+  'invalid_output',
+  'provider_error',
+  'risk_threshold_exceeded'
+])
+
+export function clampGuardianTimeoutMs(value: unknown): number {
+  const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+  if (!Number.isFinite(num)) return GUARDIAN_TIMEOUT_DEFAULT_MS
+  return Math.min(GUARDIAN_TIMEOUT_MAX_MS, Math.max(GUARDIAN_TIMEOUT_MIN_MS, Math.round(num)))
+}
+
+export function normalizeGuardianModelKey(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed ? trimmed : null
+}
+
+export function normalizeGuardianConfig(raw: unknown): GuardianConfig {
+  const outer = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+  const source =
+    outer && outer.config && typeof outer.config === 'object'
+      ? (outer.config as Record<string, unknown>)
+      : outer
+  if (!source) return { ...DEFAULT_GUARDIAN_CONFIG }
+  return {
+    enabled: source.enabled === true,
+    maxAutoApproveRisk: 'low',
+    modelKey: normalizeGuardianModelKey(source.modelKey),
+    timeoutMs: clampGuardianTimeoutMs(source.timeoutMs)
+  }
+}
+
+export function normalizeGuardianDecisionMeta(raw: unknown): GuardianDecisionMeta | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  if (record.decision !== 'approve' && record.decision !== 'escalate') return undefined
+  const riskLevel: GuardianRiskLevel =
+    typeof record.riskLevel === 'string' && GUARDIAN_RISK_LEVELS.has(record.riskLevel as GuardianRiskLevel)
+      ? (record.riskLevel as GuardianRiskLevel)
+      : 'unknown'
+  const reason = typeof record.reason === 'string' ? record.reason.trim() : ''
+  const modelKey = normalizeGuardianModelKey(record.modelKey) ?? undefined
+  const durationMs =
+    typeof record.durationMs === 'number' && Number.isFinite(record.durationMs) && record.durationMs >= 0
+      ? Math.round(record.durationMs)
+      : 0
+  const fallback = typeof record.fallback === 'boolean' ? record.fallback : undefined
+  const fallbackCode: GuardianFallbackCode | undefined =
+    typeof record.fallbackCode === 'string' && GUARDIAN_FALLBACK_CODES.has(record.fallbackCode as GuardianFallbackCode)
+      ? (record.fallbackCode as GuardianFallbackCode)
+      : undefined
+  const reviewedAt =
+    typeof record.reviewedAt === 'number' && Number.isFinite(record.reviewedAt) && record.reviewedAt >= 0
+      ? record.reviewedAt
+      : 0
+  return {
+    decision: record.decision,
+    riskLevel,
+    reason,
+    ...(modelKey ? { modelKey } : {}),
+    durationMs,
+    ...(fallback !== undefined ? { fallback } : {}),
+    ...(fallbackCode ? { fallbackCode } : {}),
+    reviewedAt
+  }
+}
+
 export interface PolicyRule {
   /** 新建时省略；引擎会忽略请求体里的 id */
   id?: number
@@ -185,4 +304,41 @@ export async function setSourceChangeProtection(enabled: boolean): Promise<boole
   })
   if (!result.ok) throw new Error(result.message || '保存源码变更保护设置失败')
   return result.data?.enabled === true
+}
+
+// ==================== Guardian 语义自动审批 ====================
+
+function isGuardianEndpointUnsupported(result: { code: number; message: string }): boolean {
+  if (result.code === 404 || result.code === 405 || result.code === 501) return true
+  return /\b(?:404|405|501)\b|not\s+found|cannot\s+(?:get|put)\s+\/api\/v1\/security\/guardian/i.test(result.message)
+}
+
+/** 读取 Guardian 配置；旧引擎尚未实现 /security/guardian 时优雅降级为默认关闭。 */
+export async function getGuardianConfig(): Promise<GuardianConfig> {
+  const result = await request<unknown>({ method: 'GET', path: '/security/guardian' })
+  if (!result.ok) {
+    if (isGuardianEndpointUnsupported(result)) return { ...DEFAULT_GUARDIAN_CONFIG }
+    throw new Error(result.message || '读取 Guardian 自动审批设置失败')
+  }
+  return normalizeGuardianConfig(result.data)
+}
+
+/** 保存 Guardian 配置；旧引擎尚未实现 /security/guardian 时优雅降级不报错。 */
+export async function updateGuardianConfig(patch: Partial<GuardianConfig>): Promise<GuardianConfig> {
+  const body: Partial<GuardianConfig> = {
+    maxAutoApproveRisk: 'low',
+    ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+    ...(patch.modelKey !== undefined ? { modelKey: normalizeGuardianModelKey(patch.modelKey) } : {}),
+    ...(patch.timeoutMs !== undefined ? { timeoutMs: clampGuardianTimeoutMs(patch.timeoutMs) } : {})
+  }
+  const result = await request<unknown>({
+    method: 'PUT',
+    path: '/security/guardian',
+    body
+  })
+  if (!result.ok) {
+    if (isGuardianEndpointUnsupported(result)) return { ...DEFAULT_GUARDIAN_CONFIG }
+    throw new Error(result.message || '保存 Guardian 自动审批设置失败')
+  }
+  return normalizeGuardianConfig(result.data ?? body)
 }

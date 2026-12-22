@@ -83,6 +83,10 @@ export const IPC = {
     engineStreamStart: 'engine:stream:start',
     engineStreamAbort: 'engine:stream:abort',
     engineStreamAck: 'engine:stream:ack',
+    subagentWatchStart: 'engine:subagent:watch-start',
+    subagentWatchStop: 'engine:subagent:watch-stop',
+    kvLoadAll: 'storage:kv-load-all',
+    kvFlush: 'storage:kv-flush',
     settingsGet: 'settings:get',
     settingsUpdate: 'settings:update',
     graphicsGetSnapshot: 'graphics:get-snapshot',
@@ -104,6 +108,8 @@ export const IPC = {
     fsReadFile: 'fs:read-file',
     /** Read one explicitly user-selected local file without workspace access. */
     fsReadExternalFile: 'fs:read-external-file',
+    /** Write one local file outside the bound workspace (local engine only). */
+    fsWriteExternalFile: 'fs:write-external-file',
     fsWriteFile: 'fs:write-file',
     fsCreateFile: 'fs:create-file',
     fsCreateFolder: 'fs:create-folder',
@@ -113,6 +119,7 @@ export const IPC = {
     fsTrash: 'fs:trash',
     fsStat: 'fs:stat',
     fsReveal: 'fs:reveal',
+    fsOpenInSystem: 'fs:open-in-system',
     fsWatchDocuments: 'fs:watch-documents',
     /** 递归列出工作区全部文件（快速打开 Ctrl+P 用，跳过依赖/构建目录） */
     fsListAll: 'fs:list-all',
@@ -208,6 +215,12 @@ export const IPC = {
     gitUserName: 'git:user-name',
     gitListAuthors: 'git:list-authors',
     gitConflictAuthors: 'git:conflict-authors',
+    gitWorktreeList: 'git:worktree-list',
+    gitWorktreeAdd: 'git:worktree-add',
+    gitWorktreeRemove: 'git:worktree-remove',
+    gitWorktreeLock: 'git:worktree-lock',
+    gitWorktreeUnlock: 'git:worktree-unlock',
+    gitWorktreePrune: 'git:worktree-prune',
     /** 全局搜索（git grep 优先，非仓库退回文件遍历） */
     searchQuery: 'search:query',
     /** 全局替换（按搜索条件对命中文件批量替换） */
@@ -246,6 +259,10 @@ export const IPC = {
     engineImportProgress: 'engine:import-progress',
     mediaFfmpegInstallProgress: 'media:ffmpeg-install-progress',
     streamEvent: 'engine:stream:event',
+    /** 本地 JSON-RPC 控制面引擎主动通知（EngineRpcNotification） */
+    engineNotification: 'engine:notification',
+    /** Electron utilityProcess 直连渲染层 Preload 的独占 MessagePort 通道 */
+    utilityPort: 'utility:port',
     terminalData: 'terminal:data',
     terminalExit: 'terminal:exit',
     /** git clone 进度（GitCloneProgressPayload） */
@@ -348,8 +365,8 @@ export interface SearchOutcome {
   hits: SearchHit[]
   /** 命中数达到上限，结果不完整 */
   truncated: boolean
-  /** 实际采用的搜索方式：git grep 或文件遍历（用于结果区提示） */
-  strategy: 'git' | 'scan'
+  /** 实际采用的搜索方式：ripgrep、git grep 或文件遍历（用于结果区提示） */
+  strategy: 'rg' | 'git' | 'scan'
   /** 查询错误或结果不完整的说明；部分成功时仍保留可用 hits。 */
   error?: string
 }
@@ -911,7 +928,48 @@ export interface ChatSsePayload {
   /** Independent model backoff frame; 0 clears the live indicator. */
   capacityRetry?: 0 | 1 | 2 | 3
   fileChange?: EngineFileChange
+  commandOutputDelta?: EngineCommandOutputDelta
+  mcpElicitation?: McpElicitationWireEvent
+  mcpEvent?: McpServerWireEvent
   usage?: unknown
+}
+
+export interface McpElicitationWireEvent {
+  phase: 'request' | 'resolved' | 'cancelled'
+  requestId: string
+  sessionId: string
+  toolCallId?: string
+  serverId: string
+  serverName: string
+  message: string
+  requestedSchema?: Record<string, unknown>
+  action?: 'accept' | 'decline' | 'cancel'
+  expiresAt?: number
+}
+
+export interface McpServerWireEvent {
+  kind: 'tools_changed' | 'resources_changed' | 'prompts_changed' | 'resource_updated' | 'progress' | 'log'
+  serverId: string
+  serverName?: string
+  toolCallId?: string
+  uri?: string
+  progressToken?: string | number
+  progress?: number
+  total?: number
+  message?: string
+  level?: string
+  logger?: string
+}
+
+export interface EngineCommandOutputDelta {
+  toolCallId?: string
+  jobId: string
+  stream: 'stdout' | 'stderr' | 'pty'
+  delta: string
+  offset: number
+  seq: number
+  droppedBytes?: number
+  pty?: boolean
 }
 
 /**
@@ -958,6 +1016,26 @@ export interface EngineFileChange {
 
 /** Shared envelope for both SSE and HTTP replay-recovery signals. */
 export type { StreamEvent, StreamStartResult } from './stream-event'
+
+export type SubagentPatchSource = 'stream' | 'poll' | 'lifecycle' | 'recovery'
+
+export interface SubagentPatchPayload {
+  source: SubagentPatchSource
+  sessionId?: string
+  updatedRuns: import('./subagent').SubagentRun[]
+  removedRunIds?: string[]
+}
+
+export interface SubagentWatchInput {
+  sessionId: string
+  selectedRunId?: string
+  intervalMs?: number
+}
+
+export interface SubagentWatchResult {
+  ok: boolean
+  delegated: boolean
+}
 
 export interface StreamStartInput {
   /** Pull the next payload only after this window acknowledges consumption. */

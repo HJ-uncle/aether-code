@@ -13,7 +13,39 @@ export { extractText } from './chat-history'
 import { attachSubagentRuns, applySubagentDeletions } from './subagent-state'
 import { pushToast, toast } from '../toast'
 import { errorSummary } from '../errors/localized-error'
-import { ingestSubagentEventResult, ingestSubagentRun, ingestSubagentRunResult, getSubagentRuns, refreshSubagentRuns, subscribeSubagents, subscribeSubagentDeletions, hasActiveSubagents } from './subagent-store'
+import { ingestSubagentEventResult, ingestSubagentRun, ingestSubagentRunResult, getSubagentRuns, getSubagentRunSnapshot, isUtilitySubagentAggregatorActive, refreshSubagentRun, refreshSubagentRuns, subscribeSubagents, subscribeSubagentDeletions, hasActiveSubagents } from './subagent-store'
+import type { SubagentRun as SubagentRunRecord } from '@shared/subagent'
+
+function shouldRefreshCommandJobsForSubagentEvent(
+  rawEvent: Record<string, unknown> | null,
+  previousStatus: SubagentRunRecord['status'] | undefined,
+  nextRun: SubagentRunRecord
+): boolean {
+  if (previousStatus !== nextRun.status) return true
+  const kind =
+    typeof rawEvent?.kind === 'string'
+      ? rawEvent.kind
+      : typeof rawEvent?.type === 'string'
+        ? rawEvent.type
+        : ''
+  if (
+    kind === 'snapshot' ||
+    kind === 'run_completed' ||
+    kind === 'run_failed' ||
+    kind === 'run_cancelled'
+  ) {
+    return true
+  }
+  const tool = (rawEvent?.toolUpsert ?? rawEvent?.tool) as { name?: unknown } | undefined
+  const toolName = typeof tool?.name === 'string' ? tool.name.toLowerCase() : ''
+  return (
+    toolName.includes('cmd') ||
+    toolName.includes('command') ||
+    toolName.includes('terminal') ||
+    toolName.includes('shell') ||
+    toolName.includes('bash')
+  )
+}
 import { invalidateHistoryRuntimeCache } from './history-runtime-cache'
 import {
   type CachedViewOptions,
@@ -27,10 +59,19 @@ import type { SessionTaskActivity } from '@renderer/features/sessions/state'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSessionUsageAnchor, sessionUsageTotal, type SessionUsageAnchor } from '@renderer/features/conversation/shared/session-usage'
 import type { UsageTotal } from '@renderer/features/conversation/shared/usage'
-import { reducePayload } from './chat-payload'
+import { commandOutputDeltaKey, mergeCommandOutputDelta, reducePayload } from './chat-payload'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from './chat-recovery'
 import { SessionTurnTodoLedger, sessionTodoToolOwners } from '@renderer/features/conversation/turn-todos'
 import { inspectStreamCursor, parseEngineStreamCursor } from '@shared/stream-event'
+import type { McpElicitationWireEvent } from '@shared/ipc'
+import {
+  EMPTY_MCP_EVENT_STATE,
+  cleanupMcpElicitationsOnStreamEnd,
+  reduceMcpElicitations,
+  reduceMcpServerEvent,
+  removeMcpElicitation,
+  type McpEventState
+} from './mcp-elicitation-state'
 import { snapshotRecoveryNotice, streamRecoveryNoticeText, type StreamRecoveryNotice } from './stream-recovery-notice'
 import { preparePublishedSnapshot } from './published-snapshot-client'
 import { createPublishedHydrationBuffer } from './published-hydration-buffer'
@@ -39,7 +80,7 @@ import { createPublishedUsageRefresh, publishedUsageOwner, type PublishedUsageSc
 import { createPublishedRecoveryControl, PublishedRecoveryCancelledError, type PublishedRecoveryProgress } from './published-recovery-control'
 import { createRecoveryLoop, createRecoverySingleFlight, durableCancelBody, recoverSnapshot, recoveryFailure, reducedEventCursor,
   sameRecoveryScope, type RecoveryLease, type RecoveryOutcome, type RecoveryRestoreResult, type RecoveryScope, type RecoveryState } from './chat-recovery-loop'
-import type { EngineFileChange, EngineTodo, StreamEvent } from '@shared/ipc'
+import type { EngineCommandOutputDelta, EngineFileChange, EngineTodo, StreamEvent } from '@shared/ipc'
 import * as engine from './client'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, isEngineReady, isRemoteEngine, subscribeEngineSource } from './source'
 import { getRevertReport, revertConversationFrom, subscribeReverts } from './change-revert'
@@ -51,6 +92,7 @@ import {
   normalizeSourceChangeWaitStatus,
   type PendingInteraction
 } from './pending'
+import { hasBlockingPendingStream, transitionWaitingStream } from './pending-response-guard'
 import { patchSessionMeta } from '@renderer/features/history/session-meta'
 import type { MemoryScope } from './memory'
 import { ARCHIVE_PAGE_SIZE, loadArchiveWindow, archiveDisplayHistory, type ArchiveWindow, type ArchivePageAction, type ArchivePageInfo } from './archive-pages'
@@ -87,6 +129,11 @@ export interface ToolActivity {
   /** A trusted lifecycle deletion prevents an older resident projection from reviving this dispatch. */
   subagentDeletion?: SubagentDiscoveryRef
   commandJob?: CommandJobSnapshot
+  /** 纯内存瞬态字段：运行中命令工具的实时输出预览（不落库，工具结束时清空） */
+  liveOutput?: string
+  liveOutputTruncated?: boolean
+  liveOutputDroppedBytes?: number
+  liveOutputPty?: boolean
   /**
    * 该调用由交互卡片（提问 / 安全授权）代表，不再单独渲染工具条目。
    *
@@ -334,6 +381,16 @@ export function useChat(options: {
   /** 会话待办清单（引擎 todo 工具维护，随 \x00__todo__ 帧整表下发） */
   todos: EngineTodo[]
   assignTodos: (groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]) => Map<string, EngineTodo[]>
+  /** 当前会话活跃的 MCP Elicitation 结构化表单请求 */
+  pendingMcpElicitations: McpElicitationWireEvent[]
+  /** 当前会话最近的 MCP 进度与变更通知状态 */
+  mcpEventState: McpEventState
+  dismissMcpNotice: () => void
+  respondMcpElicitation: (
+    requestId: string,
+    action: 'accept' | 'decline' | 'cancel',
+    content?: Record<string, unknown>
+  ) => Promise<{ ok: boolean; code?: number; message?: string }>
   /** onAdmitted releases the composer; the returned promise still owns the full stream. */
   send: (text: string, options: SendOptions, onAdmitted?: OnChatSendAdmitted) => Promise<void>
   /** Exact selected-session admission gate, including synchronous dispatch and recovery. */
@@ -508,6 +565,8 @@ export function useChat(options: {
   const displayRefreshVersionRef = useRef(0)
   const isHistoryReady = useCallback((sessionId: string): boolean => restoredSessionRef.current === sessionId && sourceRef.current === getEngineSource(), [])
   const [todos, setTodosState] = useState<EngineTodo[]>([])
+  const [pendingMcpElicitations, setPendingMcpElicitations] = useState<McpElicitationWireEvent[]>([])
+  const [mcpEventState, setMcpEventState] = useState<McpEventState>(EMPTY_MCP_EVENT_STATE)
   const todosRef = useRef<EngineTodo[]>([])
   const setTodos = useCallback((next: EngineTodo[]): void => {
     todosRef.current = next
@@ -596,8 +655,22 @@ export function useChat(options: {
    * patch 以 (prev) => next 函数形式攒着，flush 时依次折叠 ——
    * 与直接 setMessages 的 updater 语义一致，不会丢帧。
    */
+  type PendingStreamPatch =
+    | { kind: 'patch'; apply: (prev: ChatMessage[]) => ChatMessage[] }
+    | {
+        kind: 'commandOutputDelta'
+        key: string
+        delta: EngineCommandOutputDelta
+        receipt: { now: number; fallbackId: string }
+        apply: (
+          prev: ChatMessage[],
+          merged: EngineCommandOutputDelta,
+          latestReceipt: { now: number; fallbackId: string }
+        ) => ChatMessage[]
+      }
+
   const SUBAGENT_ATTACH_THROTTLE_MS = 80
-  const pendingPatchesRef = useRef<Array<(prev: ChatMessage[]) => ChatMessage[]>>([])
+  const pendingPatchesRef = useRef<PendingStreamPatch[]>([])
   const flushStreamPatchesRef = useRef<() => void>(() => {})
   const streamBatchSchedulerRef = useRef<StreamBatchScheduler | null>(null)
   streamBatchSchedulerRef.current ??= createStreamBatchScheduler(
@@ -626,7 +699,9 @@ export function useChat(options: {
       }
     }
     let next = messagesRef.current
-    for (const patch of patches) next = patch(next)
+    for (const patch of patches) {
+      next = patch.kind === 'patch' ? patch.apply(next) : patch.apply(next, patch.delta, patch.receipt)
+    }
     commitMessages(runs.length > 0 ? attachSubagentRuns(next, runs) : next)
   }, [commitMessages])
   flushStreamPatchesRef.current = flushStreamPatches
@@ -638,7 +713,37 @@ export function useChat(options: {
         if (input !== undefined) hydration.buffer.account(input)
         hydration.buffer.record(patch)
       }
-      pendingPatchesRef.current.push(patch)
+      pendingPatchesRef.current.push({ kind: 'patch', apply: patch })
+      streamBatchSchedulerRef.current?.schedule()
+    },
+    []
+  )
+
+  // 同帧内将同一 toolCallId（或同 jobId）的连续 commandOutputDelta 预合并后再交给 reducePayload，
+  // 确保高频命令输出在单帧内单卡至多一次状态更新，且不打乱与 toolStart/toolEnd 之间的相对顺序。
+  const scheduleCommandOutputDelta = useCallback(
+    (
+      delta: EngineCommandOutputDelta,
+      receipt: { now: number; fallbackId: string },
+      apply: (
+        prev: ChatMessage[],
+        merged: EngineCommandOutputDelta,
+        latestReceipt: { now: number; fallbackId: string }
+      ) => ChatMessage[]
+    ): void => {
+      const key = commandOutputDeltaKey(delta)
+      const queue = pendingPatchesRef.current
+      for (let i = queue.length - 1; i >= 0; i -= 1) {
+        const entry = queue[i]
+        if (entry.kind !== 'commandOutputDelta') break
+        if (entry.key === key) {
+          entry.delta = mergeCommandOutputDelta(entry.delta, delta)
+          entry.receipt = receipt
+          streamBatchSchedulerRef.current?.schedule()
+          return
+        }
+      }
+      queue.push({ kind: 'commandOutputDelta', key, delta, receipt, apply })
       streamBatchSchedulerRef.current?.schedule()
     },
     []
@@ -654,6 +759,8 @@ export function useChat(options: {
 
   /** 当前流式请求 ID；用 ref 是因为事件回调拿不到最新 state */
   const activeStreamRef = useRef<string | null>(null)
+  /** 已收到 durable waiting 状态但 SSE 尚未关闭的流 ID，允许用户直接响应并在发回执前摘除旧读流 */
+  const waitingStreamIdRef = useRef<string | null>(null)
 
   /** 当前流对应的引擎会话 ID，停止时用它显式取消引擎侧运行 */
   const activeSessionRef = useRef<string | null>(null)
@@ -880,6 +987,8 @@ export function useChat(options: {
     setSessionModel(null)
     setCommandJobs([])
     setTodos([])
+    setPendingMcpElicitations([])
+    setMcpEventState(EMPTY_MCP_EVENT_STATE)
     setHistoryCompacted(false)
     setForkOrigin(null)
     resetDisplayHistory()
@@ -1137,8 +1246,31 @@ export function useChat(options: {
       }
       if (event.type === 'payload') {
         if (event.payload.subagentEvent) {
+          const rawEvent = event.payload.subagentEvent as unknown as Record<string, unknown> | null
+          const rawRunId = typeof rawEvent?.runId === 'string' ? rawEvent.runId : ''
+          const previousStatus = rawRunId ? getSubagentRunSnapshot(rawRunId)?.status : undefined
+          if (isUtilitySubagentAggregatorActive()) {
+            // utilityProcess SubagentAggregator already reduced this wire event, handled gap recovery,
+            // and pushed the minimal `subagent-patch` over the direct MessagePort.
+            acknowledge('applied')
+            const run = rawRunId ? getSubagentRunSnapshot(rawRunId) : undefined
+            if (run) {
+              const scope = recoveryScope(viewSessionRef.current ?? '')
+              const eventId = event.eventId
+              if (publishedHydrationRef.current?.active() || messagesRef.current.some(message => Boolean(message.publishedChildFence))) {
+                setMessages(previous => scopeIsCurrent(scope) ? advancePublishedChild(previous, run, { source: scope.source, sessionId: scope.sessionId, eventId }) : previous, { run, scope, eventId })
+              }
+              if (shouldRefreshCommandJobsForSubagentEvent(rawEvent, previousStatus, run)) {
+                void refreshCommandJobs(run.parentSessionId).catch(() => {})
+              }
+            }
+            return
+          }
           const result = ingestSubagentEventResult(event.payload.subagentEvent)
           if (result.status === 'gap' || result.status === 'invalid') {
+            if (rawRunId) {
+              void refreshSubagentRun(rawRunId, undefined, 'foreground').catch(() => {})
+            }
             applyEvent({ streamId: event.streamId, type: 'snapshot-required', reason: 'child-gap' })
             return
           }
@@ -1146,9 +1278,13 @@ export function useChat(options: {
           if (result.run) {
             const scope = recoveryScope(viewSessionRef.current ?? '')
             const run = result.run, eventId = event.eventId
-            setMessages(previous => scopeIsCurrent(scope) ? advancePublishedChild(previous, run, { source: scope.source, sessionId: scope.sessionId, eventId }) : previous, { run, scope, eventId })
+            if (publishedHydrationRef.current?.active() || messagesRef.current.some(message => Boolean(message.publishedChildFence))) {
+              setMessages(previous => scopeIsCurrent(scope) ? advancePublishedChild(previous, run, { source: scope.source, sessionId: scope.sessionId, eventId }) : previous, { run, scope, eventId })
+            }
+            if (shouldRefreshCommandJobsForSubagentEvent(rawEvent, previousStatus, run)) {
+              void refreshCommandJobs(run.parentSessionId).catch(() => {})
+            }
           }
-          if (result.run) void refreshCommandJobs(result.run.parentSessionId).catch(() => {})
           return
         }
         const result = event.payload.toolEnd ?? event.payload.toolResult
@@ -1218,6 +1354,7 @@ export function useChat(options: {
         const sessionId = activeSessionRef.current
         const previousStream = activeStreamRef.current
         activeStreamRef.current = null
+        waitingStreamIdRef.current = null
         answeringRef.current.clear()
         if (previousStream) void engine.abortStream(previousStream)
         const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
@@ -1243,7 +1380,10 @@ export function useChat(options: {
         if (!run || run.status !== 'running') setMessages((prev) => patchLastAssistant(prev, (msg) => finishTransport(msg, event.type === 'error' && !run ? event.message : undefined, closedAt)), { event, receivedAt: closedAt })
         setStreaming(run?.status === 'running')
         activeStreamRef.current = null
+        waitingStreamIdRef.current = null
         answeringRef.current.clear()
+        setPendingMcpElicitations((prev) => cleanupMcpElicitationsOnStreamEnd(prev, closedAt))
+        setMcpEventState((prev) => (Object.keys(prev.progressByKey).length > 0 ? { ...prev, progressByKey: {} } : prev))
         reconcileChildren(true)
         reconcile()
         if (run && run.status !== 'running') recoveryLoop.cancel()
@@ -1284,6 +1424,14 @@ export function useChat(options: {
         const optimistic = { ...optimisticIdsRef.current }
         setMessages((prev) => scopeIsCurrent(eventScope) ? applyRootRun(prev, merged, optimistic) : prev, { merged, optimistic, eventScope })
         if (merged.status !== 'running' && merged.status !== 'waiting') clearSessionSteers(merged.sessionId)
+        const waitingTransition = transitionWaitingStream({
+          streamId: event.streamId,
+          activeStreamId: activeStreamRef.current,
+          currentWaitingStreamId: waitingStreamIdRef.current,
+          runStatus: merged.status
+        })
+        waitingStreamIdRef.current = waitingTransition.waitingStreamId
+        if (waitingTransition.streaming !== null) setStreaming(waitingTransition.streaming)
         acknowledgeOutgoingSend(event.streamId, merged)
         return
       }
@@ -1375,6 +1523,57 @@ export function useChat(options: {
           }
         }
       }
+      if (
+        payload.commandOutputDelta &&
+        !payload.finalResult &&
+        !payload.usage &&
+        !payload.toolEnd &&
+        !payload.toolResult &&
+        !payload.toolStart &&
+        !payload.toolCall &&
+        !payload.toolArgs &&
+        !payload.content &&
+        !payload.thinking &&
+        !payload.fileChange &&
+        !payload.mcpElicitation &&
+        !payload.mcpEvent &&
+        !normalizePending(payload)
+      ) {
+        scheduleCommandOutputDelta(payload.commandOutputDelta, receipt, (prev, merged, latestReceipt) => {
+          if (!scopeIsCurrent(eventScope)) return prev
+          return patchLastAssistant(prev, (msg) => ({
+            ...(msg.startedAt ? {} : { startedAt: latestReceipt.now }),
+            ...reducePayload(msg, { commandOutputDelta: merged }, latestReceipt)
+          }))
+        })
+        return
+      }
+      if (payload.mcpElicitation || payload.mcpEvent) {
+        if (scopeIsCurrent(eventScope)) {
+          if (payload.mcpElicitation) {
+            const elicitation = payload.mcpElicitation
+            setPendingMcpElicitations((prev) => reduceMcpElicitations(prev, elicitation))
+          }
+          if (payload.mcpEvent) {
+            const mcpEvt = payload.mcpEvent
+            setMcpEventState((prev) => reduceMcpServerEvent(prev, mcpEvt, receipt.now))
+          }
+        }
+        if (
+          !payload.content &&
+          !payload.thinking &&
+          !payload.fileChange &&
+          !payload.commandOutputDelta &&
+          !payload.finalResult &&
+          !payload.usage &&
+          !payload.toolCall &&
+          !payload.toolEnd &&
+          !payload.toolResult &&
+          !normalizePending(payload)
+        ) {
+          return
+        }
+      }
       // 流式数据帧走节流队列：高频 content/thinking delta 攒 80ms 合并一次渲染
       scheduleStreamPatch((prev) => {
         if (!scopeIsCurrent(eventScope)) return prev
@@ -1391,7 +1590,7 @@ export function useChat(options: {
         }))
       }, { payload, receipt, ownerRunId, eventScope })
     }
-  }, [flushStreamPatches, scheduleStreamPatch, recoveryLoop, recoveryScope, scopeIsCurrent, commandOwner, idleRootDiscovery, historyMutationGuard, publishedUsageRefresh, rejectOutgoingSend, acknowledgeOutgoingSend])
+  }, [flushStreamPatches, scheduleCommandOutputDelta, scheduleStreamPatch, recoveryLoop, recoveryScope, scopeIsCurrent, commandOwner, idleRootDiscovery, historyMutationGuard, publishedUsageRefresh, rejectOutgoingSend, acknowledgeOutgoingSend])
 
   /** 统一起流：设置激活流 ID 并发出请求 */
   const runStream = useCallback(async (body: Record<string, unknown>, onAdmitted?: OnChatSendAdmitted) => {
@@ -1400,6 +1599,7 @@ export function useChat(options: {
     const scope = recoveryScope(typeof body.sessionId === 'string' ? body.sessionId : '')
     const streamId = newId()
     activeStreamRef.current = streamId
+    waitingStreamIdRef.current = null
     consumedEventIdRef.current = null
     activeSessionRef.current = typeof body.sessionId === 'string' ? body.sessionId : null
     viewSessionRef.current = activeSessionRef.current
@@ -2081,7 +2281,7 @@ export function useChat(options: {
 
   const assertPendingResponse = useCallback((requestId: string, sessionId: string, runId: string): void => {
     const { key } = pendingResponseTarget(requestId, sessionId, runId)
-    if (activeStreamRef.current || approvalRefreshRef.current || stoppingRef.current || answeringRef.current.has(key)) {
+    if (hasBlockingPendingStream(activeStreamRef.current, waitingStreamIdRef.current) || approvalRefreshRef.current || stoppingRef.current || answeringRef.current.has(key)) {
       throw new Error('当前请求正在更新或任务已停止，请等待会话同步')
     }
   }, [pendingResponseTarget])
@@ -2104,10 +2304,19 @@ export function useChat(options: {
       // A security-mode request may finish after its card was unmounted. Old
       // callbacks must never retarget the hook to the session they captured.
       if (viewSessionRef.current !== options.sessionId) return
-      if (activeStreamRef.current || approvalRefreshRef.current || stoppingRef.current) return
+      if (hasBlockingPendingStream(activeStreamRef.current, waitingStreamIdRef.current) || approvalRefreshRef.current || stoppingRef.current) return
       const { target, pending, key } = pendingResponseTarget(requestId, options.sessionId)
       if (answeringRef.current.has(key)) return
       answeringRef.current.add(key)
+      const parkedWaitingStream = activeStreamRef.current && activeStreamRef.current === waitingStreamIdRef.current
+        ? activeStreamRef.current
+        : null
+      if (parkedWaitingStream) {
+        activeStreamRef.current = null
+        waitingStreamIdRef.current = null
+        // Detach only this renderer SSE reader so the resume POST /chat can own the active stream.
+        void engine.abortStream(parkedWaitingStream).catch(() => {})
+      }
       activeRunIdRef.current = target.runId ?? null
       optimisticIdsRef.current = { assistantId: target.id }
       setStreaming(true)
@@ -2137,6 +2346,34 @@ export function useChat(options: {
         throw error
       }
     }, [pendingResponseTarget, runStream, renderSource, recoveryScope, scopeIsCurrent]
+  )
+
+  const dismissMcpNotice = useCallback(() => {
+    setMcpEventState((prev) => (prev.latestNotice ? { ...prev, latestNotice: null } : prev))
+  }, [])
+
+  const respondMcpElicitation = useCallback(
+    async (
+      requestId: string,
+      action: 'accept' | 'decline' | 'cancel',
+      content?: Record<string, unknown>
+    ): Promise<{ ok: boolean; code?: number; message?: string }> => {
+      assertEngineSource(renderSource)
+      const result = await engine.respondMcpElicitation(requestId, {
+        action,
+        ...(content !== undefined ? { content } : {})
+      })
+      if (result.ok) {
+        setPendingMcpElicitations((prev) => removeMcpElicitation(prev, requestId))
+        return { ok: true }
+      }
+      return {
+        ok: false,
+        code: result.code,
+        message: result.message || `提交失败（错误码 ${result.code}）`
+      }
+    },
+    [renderSource]
   )
 
   const waitForSourceChange = useCallback(async (input: { sessionId: string; runId: string; requestId: string }): Promise<import('./pending').SourceChangeWaitStatus> => {
@@ -2861,6 +3098,10 @@ export function useChat(options: {
     loadDisplayTurn,
     todos,
     assignTodos,
+    pendingMcpElicitations,
+    mcpEventState,
+    dismissMcpNotice,
+    respondMcpElicitation,
     send,
     respond,
     assertPendingResponse,

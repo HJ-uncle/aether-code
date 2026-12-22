@@ -8,6 +8,7 @@ import { createSessionNextTurnOwner } from './session-next-turn-owner'
 import { NextTurnQueueWorkerFactory } from './next-turn-queue-worker-factory'
 import { BUNDLED_QUEUE_WORKER } from 'virtual:aether-queue-worker'
 import { NextTurnQueueError } from '../shared/next-turn-queue'
+import { assertTrustedRenderer } from './ipc-security'
 
 let owner: ReturnType<typeof createSessionNextTurnOwner> | undefined
 export function registerSessionNextTurnQueue(): void {
@@ -29,7 +30,15 @@ export function registerSessionNextTurnQueue(): void {
       snapshot: () => engineHost.getSnapshot(), signal: () => engineHost.requestSignal,
       subscribe: listener => { engineHost.on('snapshot', listener); return () => { engineHost.removeListener('snapshot', listener) } }
     },
-    ipc: { handle: (channel, listener) => { ipcMain.handle(channel, listener) }, removeHandler: channel => { ipcMain.removeHandler(channel) } },
+    ipc: {
+      handle: (channel, listener) => {
+        ipcMain.handle(channel, (event, input) => {
+          assertTrustedRenderer(event, '工作区队列操作')
+          return listener(event, input)
+        })
+      },
+      removeHandler: channel => { ipcMain.removeHandler(channel) }
+    },
     changed: (scope, revision) => {
       for (const sender of webContents.getAllWebContents()) if (!sender.isDestroyed()) {
         try { sender.send(SESSION_QUEUE_IPC.changed, { scope, revision }) } catch (error) { console.error('[next-turn] renderer delivery failed:', error instanceof Error ? error.message : 'unknown') }

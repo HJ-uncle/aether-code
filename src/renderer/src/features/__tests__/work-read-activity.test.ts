@@ -316,3 +316,46 @@ test('historical compacted receipts without hasMore and with trailing system not
     ['MentionInput.tsx（第 2 项）', '836–880']
   ])
 })
+
+test('known read error codes render concise Chinese messages instead of raw English guidance', () => {
+  const missingPath = 'src/renderer/src/features/artifacts/file-change-presentation.test.ts'
+  const result = JSON.stringify({
+    batch: true,
+    batchStatus: 'partial_success',
+    succeededCount: 1,
+    failedCount: 3,
+    files: [
+      { path: 'a.ts', success: true, output: page },
+      {
+        path: missingPath,
+        success: false,
+        error: 'FILE_NOT_FOUND',
+        output: `File not found: ${missingPath}. Reading requires the specified file and does not guess another path. Use list_files or a search tool to locate it, then read its exact path.`
+      },
+      {
+        path: 'secret.txt',
+        success: false,
+        error: 'PERMISSION_DENIED',
+        output: 'Access denied'
+      },
+      {
+        path: 'huge.bin',
+        success: false,
+        output: 'File too large (50000000 bytes, max 10485760 bytes)'
+      }
+    ]
+  })
+  const source = { name: 'read_file', state: 'done', result }
+  const parsed = readActivityPreview(source)
+  expect(parsed?.content).toContain(`${missingPath} · 读取失败\n文件不存在`)
+  expect(parsed?.content).not.toContain('Reading requires the specified file')
+  expect(parsed?.content).not.toContain('FILE_NOT_FOUND')
+  expect(parsed?.content).toContain('secret.txt · 读取失败\n没有访问权限')
+  expect(parsed?.content).not.toContain('PERMISSION_DENIED')
+  expect(parsed?.content).toContain('huge.bin · 读取失败\n文件过大，超出读取限制')
+
+  const summaries = readActivityFiles(source)!
+  expect(summaries[1].title).toBe(`${missingPath}\n读取失败\n文件不存在`)
+  expect(summaries[2].title).toBe('secret.txt\n读取失败\n没有访问权限')
+  expect(summaries[3].title).toBe('huge.bin\n读取失败\n文件过大，超出读取限制')
+})

@@ -2,6 +2,7 @@ import { type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, u
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine/pending'
+import { resolvePendingCardActionState } from '@renderer/core/engine/pending-response-guard'
 import { useApp } from '@renderer/core/app-context'
 import { useEffectiveTaskMode } from './shared/task-mode-store'
 import { toast } from '@renderer/core/toast'
@@ -40,6 +41,7 @@ import { useExtensionFileChangeEvents } from './useExtensionFileChangeEvents'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { PermissionCard } from '../interactions/PermissionCard'
 import { QuestionCard } from '../interactions/QuestionCard'
+import { McpElicitationCard, McpEventStatusStrip } from './shared/McpElicitationCard'
 import { sessionMessageRunning } from './tool-presentation'
 import { buildSessionInlineFileResolver } from './inline-file-references'
 import { MessageContent, type MessageReveal } from './MessageContent'
@@ -1439,6 +1441,23 @@ export function Conversation({
           </MotionPresence>
         </div>
         {!task.archived && <NextTurnQueuePanel key={`queue:${controller.draftSource}:${task.id}`} scopeKey={`${controller.draftSource}:${task.id}`} queue={controller.nextTurnQueue} rootFollowup={rootFollowup} />}
+        {!task.archived ? (
+          <>
+            <McpEventStatusStrip state={controller.mcpEventState} onDismissNotice={controller.dismissMcpNotice} />
+            {controller.pendingMcpElicitations.length > 0 ? (
+              <div className="mcp-elicit-stack">
+                {controller.pendingMcpElicitations.map((elicitation) => (
+                  <McpElicitationCard
+                    key={elicitation.requestId}
+                    elicitation={elicitation}
+                    disabled={!active || !controller.ready}
+                    onRespond={controller.respondMcpElicitation}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : null}
         {task.archived ? (
           <>
             <SessionRunStatus controller={controller} />
@@ -1524,7 +1543,11 @@ export function Conversation({
                         key={activePendingEntry.id}
                         pending={activePendingEntry.item}
                         sessionId={task.id}
-                        disabled={!active || !canRespond}
+                        active={active}
+                        archived={Boolean(task.archived)}
+                        ready={controller.ready}
+                        historyReady={controller.historyReady}
+                        streaming={controller.streaming}
                         stopping={controller.stopping}
                         respond={respond}
                         assertPendingResponse={assertPendingResponse}
@@ -2074,7 +2097,11 @@ function SessionSourceChangeWaitPoller({
 function SessionPending({
   pending,
   sessionId,
-  disabled,
+  active,
+  archived,
+  ready,
+  historyReady,
+  streaming,
   stopping,
   respond,
   assertPendingResponse,
@@ -2083,7 +2110,11 @@ function SessionPending({
 }: {
   pending: PendingInteraction
   sessionId: string
-  disabled: boolean
+  active: boolean
+  archived: boolean
+  ready: boolean
+  historyReady: boolean
+  streaming: boolean
   stopping: boolean
   respond: SessionController['respond']
   assertPendingResponse: SessionController['assertPendingResponse']
@@ -2100,6 +2131,16 @@ function SessionPending({
     () => pendingDrafts.get(key)?.freeText ?? pending.groups.map(() => '')
   )
   const [submitting, setSubmitting] = useState<'reply' | 'full-access' | null>(null)
+  const actionState = resolvePendingCardActionState({
+    active,
+    archived,
+    ready,
+    historyReady,
+    streaming,
+    submitting: submitting !== null,
+    pending
+  })
+  const disabled = !active || !actionState.canRespond
   const scope = useRef<{ current: boolean } | null>(null)
   useLayoutEffect(() => {
     const operation = { current: true }
@@ -2113,7 +2154,7 @@ function SessionPending({
   const answers = pending.groups.map((_, index) =>
     [...(values[index] ?? []), freeText[index]?.trim()].filter(Boolean).join('、')
   )
-  const blocked = disabled || submitting !== null || !pending.requestId || !pending.runId
+  const { blocked, blockedNotice } = actionState
   const reply = async (replyValues: string[], fullAccess = false): Promise<void> => {
     const operation = scope.current
     const isCurrent = (): boolean => Boolean(operation?.current && !disabled &&
@@ -2186,7 +2227,11 @@ function SessionPending({
             groupIndex === index ? text : value))} />
       )}
       <IssueNotice issue={error} className="work-pending__error" compact busy={submitting !== null} onDismiss={() => setError(null)} />
-      {submitting ? <span className="work-pending__status" role="status">{submitting === 'full-access' ? '正在切换权限并放行当前操作…' : '正在提交回复…'}</span> : null}
+      {submitting
+        ? <span className="work-pending__status" role="status">{submitting === 'full-access' ? '正在切换权限并放行当前操作…' : '正在提交回复…'}</span>
+        : blockedNotice
+          ? <span className="work-pending__status" role="status">{blockedNotice}</span>
+          : null}
     </form>
   )
 }

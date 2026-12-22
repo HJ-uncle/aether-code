@@ -8,6 +8,18 @@ function windowsPathKey(entry: string): string {
   return normalize(entry.trim().replace(/^"(.*)"$/, '$1')).replace(/[\\/]+$/, '').toLowerCase()
 }
 
+function resolveResourcesRoot(): string {
+  if (app?.isPackaged) return process.resourcesPath
+  const appPath = typeof app?.getAppPath === 'function' ? app.getAppPath() : process.cwd()
+  return join(appPath, 'resources')
+}
+
+export function resolveBundledRipgrepPath(): string | null {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return null
+  const rgExe = join(resolveResourcesRoot(), 'toolchains', 'win32-x64', 'ripgrep', 'rg.exe')
+  return existsSync(rgExe) ? rgExe : null
+}
+
 /** Only the child process sees these paths. Imported engines share the tools shipped with the desktop. */
 export function localToolchainEnvironment(consumer: 'engine' | 'terminal' | 'git', engineNode?: string): Record<string, string> {
   const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH'
@@ -16,12 +28,14 @@ export function localToolchainEnvironment(consumer: 'engine' | 'terminal' | 'git
     return engineNode ? { [pathKey]: [dirname(engineNode), inherited].filter(Boolean).join(delimiter) } : {}
   }
 
-  const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
+  const resources = resolveResourcesRoot()
   const decoupledNode = join(resources, 'toolchains', 'win32-x64', 'node')
   const legacyNode = join(resources, 'engine', 'win32-x64', 'runtime')
   const node = existsSync(join(decoupledNode, 'node.exe')) ? decoupledNode : legacyNode
   const python = join(resources, 'toolchains', 'win32-x64', 'python')
   const git = join(resources, 'toolchains', 'win32-x64', 'git', 'cmd')
+  const ripgrep = join(resources, 'toolchains', 'win32-x64', 'ripgrep')
+  const rgExe = join(ripgrep, 'rg.exe')
   const interpreter = join(python, 'python.exe')
   const fallback: string[] = []
   const overrides: Record<string, string> = {}
@@ -46,6 +60,12 @@ export function localToolchainEnvironment(consumer: 'engine' | 'terminal' | 'git
   }
   // MinGit's public cmd directory belongs on PATH; its private Unix tools must never shadow Windows programs.
   if (existsSync(join(git, 'git.exe'))) fallback.push(git)
+  if (existsSync(rgExe)) {
+    fallback.push(ripgrep)
+    if (consumer === 'engine' && !process.env.AETHER_RG_PATH) {
+      overrides.AETHER_RG_PATH = rgExe
+    }
+  }
   // Windows may search the command's working directory even before its PATH. Scope this opt-out to the child.
   overrides.NoDefaultCurrentDirectoryInExePath = '1'
 

@@ -45,6 +45,41 @@ test('development prepares distinct immutable outputs, never rewrites running si
   assert.equal(f.calls.filter(call => call.args.includes('--check')).length, 4)
   assert.equal(f.calls.filter(call => call.args.includes('--outDir')).length, 2)
 })
+test('development syncs optional command-supervisor and aether-sandbox-runner assets when present', async t => {
+  const f = fixture(t)
+  const write = (name, data) => {
+    const file = join(f.engine, name)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, data)
+  }
+  write('src/core/command-jobs/assets/command-supervisor.exe', 'MZ-cmd-supervisor')
+  write('src/core/command-jobs/assets/command-supervisor.sha256', 'abc123\n')
+  write('src/core/command-jobs/assets/aether-sandbox-runner.exe', 'MZ-sandbox-runner')
+  write('src/core/command-jobs/assets/aether-sandbox-runner.sha256', 'def456\n')
+  const prepared = await prepareDevEngine(f.options)
+  const distDir = dirname(prepared.entryPath)
+  assert.equal(readFileSync(join(distDir, 'core/command-jobs/assets/command-supervisor.exe'), 'utf8'), 'MZ-cmd-supervisor')
+  assert.equal(readFileSync(join(distDir, 'core/command-jobs/assets/command-supervisor.sha256'), 'utf8'), 'abc123\n')
+  assert.equal(readFileSync(join(distDir, 'core/command-jobs/assets/aether-sandbox-runner.exe'), 'utf8'), 'MZ-sandbox-runner')
+  assert.equal(readFileSync(join(distDir, 'core/command-jobs/assets/aether-sandbox-runner.sha256'), 'utf8'), 'def456\n')
+})
+test('development syncs optional aether-desktop-cua assets when present and skips silently when absent', async t => {
+  const f = fixture(t)
+  const write = (name, data) => {
+    const file = join(f.engine, name)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, data)
+  }
+  const withoutAssets = await prepareDevEngine(f.options)
+  assert.equal(existsSync(join(dirname(withoutAssets.entryPath), 'tools/desktop/assets/aether-desktop-cua.exe')), false)
+
+  write('src/tools/desktop/assets/aether-desktop-cua.exe', 'MZ-desktop-cua')
+  write('src/tools/desktop/assets/aether-desktop-cua.sha256', '789abc\n')
+  const withAssets = await prepareDevEngine(f.options)
+  const distDir = dirname(withAssets.entryPath)
+  assert.equal(readFileSync(join(distDir, 'tools/desktop/assets/aether-desktop-cua.exe'), 'utf8'), 'MZ-desktop-cua')
+  assert.equal(readFileSync(join(distDir, 'tools/desktop/assets/aether-desktop-cua.sha256'), 'utf8'), '789abc\n')
+})
 test('explicit valid engine entry bypasses compilation and retains its selected manifest', async t => {
   const f = fixture(t), entryPath = join(f.engine, 'dist/main.js'); mkdirSync(join(f.engine, 'dist/runtime'))
   writeFileSync(join(f.engine, 'dist/runtime/build-manifest.json'), JSON.stringify(f.manifest))

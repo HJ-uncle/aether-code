@@ -101,20 +101,11 @@
   white-space: nowrap;
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  @supports (background-clip: text) {
-    .work-process-section__running {
-      --ui-text-sweep-width: 4.5em;
-      background-color: var(--fg-muted);
-      background-image: linear-gradient(110deg, transparent 12%, var(--fg-strong) 50%, transparent 88%);
-      background-size: var(--ui-text-sweep-width) 100%;
-      background-repeat: no-repeat;
-      background-position: calc(0px - var(--ui-text-sweep-width)) center;
-      background-clip: text;
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      /* 扫光比短标签慢一档：这里扫的是随工具输入变长的一整行命令，4s 更从容不闪烁。 */
-      animation: ui-text-sweep 4s linear infinite;
-    }
+  .work-process-section__running {
+    color: var(--fg-muted);
+    will-change: opacity;
+    /* 比短标签略慢的纯合成呼吸节奏：避免 144Hz 下的主线程文字重绘开销。 */
+    animation: ui-text-sweep 3s ease-in-out infinite;
   }
 }
 .work-process-section__count { font-variant-numeric: tabular-nums; }

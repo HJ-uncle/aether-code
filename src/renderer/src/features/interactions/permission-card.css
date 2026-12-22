@@ -941,3 +941,50 @@
 .work-pending--permission.work-pending--docked > .work-pending__status {
   padding: 0 14px 8px;
 }
+.work-permission__guardian {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 20px 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.work-permission__guardian > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.work-permission__guardian--warn {
+  border-color: color-mix(in srgb, var(--warn) 38%, transparent);
+  background: var(--warn-soft);
+  color: color-mix(in srgb, var(--warn) 82%, var(--fg-strong));
+}
+.work-permission__guardian--danger {
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+}
+.work-permission__guardian--neutral {
+  border-color: var(--border);
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+}
+.work-permission__guardian--compact {
+  margin: 6px 0 0;
+  padding: 5px 9px;
+  font-size: 11.5px;
+}
+.work-permission__guardian-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.work-permission__guardian-text > strong {
+  font-weight: 600;
+}
+.work-permission__guardian-reason {
+  opacity: 0.92;
+}

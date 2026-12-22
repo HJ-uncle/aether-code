@@ -1,4 +1,5 @@
 import { normalizeCommandJob, mergeCommandJob, commandToolState } from './command-job-state'
+import { normalizeGuardianDecisionMeta, type GuardianDecisionMeta } from './security'
 import { isSubagentProtocol } from './subagent-protocol'
 import { retainConfirmedContext } from './context-input'
 import { mergeFileChanges } from './tool-file-changes'
@@ -86,7 +87,7 @@ export interface EngineHistoryRow {
   toolCall?: { id?: string; name?: string; args?: unknown; planStepId?: string } | null
   success?: boolean
   error?: unknown
-  metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
+  metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; guardianApproval?: unknown; guardian_approval?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
   isSidechain?: boolean
 }
 
@@ -461,6 +462,9 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
   const readString = (...keys: string[]): string => readField(keys, false)
 
   const metadata = record.metadata && typeof record.metadata === 'object' ? record.metadata as Record<string, unknown> : undefined
+  const guardianApproval = normalizeGuardianDecisionMeta(
+    metadata?.guardianApproval ?? metadata?.guardian_approval ?? record.guardianApproval ?? record.guardian_approval
+  )
   const output = readField(['output', 'result', 'content', 'text', 'outputPreview'], true)
   const preview = typeof metadata?.outputPreview === 'string' ? boundedToolResultTextKeepingImages(metadata.outputPreview) : ''
   // Context compaction changes what the model reads, not the user's evidence.
@@ -468,6 +472,12 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
   const result = output.trim() === '[tool result cleared]'
     ? preview && preview.trim() !== '[tool result cleared]' ? preview : '原工具输出已被旧版上下文压缩清除，当前记录无法恢复。'
     : output || preview
+  const baseMetadata = (record.error as { code?: unknown } | undefined)?.code === 'TOOL_NOT_ALLOWED'
+    ? { ...metadata, error: record.error }
+    : metadata
+  const resolvedMetadata = guardianApproval
+    ? { ...baseMetadata, guardianApproval }
+    : baseMetadata
 
   return {
     planStepId: planStepId(record.planStepId) ?? planStepId(metadata?.planStepId),
@@ -479,8 +489,7 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
     startedAt: numericField(record, 'startedAt'),
     finishedAt: numericField(record, 'finishedAt'),
     // errorText flattens the frame to a message; keep the denial code for live and replayed rows.
-    metadata: (record.error as { code?: unknown } | undefined)?.code === 'TOOL_NOT_ALLOWED'
-      ? { ...metadata, error: record.error } : metadata,
+    metadata: resolvedMetadata,
     error: errorText(
       record.error ??
         (record.metadata && typeof record.metadata === 'object'
@@ -506,8 +515,15 @@ export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
   const subagent = normalized.subagent
     ? mergeSubagentRun(previous.subagent, normalized.subagent)
     : previous.subagent
+  const {
+    liveOutput: _liveOutput,
+    liveOutputTruncated: _liveOutputTruncated,
+    liveOutputDroppedBytes: _liveOutputDroppedBytes,
+    liveOutputPty: _liveOutputPty,
+    ...rest
+  } = previous
   return {
-    ...previous,
+    ...rest,
     planStepId: normalized.planStepId ?? previous.planStepId ?? subagent?.planStepId ?? normalized.subagentRef?.identity.planStepId,
     name,
     result:
@@ -519,7 +535,9 @@ export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
     durationMs: normalized.durationMs ?? previous.durationMs,
     startedAt: normalized.startedAt ?? previous.startedAt,
     finishedAt: waiting ? undefined : normalized.finishedAt ?? previous.finishedAt,
-    metadata: normalized.metadata ?? previous.metadata,
+    metadata: previous.metadata && normalized.metadata
+      ? { ...previous.metadata, ...normalized.metadata }
+      : normalized.metadata ?? previous.metadata,
     change: (normalized.metadata?.change as ToolActivity['change']) ?? previous.change,
     changes: mergeFileChanges(previous.change, previous.changes, normalized.metadata?.change, normalized.metadata?.changes, normalized.commandJob?.changes),
     subagent,
@@ -549,4 +567,10 @@ function numericField(record: Record<string, unknown>, key: string): number | un
   const metadata = record.metadata && typeof record.metadata === 'object' ? record.metadata as Record<string, unknown> : {}
   const value = record[key] ?? metadata[key]
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+export function readGuardianApproval(metadata?: Record<string, unknown>): GuardianDecisionMeta | undefined {
+  if (!metadata) return undefined
+  const decision = normalizeGuardianDecisionMeta(metadata.guardianApproval ?? metadata.guardian_approval)
+  return decision?.decision === 'approve' ? decision : undefined
 }

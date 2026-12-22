@@ -1,4 +1,5 @@
 import { getEngineStorageKey, sessionStorageKey } from '../../../core/engine/source'
+import { readOffThreadJson, writeOffThreadJson } from '../../../core/platform/off-thread-storage'
 import { isStoredMention, type Mention } from './mention-context'
 import type { ChatAttachment } from '../../../core/engine/useChat'
 import { storedAttachments } from './attachment-storage'
@@ -19,9 +20,7 @@ export const nextChatDraftRevision = (previous = 0): number => Math.max(Date.now
 
 function readTable(source: string): Record<string, ChatDraft> {
   try {
-    const raw = localStorage.getItem(sessionStorageKey(DRAFTS_KEY, source))
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as unknown
+    const parsed = readOffThreadJson(sessionStorageKey(DRAFTS_KEY, source))
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     const table: Record<string, ChatDraft> = {}
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
@@ -68,7 +67,7 @@ function writeDraft(sessionId: string, text: string, source: string, mentions: M
   table[sessionId] = saved
   const keys = Object.keys(table)
   while (keys.length > MAX_SLOTS) delete table[keys.shift() as string]
-  localStorage.setItem(sessionStorageKey(DRAFTS_KEY, source), JSON.stringify(table))
+  writeOffThreadJson(sessionStorageKey(DRAFTS_KEY, source), table)
   return saved
 }
 export function saveChatDraft(sessionId: string, text: string, source = getEngineStorageKey(), mentions: Mention[] = [], revision?: number, attachmentState?: ChatDraftAttachmentState): number {

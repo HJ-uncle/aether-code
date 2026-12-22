@@ -118,7 +118,11 @@ function isCachedToolchainsValid(toolsTarget, expectedCacheKey, tlsMeta) {
     'python/LICENSE.txt',
     'python/licenses/LICENSE.openssl-3.txt',
     'git/cmd/git.exe',
-    'git/LICENSE.txt'
+    'git/LICENSE.txt',
+    'ripgrep/rg.exe',
+    'ripgrep/LICENSE-MIT',
+    'ripgrep/UNLICENSE',
+    'ripgrep/COPYING'
   ]
   for (const rel of sentinels) {
     const full = join(toolsTarget, rel)
@@ -140,7 +144,12 @@ export async function prepareWindowsToolchains() {
   const tlsMeta = readLockedTlsMeta()
   const cacheKey = computeToolchainsCacheKey(tlsMeta)
   const force = process.env.AETHER_FORCE_PREPARE === '1'
-  const hasArchiveOverride = Boolean(process.env.AETHER_NODE_ARCHIVE || process.env.AETHER_PYTHON_ARCHIVE || process.env.AETHER_GIT_ARCHIVE)
+  const hasArchiveOverride = Boolean(
+    process.env.AETHER_NODE_ARCHIVE ||
+    process.env.AETHER_PYTHON_ARCHIVE ||
+    process.env.AETHER_GIT_ARCHIVE ||
+    process.env.AETHER_RIPGREP_ARCHIVE
+  )
 
   if (!force && !hasArchiveOverride && isCachedToolchainsValid(toolsTarget, cacheKey, tlsMeta)) {
     console.log(`[toolchains] Reusing cached Windows toolchains (${cacheKey.slice(0, 19)})`)
@@ -152,16 +161,19 @@ export async function prepareWindowsToolchains() {
       tlsCli: join(toolsTarget, 'typescript-language-server', 'lib', 'cli.mjs'),
       pythonDir: join(toolsTarget, 'python'),
       gitDir: join(toolsTarget, 'git'),
+      ripgrepDir: join(toolsTarget, 'ripgrep'),
+      ripgrepBinary: join(toolsTarget, 'ripgrep', 'rg.exe'),
       cacheKey,
       cached: true,
       cleanup() {}
     }
   }
 
-  const [nodeArchive, pythonArchive, gitArchive] = await Promise.all([
+  const [nodeArchive, pythonArchive, gitArchive, ripgrepArchive] = await Promise.all([
     artifact(lock.node, process.env.AETHER_NODE_ARCHIVE),
     artifact(lock.python, process.env.AETHER_PYTHON_ARCHIVE),
-    artifact(lock.git, process.env.AETHER_GIT_ARCHIVE)
+    artifact(lock.git, process.env.AETHER_GIT_ARCHIVE),
+    artifact(lock.ripgrep, process.env.AETHER_RIPGREP_ARCHIVE)
   ])
   const work = mkdtempSync(join(ownedDir(scratch), 'stage-'))
   const appTools = join(work, 'toolchains')
@@ -169,15 +181,29 @@ export async function prepareWindowsToolchains() {
   const tlsDir = join(appTools, 'typescript-language-server')
   const pythonDir = join(appTools, 'python')
   const gitDir = join(appTools, 'git')
+  const ripgrepDir = join(appTools, 'ripgrep')
   try {
     ownedDir(nodeDir)
     ownedDir(tlsDir)
     ownedDir(pythonDir)
     ownedDir(gitDir)
+    ownedDir(ripgrepDir)
     const tar = join(process.env.SystemRoot, 'System32', 'tar.exe')
     // MinGit is a relocatable distribution. Keep the official ZIP intact, including transport helpers, licenses and component versions.
     run(tar, ['-xf', gitArchive, '-C', gitDir])
     if (run(join(gitDir, 'cmd', 'git.exe'), ['--version']) !== `git version ${lock.git.version}`) throw new Error('Unexpected Git for Windows version')
+    const rgTop = `ripgrep-${lock.ripgrep.version}-x86_64-pc-windows-msvc`
+    run(tar, ['-xf', ripgrepArchive, '-C', ripgrepDir, '--strip-components', '1',
+      ...['rg.exe', 'LICENSE-MIT', 'UNLICENSE', 'COPYING'].map(name => `${rgTop}/${name}`)])
+    const rgExe = join(ripgrepDir, 'rg.exe')
+    if (!existsSync(join(ripgrepDir, 'LICENSE-MIT'))) throw new Error('Incomplete ripgrep notices')
+    const rgVersion = run(rgExe, ['--version'])
+    if (!rgVersion.includes(`ripgrep ${lock.ripgrep.version}`)) throw new Error(`Unexpected ripgrep version: ${rgVersion}`)
+    const rgPcre2 = spawnSync(rgExe, ['--pcre2-version'], { encoding: 'utf8', windowsHide: true, timeout: 30_000 })
+    if (rgPcre2.error) throw rgPcre2.error
+    if (rgPcre2.status === 0 && !/PCRE2/i.test(rgPcre2.stdout)) {
+      throw new Error(`Unexpected ripgrep PCRE2 output: ${rgPcre2.stdout}`)
+    }
     const nodeTop = `node-v${lock.node.version}-win-x64`
     // Omitting the .ps1 shims lets npm/npx run under PowerShell's Restricted execution policy. Git Bash still needs the extensionless shims.
     run(tar, ['-xf', nodeArchive, '-C', nodeDir, '--strip-components', '1',
@@ -231,6 +257,8 @@ export async function prepareWindowsToolchains() {
       tlsCli: join(toolsTarget, 'typescript-language-server', 'lib', 'cli.mjs'),
       pythonDir: join(toolsTarget, 'python'),
       gitDir: join(toolsTarget, 'git'),
+      ripgrepDir: join(toolsTarget, 'ripgrep'),
+      ripgrepBinary: join(toolsTarget, 'ripgrep', 'rg.exe'),
       cacheKey,
       cached: false,
       cleanup() { removeOwned(work) }
