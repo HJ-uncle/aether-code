@@ -139,7 +139,8 @@
   .work-files-workspace:has(.work-workspace-panel[data-view="search"]) { overflow-y: auto; }
   .work-files-workspace__tree:has(.work-workspace-panel[data-view="search"]) { flex: 0 0 360px; }
 }
-.work-workspace-panel .search-view--embedded { overflow-y: auto; }
-.work-workspace-panel .search-view__results { flex: 1 0 auto; min-height: 100px; overflow: visible; }
+/* 嵌入工作区时查询栏固定，只让结果区自己滚动。 */
+.work-workspace-panel .search-view--embedded { overflow: hidden; }
+.work-workspace-panel .search-view__results { flex: 1; min-height: 0; overflow-y: auto; }
 
 .replace-preview-overlay--embedded { position: fixed; z-index: var(--z-overlay); }
