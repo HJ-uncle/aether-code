@@ -53,7 +53,12 @@
 .notes textarea:not(:placeholder-shown)::first-line { font-size: 16px; font-weight: 650; color: var(--fg-strong); }
 .notes p { margin: 5px 14px; max-height: 20%; overflow: auto; overflow-wrap: anywhere; }
 .notes p[role=alert], .notes .notes-danger { color: var(--danger-fg); }
-.notes-preview { margin: 4px 14px 12px; padding: 12px; border-radius: var(--radius); background: var(--accent-soft); white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 40%; user-select: text; }
+.notes-preview { margin: 4px 14px 12px; padding: 12px; border-radius: var(--radius); background: var(--bg-sidebar); border: 1px solid var(--border); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 40%; user-select: text; }
+.notes-preview ins, .notes-preview del { border-radius: 3px; padding: 0 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.notes-preview ins { background: var(--ok-soft); color: var(--ok-fg); text-decoration: none; }
+.notes-preview del { background: var(--danger-soft); color: var(--danger-fg); text-decoration: line-through; text-decoration-thickness: 1px; user-select: none; }
+.notes .notes-diff-toggle { padding-inline: 8px; font-size: 12px; color: var(--fg-muted); }
+.notes .notes-diff-toggle[aria-pressed=true] { background: var(--accent-soft); color: var(--fg-strong); }
 .notes-actions { padding: 5px 8px; border-top: 1px solid var(--border); }
 .notes .notes-main { padding-inline: 11px; margin-inline: 4px; font-size: 12px; background: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .notes .notes-main:hover:not(:disabled) { background: var(--accent-hover); }

@@ -250,11 +250,6 @@ function verifyPackagedFlatInventory(engine) {
 
 function verifyResources(resources) {
   if (existsSync(join(resources, 'app.asar'))) {
-    const helper = join(resources, 'app.asar.unpacked', 'out', 'main', 'chunks', 'repository-supervisor.exe')
-    const expected = readFileSync(join(root, 'src', 'main', 'git', 'assets', 'repository-supervisor.sha256'), 'utf8').trim()
-    if (!existsSync(helper) || createHash('sha256').update(readFileSync(helper)).digest('hex') !== expected) {
-      throw new Error('[toolchains] The Git panel requires its hash-verified native supervisor outside app.asar')
-    }
     for (const bundle of ['queue-storage-worker.cjs', 'background-utility.cjs']) {
       const unpacked = join(resources, 'app.asar.unpacked', 'out', 'main', bundle)
       if (!existsSync(unpacked)) {

@@ -35,7 +35,7 @@ export function toolPathArg(argsJson: string): string | null {
     const args: unknown = JSON.parse(argsJson)
     if (!args || typeof args !== 'object') return null
     const record = args as Record<string, unknown>
-    if (Object.hasOwn(record, 'files')) return null
+    if (Object.hasOwn(record, 'files') || Object.hasOwn(record, 'paths')) return null
     for (const key of ['path', 'filePath', 'file']) {
       const value = record[key]
       if (typeof value === 'string' && value) return value
@@ -65,7 +65,7 @@ export function toolParamSummary(argsJson: string, toolName?: string): string {
         const path = typeof record.path === 'string' && record.path ? ` · ${relativize(record.path)}` : ''
         return condense(`${record.action}${path}`)
       }
-      if (Object.hasOwn(record, 'files')) return batchFileSummary(record) ?? ''
+      if (Object.hasOwn(record, 'files') || Object.hasOwn(record, 'paths')) return batchFileSummary(record) ?? ''
       for (const key of SUMMARY_KEYS) {
         const value = record[key]
         if (typeof value === 'string' && value) return condense(relativize(value))

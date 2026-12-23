@@ -1,10 +1,11 @@
-import { memo, useEffect, useImperativeHandle, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref } from 'react'
+import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref } from 'react'
 import { Icon, type IconName } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { useFrame } from './useFrame'
 import { useNotebook, type Note } from './useNotebook'
 import { insertNote } from './insert'
 import { useNotePolish } from './polish'
+import { computeNoteInlineDiff } from './diff'
 import './notes.css'
 
 function Tool({ name, label, action, pressed, disabled }: {
@@ -15,7 +16,7 @@ function Tool({ name, label, action, pressed, disabled }: {
   </button>
 }
 
-type Preview = { start: number; end: number; result: string }
+type Preview = { start: number; end: number; original: string; result: string }
 const fullDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short' })
 const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
 
@@ -40,6 +41,11 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
   const [message, setMessage] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [preview, setPreview] = useState<Preview>()
+  const [showDiff, setShowDiff] = useState(true)
+  const diffSegments = useMemo(
+    () => (preview?.result && showDiff ? computeNoteInlineDiff(preview.original, preview.result) : null),
+    [preview, showDiff]
+  )
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[]; keepFocus?: boolean } | null>(null)
   const request = useRef<AbortController | null>(null)
   const polish = useNotePolish()
@@ -80,7 +86,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
     if (!text.trim()) return setMessage('请选中需要润色的文字')
     const controller = new AbortController()
     request.current = controller
-    setPreview({ start, end, result: '' })
+    setPreview({ start, end, original: text, result: '' })
     try {
       const result = await polish(text, controller.signal)
       if (controller.signal.aborted) return
@@ -90,7 +96,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
         editor.current?.focus()
         return
       }
-      setPreview({ start, end, result })
+      setPreview({ start, end, original: text, result })
     } catch (error) {
       if (controller.signal.aborted) return
       setPreview(undefined)
@@ -263,11 +269,23 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
         {book.warning && <p role="alert">{book.warning}</p>}
         {book.error && <p role="alert">{book.error} <button onClick={book.flush}>重试</button></p>}
 
-        {preview && <div className="notes-preview" role="status">{preview.result || '正在润色…'}</div>}
+        {preview && <div className="notes-preview" role="status">
+          {!preview.result ? '正在润色…' : diffSegments ? diffSegments.map((segment, index) => (
+            segment.type === 'ins' ? <ins key={index}>{segment.text}</ins>
+            : segment.type === 'del' ? <del key={index}>{segment.text}</del>
+            : <span key={index}>{segment.text}</span>
+          )) : preview.result}
+        </div>}
         {(deleting || preview) && <div className="notes-actions">
           {deleting ? <><strong>永久删除此条？</strong><span className="notes-gap" /><button onClick={reset}>取消</button>
             <button className="notes-danger" onClick={() => { if (book.remove()) reset() }}>确认删除</button></> : preview ? <>
-            <button onClick={reset}>取消</button><span className="notes-gap" />
+            <button onClick={reset}>取消</button>
+            {preview.result && (
+              <button type="button" className="notes-diff-toggle" aria-pressed={showDiff} onClick={() => setShowDiff(value => !value)}>
+                对比差异
+              </button>
+            )}
+            <span className="notes-gap" />
             <button disabled={!preview.result} onClick={() => accept(true)}>追加到末尾</button>
             <button className="notes-main" disabled={!preview.result} onClick={() => accept(false)}>替换原文</button>
           </> : null}

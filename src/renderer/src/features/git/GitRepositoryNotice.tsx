@@ -54,19 +54,12 @@ function RepositoryNotice({ operation, onRefresh, onDismiss, onOpenOutput }: {
   }
   if (state.phase === 'running' || state.phase === 'succeeded' && !state.actionError) return null
   const unsafe = state.failure?.executionDisposition !== 'not_started'
-  // A later lease inspection can observe another reader or writer. It is the
-  // current repository state, not evidence of why this command failed.
   const failureCode = state.failure?.errorCode
   const headline = state.phase === 'succeeded' ? `${state.label}已完成`
-    : failureCode === 'git-orphan' ? '上次 Git 操作已中断'
     : failureCode === 'git-busy' ? '仓库正在处理其他操作'
-    : failureCode === 'git-quarantined' ? 'Git 操作结束状态尚未确认'
     : `${state.label}未完成`
-  const description = state.phase === 'succeeded' ? '可以刷新查看仓库的最新状态。' : unsafe ? '这项操作可能已经产生修改。先检查文件和提交记录，再选择下一项操作。' : '本次操作尚未开始。'
-  const leaseStatus = state.recovered ? '当前状态：中断占用已恢复。'
-    : state.lease?.recoverable ? '当前状态：检测到可恢复的中断占用。'
-    : state.lease?.busy ? '当前状态：仓库正被其他操作占用。' : ''
-  const pendingText = state.pending === 'recover' ? '正在恢复…' : state.pending === 'retry' ? '正在重试…' : '正在核对…'
+  const description = state.phase === 'succeeded' ? '可以刷新查看仓库的最新状态。' : unsafe ? '这项操作可能已经产生修改。先检查文件和提交记录，再选择下一项操作。' : '本次操作尚未开始，可稍后重试。'
+  const pendingText = state.pending === 'retry' ? '正在重试…' : '正在执行…'
   const busy = Boolean(state.pending || refreshing)
   return (
     <section className="git-repository-notice" aria-label="Git 操作状态">
@@ -76,7 +69,6 @@ function RepositoryNotice({ operation, onRefresh, onDismiss, onOpenOutput }: {
           <strong>{headline}</strong>
           {state.failure?.error && state.phase === 'failed' && <div className="git-repository-notice__error"><ErrorText message={state.failure.error} fallback={gitNoticeFallback(state.failure.error)} /></div>}
           <p>{description}</p>
-          {leaseStatus && <p>{leaseStatus}</p>}
         </div>
         {onDismiss && (
           <button
@@ -95,8 +87,6 @@ function RepositoryNotice({ operation, onRefresh, onDismiss, onOpenOutput }: {
       {refreshError && <p className="git-repository-notice__error" role="alert">{refreshError}</p>}
       <div className="git-repository-notice__actions">
         {busy ? <span role="status"><Spinner size={12} />{refreshing ? '正在刷新…' : pendingText}</span> : <>
-          {state.phase === 'failed' && <button type="button" className="btn" onClick={() => void operation.inspect()}>重新核对</button>}
-          {state.phase === 'failed' && state.lease?.recoverable && <button type="button" className="btn" onClick={() => void operation.recover()}>恢复中断占用</button>}
           {state.retryAllowed && <button type="button" className="btn btn--primary" onClick={() => void operation.retry()}>重试原操作</button>}
           <button type="button" className="btn" onClick={() => void refresh()}>刷新仓库</button>
           {onOpenOutput && <button type="button" className="btn" onClick={onOpenOutput}>查看日志</button>}

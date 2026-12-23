@@ -86,7 +86,7 @@ export interface MentionInputHandle {
   /** 删除遗留的手工资源 token（兼容旧草稿），同时保留其它 @ 引用 chip */
   removeTextToken: (token: string) => void
   /** Removing a pending attachment explicitly removes all its inline occurrences. */
-  removeAttachmentReferences: (id: string) => void
+  removeAttachmentReferences: (id: string, options?: { resetHistory?: boolean }) => void
   /** 整体替换输入框文本（原 mention chip 全部丢弃，用于 AI 润色回填） */
   setText: (text: string) => void
   setDraft: (text: string, mentions: Mention[]) => void
@@ -345,6 +345,10 @@ interface MentionInputProps {
   /** 跨会话粘贴包含附件的结构化剪贴板片段时交给父组件克隆附件并回填；返回 true 表示已接管 */
   onPasteClipboard?: (snapshot: MentionClipboardSnapshot, insertion: MentionInsertion) => boolean
   onOpenMention?: (mention: Mention) => void
+  /** Called when a top-strip attachment card is dropped into the editor prose. */
+  onMoveAttachmentToInline?: (id: string) => void
+  /** Notifies the host while dragging an inline attachment chip so the top strip can accept a drop. */
+  onAttachmentChipDragChange?: (id: string | null) => void
   /**
    * @ 补全触发：光标前出现「@关键词」时回调关键词（可为空串），
    * 光标移开或关键词失效时回调 null。父组件据此弹出/关闭文件选择面板。
@@ -356,7 +360,7 @@ interface MentionInputProps {
 
 export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
   function MentionInput(
-    { value, mentions, disabled, placeholder, ariaLabel, className, baseClassName, includeMentionClass = true, attachmentReferences = [], attachmentRoot = null, attachmentSessionId, onChange, onSubmit, onPasteFiles, onPasteText, onPasteClipboard, onOpenMention, onMentionQuery, onSlashQuery },
+    { value, mentions, disabled, placeholder, ariaLabel, className, baseClassName, includeMentionClass = true, attachmentReferences = [], attachmentRoot = null, attachmentSessionId, onChange, onSubmit, onPasteFiles, onPasteText, onPasteClipboard, onOpenMention, onMoveAttachmentToInline, onAttachmentChipDragChange, onMentionQuery, onSlashQuery },
     ref
   ): JSX.Element {
     const boxRef = useRef<HTMLDivElement>(null)
@@ -377,6 +381,11 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     const pendingInsertionsRef = useRef(new Set<() => void>())
     const attachmentReferencesRef = useRef(attachmentReferences)
     attachmentReferencesRef.current = attachmentReferences
+    const onMoveAttachmentToInlineRef = useRef(onMoveAttachmentToInline)
+    onMoveAttachmentToInlineRef.current = onMoveAttachmentToInline
+    const onAttachmentChipDragChangeRef = useRef(onAttachmentChipDragChange)
+    onAttachmentChipDragChangeRef.current = onAttachmentChipDragChange
+    useEffect(() => () => { onAttachmentChipDragChangeRef.current?.(null) }, [])
     const disabledRef = useRef(disabled)
     disabledRef.current = disabled
     const instanceRef = useRef(crypto.randomUUID())
@@ -1105,7 +1114,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
       }
     }, [emitChange, closeCompletion])
 
-    const removeAttachmentReferences = useCallback((id: string): void => {
+    const removeAttachmentReferences = useCallback((id: string, options?: { resetHistory?: boolean }): void => {
       const reference = attachmentReferencesRef.current.find(item => item.id === id)
       let removed = false
       boxRef.current?.querySelectorAll<HTMLElement>('[data-mention-key]').forEach(chip => {
@@ -1117,9 +1126,11 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         removed = true
       })
       if (removed) emitChange()
-      // Even an already-deleted chip may still exist in undo history. Removing
-      // its resource ends that history so undo cannot revive a dangling ID.
-      editHistoryRef.current.reset()
+      if (options?.resetHistory !== false) {
+        // Even an already-deleted chip may still exist in undo history. Removing
+        // its resource ends that history so undo cannot revive a dangling ID.
+        editHistoryRef.current.reset()
+      }
     }, [emitChange])
 
     useImperativeHandle(
@@ -1485,9 +1496,17 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           const mention = mentionsRef.current.get(chip.dataset.mentionKey ?? '')
           if (!mention) { event.preventDefault(); return }
           collapseChipSelection(event.currentTarget, chip)
+          const attachmentReference = mention.source === 'file' && mention.origin === 'attachment' && mention.content === undefined
+            ? attachmentReferencesRef.current.find(item => referencesAttachment(mention, item))
+            : undefined
           event.dataTransfer.effectAllowed = 'move'
-          event.dataTransfer.setData(ATTACHMENT_CHIP_DRAG_TYPE, JSON.stringify({ owner: instanceRef.current, key: chip.dataset.mentionKey }))
+          event.dataTransfer.setData(ATTACHMENT_CHIP_DRAG_TYPE, JSON.stringify({
+            owner: instanceRef.current,
+            key: chip.dataset.mentionKey,
+            ...(attachmentReference ? { attachmentId: attachmentReference.id } : {})
+          }))
           event.dataTransfer.setData('text/plain', mention.displayText)
+          if (attachmentReference) onAttachmentChipDragChangeRef.current?.(attachmentReference.id)
           dragPreviewRef.current?.remove()
           dragPreviewRef.current = createMentionDragPreview(chip)
           event.dataTransfer.setDragImage(dragPreviewRef.current, 12, 12)
@@ -1496,6 +1515,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         onDragEnd={(event) => {
           clearDragFeedback()
           releasePointerChip()
+          onAttachmentChipDragChangeRef.current?.(null)
           localTextDragRef.current = false
           const chip = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-mention-key]') : null
           if (!chip || !event.currentTarget.contains(chip)) return
@@ -1512,7 +1532,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           const internal = event.dataTransfer.types.includes(ATTACHMENT_CHIP_DRAG_TYPE)
           if (!internal && !event.dataTransfer.types.includes(ATTACHMENT_DRAG_TYPE)) { hideDropCaret(); return }
           event.preventDefault(); event.stopPropagation()
-          event.dataTransfer.dropEffect = disabled || composingRef.current ? 'none' : internal ? 'move' : 'copy'
+          event.dataTransfer.dropEffect = disabled || composingRef.current ? 'none' : 'move'
           showDropCaret(event.clientX, event.clientY)
         }}
         onDragLeave={(event) => {
@@ -1539,12 +1559,15 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           if (disabled || composingRef.current || !box) return
           const { range } = mentionDropTarget(box, event.clientX, event.clientY)
           if (internal) {
+            onAttachmentChipDragChangeRef.current?.(null)
             const key = attachmentDragKey(event.dataTransfer.getData(ATTACHMENT_CHIP_DRAG_TYPE), instanceRef.current)
             const chip = key ? [...box.querySelectorAll<HTMLElement>('[data-mention-key]')].find(node => node.dataset.mentionKey === key) : undefined
             if (chip && key && mentionsRef.current.has(key)) moveMentionChip(chip, range)
           } else {
             const reference = attachmentDropReference(event.dataTransfer.getData(ATTACHMENT_DRAG_TYPE), attachmentReferencesRef.current)
-            if (reference) insertMentionAt(attachmentMention(reference), range, { preserveLineBreak: true })
+            if (reference && insertMentionAt(attachmentMention(reference), range, { preserveLineBreak: true })) {
+              onMoveAttachmentToInlineRef.current?.(reference.id)
+            }
           }
           closeCompletion()
         }}

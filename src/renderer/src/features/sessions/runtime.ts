@@ -76,7 +76,7 @@ import { resolveConversationReference } from '../conversation/conversation-refer
 import { appendSessionMentions, workspaceReferenceMentions } from '../conversation/reference-draft'
 import { buildSessionAgentMessage } from '../agents/agent-collaboration'
 import { attachPublishedSources, draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, mergeSessionAttachments, publishedAttachmentSources, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
-import { attachmentIdentity, reorderAttachments as orderAttachments } from '../conversation/shared/attachment-references'
+import { attachmentIdentity, moveAttachmentIntoStripOrder, reorderAttachments as orderAttachments, setAttachmentInlineState } from '../conversation/shared/attachment-references'
 import type { MentionClipboardAttachment } from '../conversation/shared/attachment-editor-transfer'
 import { activeQueueEntries, assertSessionNextTurnQueueIdle, queuedDraft, useSessionNextTurnQueue } from '../conversation/next-turn-queue'
 import type { SessionQueueDraft } from '@shared/session-next-turn-api'
@@ -3599,7 +3599,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     if (epoch !== getEngineSource() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId) return
     const current = getSessionState(source)
     const files = (activeId ? current.tasks.find(task => task.id === activeId)?.attachments ?? [] : current.homeAttachments)
-      .filter(file => !file.type.startsWith('image/') && !file.inlineReference)
+      .filter(file => !file.type.startsWith('image/') && file.inlineReference === undefined)
     if (!files.length) return
     const ids = new Set(files.filter(file => insert(file)).map(attachmentIdentity))
     if (!ids.size) return
@@ -3630,6 +3630,20 @@ export function useSessionController(options?: SessionControllerOptions) {
         ? { ...task, attachments: orderAttachments(task.attachments, ids) } : task) }
       : { ...previous, homeAttachments: orderAttachments(previous.homeAttachments, ids) })
   }, [source, activeId, epoch])
+  const setAttachmentInline = useCallback((id: string, inlineReference: boolean): void => {
+    if (epoch !== getEngineSource() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId) return
+    updateSessionState(source, previous => activeId
+      ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId
+        ? { ...task, attachments: setAttachmentInlineState(task.attachments, id, inlineReference) } : task) }
+      : { ...previous, homeAttachments: setAttachmentInlineState(previous.homeAttachments, id, inlineReference) })
+  }, [source, activeId, epoch, selectedView])
+  const moveAttachmentToStrip = useCallback((file: ChatAttachment, stripIds: readonly string[], target?: { id: string; after: boolean }): void => {
+    if (epoch !== getEngineSource() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId) return
+    updateSessionState(source, previous => activeId
+      ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId
+        ? { ...task, attachments: moveAttachmentIntoStripOrder(task.attachments, file, stripIds, target) } : task) }
+      : { ...previous, homeAttachments: moveAttachmentIntoStripOrder(previous.homeAttachments, file, stripIds, target) })
+  }, [source, activeId, epoch, selectedView])
   const addReference = useCallback(
     (artifact: SessionArtifact): void => {
       if (workspaceSelectionRef.current?.epoch === epoch || epoch !== getEngineSource()) return
@@ -3888,6 +3902,8 @@ export function useSessionController(options?: SessionControllerOptions) {
     addConversationReference,
     removeAttachment,
     reorderAttachments,
+    setAttachmentInline,
+    moveAttachmentToStrip,
     removeSource,
     addSourceReference,
     setModel,

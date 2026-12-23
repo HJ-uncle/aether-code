@@ -118,8 +118,6 @@ export type GitErrorCode =
   | 'merge-conflict'
   | 'clone-cancelled'
   | 'git-busy'
-  | 'git-orphan'
-  | 'git-quarantined'
   /** The selected workspace path no longer exists or is not a directory. */
   | 'workspace-unavailable'
   /** Git itself is not available on the selected execution host. */

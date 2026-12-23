@@ -33,7 +33,7 @@ export const PRODUCT_SURFACE_GROUPS = [
     files: [
       'frontend/src/renderer/src/features/terminal/terminal-preferences.ts',
       'frontend/src/renderer/src/core/git/git-pref.ts',
-      'engine/src/workspace/repository-platform.ts',
+      'engine/src/workspace/repository-lease.ts',
       'frontend/src/main/browser/local-file-content.ts',
       'frontend/src/shared/browser-api.ts',
       'frontend/src/renderer/src/features/browser/index.ts',

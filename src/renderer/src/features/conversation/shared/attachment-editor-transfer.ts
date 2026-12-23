@@ -156,3 +156,10 @@ export function remapCrossSessionClipboard(
   if (!mentions.length) return null
   return { text: text + draft.text.slice(cursor), mentions }
 }
+
+export function inlineAttachmentDragId(raw: string): string | null {
+  if (!raw) return null
+  let parsed: Record<string, unknown>
+  try { parsed = JSON.parse(raw) as Record<string, unknown> } catch { return null }
+  return typeof parsed.attachmentId === 'string' && parsed.attachmentId ? parsed.attachmentId : null
+}

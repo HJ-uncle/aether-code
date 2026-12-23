@@ -20,13 +20,12 @@ asarUnpack:
   - resources/icon.png
   - 'docs/plugin-api/dist/**'
   - 'out/main/**/*.ico'
-  - out/main/chunks/repository-supervisor.exe
   - out/main/queue-storage-worker.cjs
   - out/main/background-utility.cjs
 win:
   executableName: aether-code
   # Re-signing the hash-pinned desktop and engine native helpers would break their integrity checks.
-  signExts: ['!repository-supervisor.exe', '!command-supervisor.exe', '!aether-sandbox-runner.exe', '!aether-desktop-cua.exe']
+  signExts: ['!command-supervisor.exe', '!aether-sandbox-runner.exe', '!aether-desktop-cua.exe']
   extraResources:
     # electron-builder omits node_modules at the root of each file set; the engine's own dependencies must stay nested.
     - from: resources

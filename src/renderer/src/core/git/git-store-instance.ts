@@ -3,7 +3,6 @@ import { useSyncExternalStore } from 'react'
 import {
   captureCodeGitTarget,
   gitFailure,
-  GitRequestError,
   type GitTarget as TransportTarget
 } from './git-target'
 import type { ScopedGitClient } from './git-client'
@@ -602,43 +601,8 @@ export function createGitStore(options: GitStoreOptions = {}) {
     return run
   }
 
-  async function readStatus(target: GitTarget, capturedClient: ScopedGitClient) {
-    const orphan = (value: unknown): boolean => {
-      if (!value || typeof value !== 'object') return false
-      const result = value as GitResult
-      return (
-        result.errorCode === 'git-orphan' ||
-        (typeof result.error === 'string' &&
-          /Git operation left a verified orphan lease/i.test(result.error))
-      )
-    }
-    const recover = async () => {
-      assertGitTarget(target)
-      const run = async (client: ScopedGitClient) => {
-        // A late status error must never recover the newly selected repository.
-        // Native and session transports both verify the physical lease generation.
-        assertGitTarget(target)
-        const lease = await client.gitLeaseStatus()
-        assertGitTarget(target)
-        const generation = lease.lease?.generation
-        if (!lease.success || lease.lease?.busy !== true || lease.lease.recoverable !== true || typeof generation !== 'string' || !generation)
-          throw new Error('Git 存在可疑中断占用，请先重新核对仓库状态')
-        const recovered = await client.gitRecoverLease(generation)
-        assertGitTarget(target)
-        if (!recovered.success || recovered.lease?.busy !== false)
-          throw new Error(recovered.error || 'Git 中断占用尚未解除，请稍后重试')
-        return client.gitStatus()
-      }
-      return run(capturedClient)
-    }
-    try {
-      const result = await capturedClient.gitStatus()
-      return !result.success && orphan(result) ? recover() : result
-    } catch (error) {
-      if (!(error instanceof GitRequestError) || !orphan(error.failure))
-        throw error
-      return recover()
-    }
+  async function readStatus(_target: GitTarget, capturedClient: ScopedGitClient) {
+    return capturedClient.gitStatus()
   }
 
   async function doRefresh(target: GitTarget, background: boolean): Promise<void> {

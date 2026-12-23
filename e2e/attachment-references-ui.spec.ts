@@ -308,6 +308,7 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
+  if (request.method === 'POST' && path === '/api/v1/codegraph/activate') { response.end(JSON.stringify({ ok: true })); return }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   if (path === '/api/v1/mcp/servers') mcpReadCount++
   if (path === '/api/v1/skills') {
@@ -377,9 +378,15 @@ async function selectResource(mode: Mode, name: string): Promise<void> {
   await expect(picker).toHaveCount(0)
 }
 async function savedDraft(_mode: Mode): Promise<SavedDraft> {
-  return page.evaluate(({ key, sessionId }) => {
+  return page.evaluate(async ({ key, sessionId }) => {
     window.dispatchEvent(new Event('blur'))
-    const state = JSON.parse(localStorage.getItem(key) ?? '{}') as { tasks?: Array<SavedDraft & { id: string }> }
+    const bridge = (window as unknown as { aether?: { storage?: { isAvailable?: () => boolean; loadAll?: () => Promise<{ ok: boolean; entries: Record<string, unknown> }> } } }).aether?.storage
+    let state: { tasks?: Array<SavedDraft & { id: string }> } | undefined
+    if (bridge?.isAvailable?.() && bridge.loadAll) {
+      const loaded = await bridge.loadAll()
+      state = loaded.entries?.[key] as { tasks?: Array<SavedDraft & { id: string }> } | undefined
+    }
+    if (!state) state = JSON.parse(localStorage.getItem(key) ?? '{}') as { tasks?: Array<SavedDraft & { id: string }> }
     return state.tasks?.find(task => task.id === sessionId) ?? { mentions: [], attachments: [] }
   }, { key: storageKey, sessionId })
 }
@@ -389,8 +396,15 @@ async function seed(mode: Mode): Promise<void> {
     window.dispatchEvent(new Event('blur'))
     for (const name of Object.keys(localStorage).filter(name => ['aether:chatDrafts', 'aether:session-request:', 'aether:composer-resources:', 'aether:knowledge-bases:'].some(prefix => name.startsWith(prefix)))) localStorage.removeItem(name)
     localStorage.removeItem(canvas)
-    localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [], createdAt: Date.now(), updatedAt: Date.now(),
-      workspacePath: workspaceRoot, modelId: model, attachments: [], sources: [] }], activeTaskId: sessionId, homeDraft: '' }))
+    const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [], createdAt: Date.now(), updatedAt: Date.now(),
+      workspacePath: workspaceRoot, modelId: model, attachments: [], sources: [] }], activeTaskId: sessionId, homeDraft: '' }
+    const bridge = (window as unknown as { aether?: { storage?: { isAvailable?: () => boolean; set?: (k: string, v: unknown) => boolean; delete?: (k: string) => boolean; flush?: () => void } } }).aether?.storage
+    if (bridge?.isAvailable?.()) {
+      bridge.delete?.(canvas)
+      bridge.set?.(key, state)
+      bridge.flush?.()
+    }
+    localStorage.setItem(key, JSON.stringify(state))
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
   }, { key: storageKey, canvas: canvasKey, sessionId, title: titles.get(sessionId)!, model: imageBaseFixture ? editModel : model, workspaceRoot })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
@@ -1942,27 +1956,50 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     expect(new Set(originalIds).size).toBe(3)
     const [redId, blueId, textId] = originalIds
     const byId = (id: string): Locator => surface(mode).locator(`.attachment-strip__item[data-attachment-id="${id}"]`)
+    const composerSurface = composer(mode).locator('xpath=ancestor::*[contains(@class, "input-composer")][1]')
+    const dockPoint = async (): Promise<Point> => {
+      const bounds = await composerSurface.boundingBox()
+      if (!bounds) throw new Error('Missing composer surface')
+      return { x: bounds.x + bounds.width / 2, y: bounds.y - 24 }
+    }
     await expect(cards(mode).locator('.attach-chip__reference')).toHaveCount(0)
     await composer(mode).fill('开头 中段 结尾 ')
     await insertReference(mode, '图1'); await insertReference(mode, '图1', true)
-    await expect(chips(mode, redId)).toHaveCount(2); await expect(byId(redId).locator('.attach-chip__reference')).toHaveText('图1')
-    await page.mouse.move(0, 0)
-    await expect(byId(redId).locator('.attach-chip__image-btn')).toHaveCSS('opacity', '0.25')
-    await expect(byId(blueId).locator('.attach-chip__image-btn')).toHaveCSS('opacity', '1')
+    // Inline references leave the top strip instead of leaving a dimmed duplicate card.
+    await expect(chips(mode, redId)).toHaveCount(2)
+    await expect(byId(redId)).toHaveCount(0)
+    await expect(byId(blueId)).toHaveCount(1)
     await expectNoReferenceUnderline(chips(mode, redId).first())
-    await byId(redId).hover()
-    await expect(byId(redId).locator('.attach-chip__reference')).toHaveCSS('opacity', '0')
-    await page.mouse.move(0, 0)
-    await expect(byId(redId).locator('.attach-chip__reference')).toHaveCSS('opacity', '1')
+    // Dragging an inline image chip back onto the strip recalls every occurrence of that image and places it after blue.
+    await nativeDrag(chips(mode, redId).first().locator('.mention-chip__label'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + target.width - 3, y: target.y + 12 }
+    })
+    await expect(chips(mode, redId)).toHaveCount(0)
+    await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId, redId])
+    // Strip cards still reorder left/right directly.
     await nativeDrag(byId(redId).locator('.attach-chip__image-btn'), async () => {
-      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing second card')
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + 3, y: target.y + 12 }
+    })
+    await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([redId, blueId])
+    await nativeDrag(byId(redId).locator('.attach-chip__image-btn'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
       return { x: target.x + target.width - 3, y: target.y + 12 }
     })
     await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId, redId])
-    await expect(chips(mode, redId).locator('.mention-chip__label')).toHaveText(['图2', '图2'])
+    // Moving a strip card into prose removes it from the top strip without re-uploading.
     await nativeDrag(byId(blueId).locator('.attach-chip__image-btn'), () => textPoint(mode, '中段'))
     await expect(chips(mode, blueId)).toHaveCount(1); await expect.poll(() => beforeChip(chips(mode, blueId))).toBe('开头')
-    await expect(cards(mode)).toHaveCount(2); expect(uploads).toHaveLength(beforeUploads + 3)
+    await expect(byId(blueId)).toHaveCount(0)
+    await expect(byId(redId)).toHaveCount(1)
+    expect(uploads).toHaveLength(beforeUploads + 3)
+    // Move the last strip card into prose so the strip collapses completely, then verify prose reordering + undo/redo.
+    await nativeDrag(byId(redId).locator('.attach-chip__image-btn'), () => textPoint(mode, '结尾'))
+    await expect(cards(mode)).toHaveCount(0)
+    await insertReference(mode, '图2', true)
+    await expect(chips(mode, redId)).toHaveCount(2)
+    await expect(chips(mode, redId).locator('.mention-chip__label')).toHaveText(['图2', '图2'])
     await nativeDrag(chips(mode, redId).first().locator('.mention-chip__label'), () => textPoint(mode, '开头'))
     await expect.poll(() => chips(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([redId, blueId, redId])
     await composer(mode).focus(); await page.keyboard.press('Control+Z')
@@ -1971,30 +2008,55 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await expect.poll(() => chips(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([redId, blueId, redId])
     await nativeDrag(chips(mode, blueId).locator('.mention-chip__label'), () => textPoint(mode, '结尾'))
     await expect(chips(mode)).toHaveCount(3); await expect.poll(() => beforeChip(chips(mode, blueId))).toContain('中段')
-    // Delete removes the focused occurrence without removing its underlying
-    // attachment or other copies.
-    await chips(mode, blueId).focus(); await page.keyboard.press('Delete')
-    await expect(chips(mode, blueId)).toHaveCount(0); await expect(byId(blueId).locator('.attach-chip__reference')).toHaveCount(0)
+    // When the top strip is empty, dragging any inline chip up onto the floating dock returns all its occurrences to the strip.
+    await nativeDrag(chips(mode, blueId).locator('.mention-chip__label'), dockPoint)
+    await expect(chips(mode, blueId)).toHaveCount(0)
+    await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId])
+    // Non-image files also support dragging up onto the strip, sorting alongside images, persisting across reload, and dragging back into prose.
+    await insertReference(mode, '附件1')
+    await expect(chips(mode, textId)).toHaveCount(1)
+    await nativeDrag(chips(mode, textId).locator('.mention-chip__label'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + 3, y: target.y + 12 }
+    })
+    await expect(chips(mode, textId)).toHaveCount(0)
+    await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([textId, blueId])
+    await page.reload(); await expect(composer(mode)).toBeVisible()
+    await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([textId, blueId])
+    await nativeDrag(byId(textId).locator('.attach-chip__open'), () => textPoint(mode, '结尾'))
+    await expect(byId(textId)).toHaveCount(0)
+    await expect(chips(mode, textId)).toHaveCount(1)
+    // Delete removes the focused inline occurrence without popping a moved image back onto the strip.
     await chips(mode, redId).first().focus(); await page.keyboard.press('Delete')
-    await expect(chips(mode, redId)).toHaveCount(1); await expect(byId(redId).locator('.attach-chip__reference')).toHaveText('图2')
+    await expect(chips(mode, redId)).toHaveCount(1); await expect(byId(redId)).toHaveCount(0)
     await chips(mode, redId).focus(); await page.keyboard.press('Delete')
-    await expect(chips(mode)).toHaveCount(0); await expect(cards(mode).locator('.attach-chip__reference')).toHaveCount(0)
-    await insertReference(mode, '图2'); await insertReference(mode, '附件1')
+    await expect(chips(mode, redId)).toHaveCount(0); await expect(byId(redId)).toHaveCount(0)
+    await composer(mode).focus(); await page.keyboard.press('Control+Z')
+    await expect(chips(mode, redId)).toHaveCount(1)
+    // Return redId to strip after blueId, then re-insert redId via @ so saved order is [blueId, redId, textId] with blueId on strip and redId + textId inline.
+    await nativeDrag(chips(mode, redId).locator('.mention-chip__label'), async () => {
+      const target = await byId(blueId).boundingBox(); if (!target) throw new Error('Missing blue card')
+      return { x: target.x + target.width - 3, y: target.y + 12 }
+    })
+    await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId, redId])
+    await insertReference(mode, '图2')
     await expect(chips(mode)).toHaveCount(2)
     await expect(chips(mode, textId)).toHaveText('reference-notes.txt')
     await expect(byId(textId)).toHaveCount(0)
+    await expect(byId(redId)).toHaveCount(0)
+    await expect(byId(blueId)).toHaveCount(1)
     await expect.poll(async () => (await savedDraft(mode)).attachments?.length ?? 0).toBe(3)
     await expect.poll(async () => (await savedDraft(mode)).mentions.map(mention => [mention.attachmentId, mention.displayText]))
-      .toEqual([[redId, '图2'], [textId, 'reference-notes.txt']])
+      .toEqual([[textId, 'reference-notes.txt'], [redId, '图2']])
     const saved = await savedDraft(mode)
     const savedAttachments = saved.attachments ?? []
-    expect(savedAttachments.map(file => file.attachmentId)).toEqual([blueId, redId, textId])
-    expect(saved.mentions.map(mention => [mention.attachmentId, mention.displayText])).toEqual([[redId, '图2'], [textId, 'reference-notes.txt']])
+    expect(savedAttachments.map(file => file.attachmentId)).toEqual([textId, blueId, redId])
+    expect(saved.mentions.map(mention => [mention.attachmentId, mention.displayText])).toEqual([[textId, 'reference-notes.txt'], [redId, '图2']])
     sentThumbnailPath = savedAttachments.find(file => file.attachmentId === blueId)!.path
     const screenshot = info.outputPath(`${mode}-attachment-draft.png`); await page.mouse.move(0, 0); await page.screenshot({ path: screenshot, animations: 'disabled' })
     await info.attach(`${mode} 附件与正文标签`, { path: screenshot, contentType: 'image/png' })
     await page.reload(); await expect(composer(mode)).toBeVisible(); await expect(chips(mode)).toHaveCount(2)
-    await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId, redId])
+    await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId])
     expect(((await savedDraft(mode)).attachments ?? []).map(file => [file.path, file.attachmentId])).toEqual(savedAttachments.map(file => [file.path, file.attachmentId]))
     const thumbnailShape = (image: Element) => {
       const { width, height, borderRadius } = getComputedStyle(image)
@@ -2040,15 +2102,15 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     const request = chats[beforeChats]
     expect(request.sessionId).toBe(sessionId)
     expect(request.attachments).toEqual(savedAttachments.map((file, index) => expect.objectContaining({ name: file.path, type: file.type,
-      attachmentId: file.attachmentId, displayName: file.name, referenceLabel: ['图1', '图2', '附件1'][index] })))
+      attachmentId: file.attachmentId, displayName: file.name, referenceLabel: ['附件1', '图1', '图2'][index] })))
     const refs = parseMentionContent(String(request.message)).refs.filter(ref => ref.o === 'attachment')
     expect(refs.map(ref => [ref.a, ref.p, ref.d])).toEqual(saved.mentions.map(mention => [mention.attachmentId, mention.path, mention.displayText]))
     expect(String(request.message)).toContain('图2'); expect(String(request.message)).toContain('reference-notes.txt')
     await page.reload(); await expect(surface(mode)).toContainText('REFERENCES_SENT_OK')
     await expect(composer(mode)).toBeEmpty(); await expect(cards(mode)).toHaveCount(0)
     expect(uploads).toHaveLength(beforeUploads + 3)
-    // A single card must still drag into prose. Removing it clears every
-    // occurrence without deleting ordinary text or reviving a dangling undo.
+    // A single card moves into prose, returns via the floating dock with all copies recalled,
+    // and removing it on the strip clears it without deleting ordinary text or reviving undo.
     await composer(mode).locator('xpath=ancestor::*[contains(@class, "input-composer")][1]').locator('input[type="file"]').setInputFiles([
       { name: 'single-reference.png', mimeType: 'image/png', buffer: redPng }
     ])
@@ -2056,8 +2118,11 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await composer(mode).fill('保留正文 末尾 ')
     await nativeDrag(cards(mode).locator('.attach-chip__image-btn'), () => textPoint(mode, '末尾'))
     await expect(chips(mode)).toHaveCount(1)
+    await expect(cards(mode)).toHaveCount(0)
     await insertReference(mode, '图1')
     await expect(chips(mode)).toHaveCount(2)
+    await nativeDrag(chips(mode).first().locator('.mention-chip__label'), dockPoint)
+    await expect(chips(mode)).toHaveCount(0); await expect(cards(mode)).toHaveCount(1)
     await cards(mode).getByRole('button', { name: '移除附件 single-reference.png', exact: true }).click()
     await expect(chips(mode)).toHaveCount(0); await expect(cards(mode)).toHaveCount(0)
     await expect(composer(mode)).toContainText('保留正文')

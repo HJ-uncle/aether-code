@@ -54,7 +54,7 @@ import { parseConversationLink } from '@shared/conversation-link'
 import { resolveConversationReference } from '../conversation/conversation-reference'
 import { useImageConversation } from '../conversation/shared/image-conversation'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
-import { AttachmentStrip } from '../conversation/shared/AttachmentStrip'
+import { AttachmentStrip, AttachmentStripDock, type AttachmentStripDropTarget } from '../conversation/shared/AttachmentStrip'
 import { useUploadSend } from './upload-send'
 import { PendingUploadStrip, type PendingUploadItem } from '../conversation/shared/PendingUploadStrip'
 import { AttachmentRefPicker } from '../conversation/shared/AttachmentRefPicker'
@@ -259,9 +259,33 @@ function ComposerView({
   const imageEditBase = draftState.imageEditBase
   const baseReferences = imageEditBase ? currentAttachmentReferences.filter(reference => reference.file.attachmentId === imageEditBase.attachmentId) : []
   const baseReference = baseReferences.length === 1 && isImageReferenceMime(baseReferences[0].file.type) ? baseReferences[0] : undefined
-  const imageAttachmentReferences = currentAttachmentReferences.filter(reference => reference.file.type.startsWith('image/') &&
-    controller.attachments.some(file => (!file.inlineReference || reference === baseReference) && attachmentIdentity(file) === reference.id &&
-      file.path.replace(/\\/g, '/') === reference.file.path.replace(/\\/g, '/')))
+  const [draggingInlineAttachmentId, setDraggingInlineAttachmentId] = useState<string | null>(null)
+  const [draggingStripAttachmentId, setDraggingStripAttachmentId] = useState<string | null>(null)
+  const stripAttachmentReferences = currentAttachmentReferences.filter(reference =>
+    (reference.id === draggingStripAttachmentId || !draftState.mentions.some(mention => referencesAttachment(mention, reference))) &&
+    controller.attachments.some(file =>
+      (reference.id === draggingStripAttachmentId || (!file.inlineReference && (file.type.startsWith('image/') || file.inlineReference === false)) || reference === baseReference) &&
+      attachmentIdentity(file) === reference.id &&
+      file.path.replace(/\\/g, '/') === reference.file.path.replace(/\\/g, '/')
+    )
+  )
+  useEffect(() => {
+    if (!draggingInlineAttachmentId && !draggingStripAttachmentId) return
+    const clear = (): void => { setDraggingInlineAttachmentId(null); setDraggingStripAttachmentId(null) }
+    window.addEventListener('dragend', clear)
+    return () => { window.removeEventListener('dragend', clear) }
+  }, [draggingInlineAttachmentId, draggingStripAttachmentId])
+  const handleDropInlineAttachment = (id: string, target?: AttachmentStripDropTarget): void => {
+    const reference = currentAttachmentReferences.find(item => item.id === id)
+    const stripIds = stripAttachmentReferences.map(item => item.id)
+    setDraggingInlineAttachmentId(null)
+    if (!reference) return
+    // Defer detaching the dragged inline chip until after Chromium dispatches native dragend.
+    window.setTimeout(() => {
+      controller.moveAttachmentToStrip(reference.file, stripIds, target)
+      inputRef.current?.removeAttachmentReferences(reference.id, { resetHistory: false })
+    }, 0)
+  }
   const historicalImages = mentionQuery === null ? [] : historyImageReferences(currentAttachmentReferences, controller.sources, mentionQuery)
   const draftLiveRef = useRef(draft)
   const taskLiveRef = useRef(controller.activeTask?.id ?? 'home')
@@ -587,7 +611,7 @@ function ComposerView({
     }
     if (!['set', 'insert', 'composer.set', 'composer.insert'].includes(action)) throw new Error('输入框不支持此操作。')
     if (typeof args.text !== 'string') throw new Error('请提供 text 字符串。')
-    if (controller.workspaceSelectionBusy || sendingDraft) throw new Error('正在提交草稿，请稍后重试。')
+    if (controller.workspaceSelectionBusy || (!taskActive && sendingDraft) || queuingDraft) throw new Error('正在提交草稿，请稍后重试。')
     const next = preserveMentions(action.endsWith('insert') ? draftLiveRef.current + args.text : args.text, mentionsRef.current)
     if (!controller.editDraft(next.text, next.mentions)) throw new Error('草稿无法更新，原内容已保留。')
     inputRef.current?.setDraft(next.text, next.mentions)
@@ -612,11 +636,21 @@ function ComposerView({
       flushSessionDrafts(controller.draftSource)
     }
   }, [controller.activeTask?.id, controller.draftSource, home, releaseAddingFiles])
-  useLayoutEffect(() => registerNoteTarget(text => {
-    const input = inputRef.current
-    const box = composerRef.current?.querySelector<HTMLElement>('.work-chat__input[contenteditable="true"]')
-    if (!input || !box?.checkVisibility({ visibilityProperty: true }) || box.closest('[inert], [aria-hidden="true"]') ||
-      controller.workspaceSelectionBusy || sendingDraft || queuingDraft) return { ok: false }
+  useLayoutEffect(() => {
+    const isVisible = (): boolean => {
+      const box = composerRef.current?.querySelector<HTMLElement>('.work-chat__input[contenteditable="true"]')
+      return Boolean(box?.checkVisibility({ visibilityProperty: true }) && !box.closest('[inert], [aria-hidden="true"]'))
+    }
+    return registerNoteTarget(text => {
+      const input = inputRef.current
+      if (!input || !isVisible()) {
+        return { ok: false }
+      }
+    // sendingDraft stays true while controller.send awaits an active turn, even
+    // though the composer remains editable for follow-up/queued messages.
+    if (controller.workspaceSelectionBusy || (!taskActive && sendingDraft) || queuingDraft) {
+      return { ok: false, reason: '正在提交草稿或切换工作区，请稍候再插入。' }
+    }
 
     if (shouldAttachPastedText(text) && !imageMode) {
       if (directMediaMode) return { ok: false, reason: '直接媒体生成仅接受文字，不会添加引用或附件。' }
@@ -648,7 +682,7 @@ function ComposerView({
     const previous = draftLiveRef.current
     const next = previous && !previous.endsWith('\n') ? `${previous}\n${text}` : previous + text
     const mentions = mentionsRef.current
-    if (!controller.editDraft(next, mentions)) return { ok: false }
+    if (!controller.editDraft(next, mentions)) return { ok: false, reason: '当前草稿暂不可编辑，请稍候重试。' }
     uploadSend.cancel()
     draftRevisionRef.current++
     draftLiveRef.current = next
@@ -656,7 +690,10 @@ function ComposerView({
     input.setDraft(next, mentions)
     input.focus({ collapseToEnd: true })
     return { ok: true }
-  }))
+  }, {
+    getModelContext: () => isVisible() ? { modelId: controller.modelId, defaultModelId: controller.defaultModelId } : null
+  })
+  })
   const canWaitForUploads = controller.canWaitForUploads && !home && Boolean(controller.activeTask && !controller.activeTask.archived) &&
     !taskActive && !queueIntent && !imageMode && !directMediaMode && !imageEditBase && !mediaDraft &&
     !imageDraftIssue && !draftIssue && !mediaIssue && !resolvingReference && !controller.stopping &&
@@ -668,15 +705,15 @@ function ComposerView({
   ]), submit)
   useEffect(() => {
     // Inserting file labels would edit the captured draft. Keep receipts as attachments until dispatch.
-    if (uploadSend.waiting || sendingDraft || !inputRef.current || controller.workspaceSelectionBusy || directMediaMode) return
+    if (uploadSend.waiting || (!taskActive && sendingDraft) || !inputRef.current || controller.workspaceSelectionBusy || directMediaMode) return
     controller.inlinePendingFiles(file => {
       const reference = attachmentReferences([file])[0]
       return mentionsRef.current.some(mention => referencesAttachment(mention, reference)) ||
         inputRef.current?.insertMention(attachmentMention(reference)) === true
     })
-  }, [uploadSend.waiting, sendingDraft, controller.attachments, controller.inlinePendingFiles, controller.workspaceSelectionBusy, draftState, mentionRevision, directMediaMode])
+  }, [uploadSend.waiting, taskActive, sendingDraft, controller.attachments, controller.inlinePendingFiles, controller.workspaceSelectionBusy, draftState, mentionRevision, directMediaMode])
   useResourceMentions({ scope: JSON.stringify([controller.draftSource, controller.activeTask?.id ?? null]),
-    active: !directMediaMode && !controller.workspaceSelectionBusy && !controller.loading && !sendingDraft && !controller.launching &&
+    active: !directMediaMode && !controller.workspaceSelectionBusy && !controller.loading && !(!taskActive && sendingDraft) && !controller.launching &&
       !controller.pendingInitialStart && !controller.nextTurnQueue.saving && !rootFollowup.busy && (home || controller.historyReady),
     projectPath: controller.workspacePath ?? undefined, sessionId: controller.securitySessionId ?? undefined, bindings: controller.resources,
     consumedKnowledgeBases: controller.resources.knowledgeBaseMentionsConsumed,
@@ -814,14 +851,23 @@ function ComposerView({
             baseReference ? `本轮底图：${baseReference.label} · ${baseReference.file.name}` : INVALID_IMAGE_EDIT_BASE}</span>
           <button type="button" className="btn btn--sm" disabled={controller.workspaceSelectionBusy || controller.messageActionBusy} onClick={controller.clearImageEditBase}>解除底图</button>
         </div>}
-        {imageAttachmentReferences.length || pendingUploads.length ? (
+        {!stripAttachmentReferences.length && draggingInlineAttachmentId ? (
+          <AttachmentStripDock
+            acceptingInlineAttachmentId={draggingInlineAttachmentId}
+            onDropInlineAttachment={handleDropInlineAttachment}
+            disabled={controller.workspaceSelectionBusy || controller.messageActionBusy}
+          />
+        ) : null}
+        {stripAttachmentReferences.length || pendingUploads.length ? (
           <div className="work-attachments">
-            {imageAttachmentReferences.length ? (
+            {stripAttachmentReferences.length ? (
               <AttachmentStrip
                 sessionId={attachmentPreviewSessionId}
                 root={controller.workspacePath ?? null}
-                references={imageAttachmentReferences}
-                mentions={draftState.mentions}
+                references={stripAttachmentReferences}
+                acceptingInlineAttachmentId={draggingInlineAttachmentId}
+                onDragStateChange={setDraggingStripAttachmentId}
+                onDropInlineAttachment={handleDropInlineAttachment}
                 onPreview={(target: ChatAttachment, src: string | null) =>
                   references && !target.type.startsWith('image/') ? references.openMention({ source: 'file', origin: 'attachment', path: target.path, displayText: target.name }, undefined, target)
                     : setPreview({ file: target, src, scope: previewScope })
@@ -839,8 +885,8 @@ function ComposerView({
             ) : null}
           </div>
         ) : null}
-        {materialTarget && imageAttachmentReferences.some(({ file }) => file.material) && <div className="material-receipts" aria-label="本轮素材">
-          {imageAttachmentReferences.map(({ id, label, file }) => file.material && <span key={id}>{file.material.name} · v{file.material.version} · 预计{label}{file.material.view ? ` · ${file.material.view}` : ''}</span>)}
+        {materialTarget && currentAttachmentReferences.some(({ file }) => file.material) && <div className="material-receipts" aria-label="本轮素材">
+          {currentAttachmentReferences.map(({ id, label, file }) => file.material && <span key={id}>{file.material.name} · v{file.material.version} · 预计{label}{file.material.view ? ` · ${file.material.view}` : ''}</span>)}
         </div>}
         <ComposerInput
           ref={inputRef}
@@ -926,6 +972,8 @@ function ComposerView({
             return true
           }}
           onOpenMention={references?.openMention}
+          onMoveAttachmentToInline={id => controller.setAttachmentInline(id, true)}
+          onAttachmentChipDragChange={setDraggingInlineAttachmentId}
           onPasteText={(text, insertion) => {
             uploadSend.cancel()
             if (directMediaMode) {

@@ -1,340 +1,257 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
-import { randomUUID, createHash } from 'node:crypto'
-import { repositoryOwnerIdentity, openRepositoryProcessScope, auditRepositoryJob, type ProcessIdentity, type RepositoryProcessScope, type NativeAudit } from './repository-process.js'
-
-export interface RepositoryLeaseOwner {
-  schema: 3; protocol: 'windows-job-v1'; generation: string; acquiredAt: string; resource: string
-  owner: ProcessIdentity; supervisor?: ProcessIdentity; jobName: string
-  phase: 'reserved' | 'supervising' | 'quarantined'; diagnostic?: string
-  access?: 'read' | 'write'
-  bindingLease?: {file:string;generation:string;pid:number;root:string;epoch:string}
-}
-export interface RepositoryLeaseState { busy: boolean; recoverable: boolean; reason?: string; generation?: string; owner?: RepositoryLeaseOwner; native?: NativeAudit }
-export interface RepositoryLease { readonly owner: RepositoryLeaseOwner; assertOwned(): void; update(patch: Pick<RepositoryLeaseOwner,'phase'> & Partial<Pick<RepositoryLeaseOwner,'supervisor'|'diagnostic'>>): void; release(): void }
+import { createHash, randomUUID } from 'node:crypto'
+import { createRepositoryProcessScope, isPidAlive, type RepositoryProcessScope } from './repository-process'
 
 export type RepositoryExecutionDisposition = 'not_started' | 'may_have_effects'
-/** Only an admission refusal certifies replay safety. Native closure and lease
- * recovery certify that writers stopped, never that their changes rolled back. */
-export function repositoryFailureMetadata(error: unknown): { executionDisposition: RepositoryExecutionDisposition; errorCode?: 'git-busy' | 'git-orphan' | 'git-quarantined' } {
-  const value=error as {executionDisposition?:unknown;code?:unknown;errorCode?:unknown} | null
-  return {executionDisposition:value?.executionDisposition==='not_started'?'not_started':'may_have_effects',
-    ...(value?.code==='GIT_REPOSITORY_BUSY'?{errorCode:value.errorCode==='git-orphan'?'git-orphan' as const:'git-busy' as const}:
-      value?.code==='GIT_REPOSITORY_QUARANTINED'?{errorCode:'git-quarantined' as const}:{})}
+export type RepositoryAccess = 'read' | 'write'
+
+export interface RepositoryLeaseOwner {
+  pid: number
+  generation: string
+  acquiredAt: string
+  resource: string
+  op?: string
 }
 
-async function fileExistsAsync(file: string): Promise<boolean> {
-  try { await fsp.access(file); return true } catch { return false }
+export interface RepositoryLeaseState {
+  busy: boolean
+  recoverable: boolean
+  generation?: string
+  owner?: RepositoryLeaseOwner
+  reason?: string
 }
 
-function parseNativeClosure(owner: RepositoryLeaseOwner, raw: string): unknown {
-  const value: unknown=JSON.parse(raw)
-  if(!value || typeof value!=='object')throw new Error('Native closure receipt is invalid')
-  const receipt=value as {protocol?:string;jobName?:string;ownerPid?:number;ownerBirth?:string;supervisorPid?:number;supervisorBirth?:string;activeProcesses?:number}
-  if(receipt.protocol!==owner.protocol || receipt.jobName!==owner.jobName || receipt.ownerPid!==owner.owner.pid || receipt.ownerBirth!==owner.owner.birth ||
-    !owner.supervisor || receipt.supervisorPid!==owner.supervisor.pid || receipt.supervisorBirth!==owner.supervisor.birth || receipt.activeProcesses!==0)throw new Error('Native closure identity does not match this lease')
-  return value
+export interface RepositoryLease {
+  owner: Readonly<RepositoryLeaseOwner>
+  assertOwned(): void
+  release(): void
 }
 
-async function nativeClosureAsync(owner: RepositoryLeaseOwner): Promise<unknown> {
-  const file=`${owner.resource}.native-close-${owner.generation}.json`
-  const stat=await fsp.lstat(file)
-  if(stat.isSymbolicLink() || stat.size>16*1024)throw new Error('Native closure receipt is untrusted')
-  return parseNativeClosure(owner, await fsp.readFile(file,'utf8'))
-}
+// Store cross-process write locks in OS temp dir (shared key with ai-agent-engine)
+// so user `.git/` directories stay completely clean.
+const LOCK_DIR = path.join(os.tmpdir(), 'aether-git-locks')
+const localHeld = new Map<string, RepositoryLeaseOwner>()
+const localWaiters = new Map<string, Set<() => void>>()
 
-function parseOwner(raw: string, resourceFile: string): RepositoryLeaseOwner {
-  const value: unknown=JSON.parse(raw)
-  if(!value || typeof value!=='object') throw new Error('Repository lease metadata is untrusted')
-  const item=value as Partial<RepositoryLeaseOwner>
-  if(item.schema!==3 || item.protocol!=='windows-job-v1' || typeof item.generation!=='string' || !/^[0-9a-f-]{36}$/i.test(item.generation) ||
-     item.jobName!==`Local\\AetherGit-${item.generation}` || typeof item.resource!=='string' || !path.isAbsolute(item.resource) ||
-     !item.owner || !Number.isSafeInteger(item.owner.pid) || item.owner.pid<=0 || !/^\d{15,20}$/.test(item.owner.birth) ||
-     !['reserved','supervising','quarantined'].includes(item.phase??'') || typeof item.acquiredAt!=='string') throw new Error('Repository lease is legacy or unverifiable; verified migration is required')
-  if(item.supervisor && (!Number.isSafeInteger(item.supervisor.pid) || item.supervisor.pid<=0 || !/^\d{15,20}$/.test(item.supervisor.birth))) throw new Error('Repository supervisor identity is untrusted')
-  if(path.resolve(item.resource)!==path.resolve(resourceFile)) throw new Error('Repository lease resource identity does not match')
-  return item as RepositoryLeaseOwner
-}
-
-function readOwner(file: string, resourceFile=file): RepositoryLeaseOwner | undefined {
-  try {
-    const stat=fs.lstatSync(file)
-    if(stat.isSymbolicLink() || stat.size>16*1024) throw new Error('Repository lease metadata is untrusted')
-    return parseOwner(fs.readFileSync(file,'utf8'), resourceFile)
-  } catch(error) {if((error as NodeJS.ErrnoException).code==='ENOENT') return undefined;throw error}
-}
-
-async function readOwnerAsync(file: string, resourceFile=file): Promise<RepositoryLeaseOwner | undefined> {
-  try {
-    const stat=await fsp.lstat(file)
-    if(stat.isSymbolicLink() || stat.size>16*1024) throw new Error('Repository lease metadata is untrusted')
-    return parseOwner(await fsp.readFile(file,'utf8'), resourceFile)
-  } catch(error) {if((error as NodeJS.ErrnoException).code==='ENOENT') return undefined;throw error}
-}
-export async function recoveredRepositoryOwner(file: string, generation: string): Promise<RepositoryLeaseOwner> {
-  if(!/^[0-9a-f-]{36}$/i.test(generation))throw new Error('Recovery requires the current lease generation')
-  const owner=await readOwnerAsync(`${file}.recovered-${generation}.json`,file)
-  if(!owner || owner.generation!==generation || !(await auditRepositoryJob(owner.jobName,owner.owner,owner.supervisor)).verified)throw new Error('Archived Git recovery is unverified')
-  if(owner.supervisor)await nativeClosureAsync(owner)
-  return owner
-}
-export async function repositoryLeaseStatus(file: string): Promise<RepositoryLeaseState> {
-  let owner: RepositoryLeaseOwner | undefined
-  try {owner=await readOwnerAsync(file)} catch(error) {return{busy:true,recoverable:false,reason:error instanceof Error?error.message:String(error)}}
-  if(!owner) return{busy:false,recoverable:false}
-  try {
-    const native=await auditRepositoryJob(owner.jobName,owner.owner,owner.supervisor)
-    const verified=native.verified && (owner.phase==='reserved' && !owner.supervisor || !!(await nativeClosureAsync(owner)))
-    return{busy:true,recoverable:verified,generation:owner.generation,owner,native,reason:verified?'Original owner and supervisor have ended; native closure recorded zero members and the named job no longer exists.':'The original operation is still running or its process group has not been verified closed.'}
-  } catch(error) {return{busy:true,recoverable:false,generation:owner.generation,owner,reason:error instanceof Error?error.message:String(error)}}
-}
-async function busy(file: string): Promise<Error> {
-  const state=await repositoryLeaseStatus(file)
-  const error=new Error(state.recoverable?'Git operation left a verified orphan lease. Recover the interrupted operation, then retry.':`Git repository is busy. Retry after the current operation ends. ${state.reason??''}`)
-  Object.assign(error,{code:'GIT_REPOSITORY_BUSY',errorCode:state.recoverable?'git-orphan':'git-busy',executionDisposition:'not_started',leaseFile:file,leaseState:state})
-  return error
-}
-export async function rejectBusyRepositoryLease(file:string):Promise<never> {throw await busy(file)}
-
-/** Clone has no .git common directory yet. Its destination reservation is
- * outside the empty target, and remains visible until native audit and any
- * owned partial-directory cleanup finish. Ordinary operations retry/re-resolve
- * after that reservation ends rather than adopting its temporary lock path. */
-export function cloneDestinationLock(target:string):string {
-  const parent=fs.realpathSync(path.dirname(target))
-  const canonical=path.join(parent,path.basename(target))
-  const key=createHash('sha256').update(process.platform==='win32'?canonical.toLowerCase():canonical).digest('hex')
-  return path.join(parent,'.ae','git-clones',`${key}.lock`)
-}
-export function activeCloneRepositoryLease(cwd:string):string|undefined {
-  let current=fs.realpathSync(cwd)
-  for(;;) {
-    const file=cloneDestinationLock(current)
-    if(fs.existsSync(file))return file
-    const parent=path.dirname(current);if(parent===current)break;current=parent
-  }
-  return undefined
-}
-export function prepareCloneDestinationLock(target:string):string {
-  const file=cloneDestinationLock(target)
-  for(const directory of [path.dirname(path.dirname(file)),path.dirname(file)]) {
-    try{const stat=fs.lstatSync(directory);if(stat.isSymbolicLink() || !stat.isDirectory())throw new Error('Clone reservation directory is not a physical owned directory')}
-    catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;fs.mkdirSync(directory)}
-  }
-  return file
-}
-interface SharedReadLeaseEntry {
-  baseLease: RepositoryLease
-  readers: number
-  releasing: boolean
-}
-
-const inProcessReadLeases = new Map<string, SharedReadLeaseEntry>()
-const inProcessReadPending = new Map<string, Promise<SharedReadLeaseEntry>>()
-
-function leaseMapKey(file: string): string {
-  const resolved = path.resolve(file)
+function normalizeLockKey(target: string): string {
+  const resolved = path.resolve(target)
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-function createSharedReaderHandle(key: string, entry: SharedReadLeaseEntry): RepositoryLease {
+export function repositoryLockPath(canonicalKey: string, prefix = 'repo'): string {
+  const digest = createHash('sha256').update(normalizeLockKey(canonicalKey)).digest('hex')
+  return path.join(LOCK_DIR, `${prefix}-${digest}.lock`)
+}
+
+export function repositoryFailureMetadata(error: unknown): {
+  executionDisposition: RepositoryExecutionDisposition
+  errorCode?: 'git-busy'
+} {
+  const value = error as { executionDisposition?: unknown; code?: unknown } | null
+  return {
+    executionDisposition: value?.executionDisposition === 'not_started' ? 'not_started' : 'may_have_effects',
+    ...(value?.code === 'GIT_REPOSITORY_BUSY' ? { errorCode: 'git-busy' as const } : {})
+  }
+}
+
+export function cloneDestinationLock(target: string): string {
+  const parent = path.dirname(path.resolve(target))
+  const canonicalParent = fs.existsSync(parent) ? fs.realpathSync(parent) : parent
+  return repositoryLockPath(path.join(canonicalParent, path.basename(target)), 'clone')
+}
+
+export function prepareCloneDestinationLock(target: string): string {
+  fs.mkdirSync(LOCK_DIR, { recursive: true })
+  return cloneDestinationLock(target)
+}
+
+export async function activeCloneRepositoryLease(directory: string): Promise<string | undefined> {
+  const lock = cloneDestinationLock(directory)
+  return (await repositoryLeaseStatus(lock)).busy ? lock : undefined
+}
+
+export async function physicalRepositoryLock(directory: string, prepareInit = false): Promise<string> {
+  const canonical = await fsp.realpath(path.resolve(directory))
+  let current = canonical
+  for (;;) {
+    const marker = path.join(current, '.git')
+    try {
+      const stat = await fsp.lstat(marker)
+      if (stat.isDirectory()) return repositoryLockPath(await fsp.realpath(marker))
+      if (stat.isFile()) {
+        const match = /^gitdir:\s*(.+)$/im.exec(await fsp.readFile(marker, 'utf8'))
+        if (!match) throw new Error('Invalid .git pointer file')
+        const gitDir = await fsp.realpath(path.resolve(current, match[1].trim()))
+        const commonFile = path.join(gitDir, 'commondir')
+        let commonDir = gitDir
+        try {
+          const commonRel = (await fsp.readFile(commonFile, 'utf8')).trim()
+          if (commonRel) commonDir = await fsp.realpath(path.resolve(gitDir, commonRel))
+        } catch { /* Standard repository without commondir pointer. */ }
+        return repositoryLockPath(commonDir)
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    const parent = path.dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  if (prepareInit) return repositoryLockPath(path.join(canonical, '.git'))
+  return repositoryLockPath(canonical, 'workspace')
+}
+
+function readOwner(file: string): RepositoryLeaseOwner | undefined {
+  try {
+    const stat = fs.lstatSync(file)
+    if (stat.isSymbolicLink() || stat.size > 16 * 1024) return undefined
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<RepositoryLeaseOwner>
+    if (!parsed || typeof parsed !== 'object' || !Number.isSafeInteger(parsed.pid) || parsed.pid! <= 0 || typeof parsed.generation !== 'string') {
+      return undefined
+    }
+    return parsed as RepositoryLeaseOwner
+  } catch {
+    return undefined
+  }
+}
+
+function tryCleanStaleLock(file: string): boolean {
+  const owner = readOwner(file)
+  if (owner) {
+    if (isPidAlive(owner.pid)) return false
+    try { fs.unlinkSync(file) } catch { /* Another process already cleaned it. */ }
+    return true
+  }
+  try {
+    const stat = fs.lstatSync(file)
+    if (Date.now() - stat.mtimeMs > 1_000) {
+      fs.unlinkSync(file)
+      return true
+    }
+  } catch { /* Already gone. */ }
+  return false
+}
+
+export async function repositoryLeaseStatus(file: string): Promise<RepositoryLeaseState> {
+  const owner = readOwner(file)
+  if (!owner) {
+    tryCleanStaleLock(file)
+    return { busy: false, recoverable: false }
+  }
+  if (!isPidAlive(owner.pid)) {
+    tryCleanStaleLock(file)
+    return { busy: false, recoverable: false }
+  }
+  const detail = owner.op ? `仓库正在执行 ${owner.op}` : `仓库正被其他 Git 操作占用 (pid=${owner.pid})`
+  return { busy: true, recoverable: false, generation: owner.generation, owner, reason: detail }
+}
+
+export async function recoverRepositoryLease(file: string, _expectedGeneration?: string): Promise<RepositoryLeaseState> {
+  return repositoryLeaseStatus(file)
+}
+
+function createBusyError(file: string, state: RepositoryLeaseState): Error {
+  const error = new Error(state.reason ? `Git repository is busy: ${state.reason}` : 'Git repository is busy. Retry after the current operation ends.')
+  Object.assign(error, {
+    code: 'GIT_REPOSITORY_BUSY',
+    errorCode: 'git-busy',
+    executionDisposition: 'not_started',
+    leaseFile: file,
+    leaseState: state
+  })
+  return error
+}
+
+function waitForRelease(file: string, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const set = localWaiters.get(file) ?? new Set<() => void>()
+    const wake = () => {
+      clearTimeout(timer)
+      set.delete(wake)
+      if (!set.size) localWaiters.delete(file)
+      resolve()
+    }
+    const timer = setTimeout(wake, ms)
+    set.add(wake)
+    localWaiters.set(file, set)
+  })
+}
+
+export async function acquireRepositoryLease(file: string, waitMs = 0, op?: string): Promise<RepositoryLease> {
+  await fsp.mkdir(path.dirname(file), { recursive: true })
+  const deadline = Date.now() + Math.max(0, Math.min(waitMs, 30_000))
   const generation = randomUUID()
-  const readerOwner: RepositoryLeaseOwner = {
-    ...entry.baseLease.owner,
+  const owner: RepositoryLeaseOwner = Object.freeze({
+    pid: process.pid,
     generation,
     acquiredAt: new Date().toISOString(),
-    jobName: `Local\\AetherGit-${generation}`,
-    phase: 'reserved',
-    supervisor: undefined,
-    diagnostic: undefined,
-    access: 'read'
-  }
-  let released = false
-  const assertOwned = (): void => {
-    if (released) throw new Error('Repository lease generation changed; operation rejected')
-    entry.baseLease.assertOwned()
-  }
-  return {
-    owner: readerOwner,
-    assertOwned,
-    update(patch) {
-      assertOwned()
-      Object.assign(readerOwner, patch)
-      if (patch.phase === 'quarantined') {
-        if (inProcessReadLeases.get(key) === entry) inProcessReadLeases.delete(key)
-        entry.baseLease.update(patch)
-      }
-    },
-    release() {
-      if (released) return
-      released = true
-      entry.readers -= 1
-      if (entry.readers <= 0 && !entry.releasing) {
-        entry.releasing = true
-        if (inProcessReadLeases.get(key) === entry) inProcessReadLeases.delete(key)
-        entry.baseLease.release()
-      }
-    }
-  }
-}
+    resource: path.resolve(file),
+    ...(op ? { op } : {})
+  })
 
-async function acquirePhysicalRepositoryLease(file: string, waitMs=0, bindingLease?: RepositoryLeaseOwner['bindingLease'], access: 'read' | 'write' = 'write'): Promise<RepositoryLease> {
-  const deadline=Date.now()+Math.max(0,Math.min(waitMs,30_000))
-  const readerDeadline=Date.now()+30_000
-  let nextOrphanAudit=0
-  for(;;) {
-    if(await fileExistsAsync(file+'.recovery.lock')) {if(Date.now()>=deadline)throw new Error('Git recovery is in progress; retry after it completes');await new Promise(resolve=>setTimeout(resolve,25));continue}
-    const owner: RepositoryLeaseOwner={schema:3,protocol:'windows-job-v1',generation:randomUUID(),acquiredAt:new Date().toISOString(),resource:path.resolve(file),owner:{...(await repositoryOwnerIdentity())},jobName:'',phase:'reserved',access,...(bindingLease?{bindingLease}:{})}
-    owner.jobName=`Local\\AetherGit-${owner.generation}`
-    await fsp.mkdir(path.dirname(file),{recursive:true})
-    let handle: fsp.FileHandle
-    try {handle=await fsp.open(file,'wx',0o600)} catch(error) {
-      if((error as NodeJS.ErrnoException).code!=='EEXIST') throw error
-      // A background status/branch refresh must not make an explicit stage
-      // fail. Waiting behind a reader cannot replay a preceding write. Unknown
-      // or write leases remain fail-fast, including a writer replacing a read.
-      const holder=await readOwnerAsync(file)
-      if(!holder)continue
-      const waitingForReader=access==='write' && holder.access==='read' && holder.phase!=='quarantined'
-      const until=waitingForReader?readerDeadline:deadline
-      const now=Date.now()
-      if(now>=until)throw await busy(file)
-      if(now>=nextOrphanAudit) {
-        nextOrphanAudit=now+250
-        if((await repositoryLeaseStatus(file)).recoverable)throw await busy(file)
-      }
-      await new Promise(resolve=>setTimeout(resolve,Math.min(25,until-Date.now())));continue
-    }
-    try {await handle.writeFile(JSON.stringify(owner)+'\n');await handle.sync()} finally {await handle.close()}
-    if(await fileExistsAsync(file+'.recovery.lock')) {if((await readOwnerAsync(file))?.generation===owner.generation)await fsp.unlink(file).catch(()=>{});if(Date.now()>=deadline)throw new Error('Git recovery is in progress; retry after it completes');continue}
-    let released=false
-    const assertOwned=()=>{if(released || readOwner(file)?.generation!==owner.generation) throw new Error('Repository lease generation changed; operation rejected')}
-    return {owner,assertOwned,update(patch) {
-      assertOwned(); const next={...owner,...patch};const temporary=`${file}.${owner.generation}.tmp`
-      fs.writeFileSync(temporary,JSON.stringify(next)+'\n',{flag:'wx',mode:0o600})
-      try {const descriptor=fs.openSync(temporary,'r+');try{fs.fsyncSync(descriptor)}finally{fs.closeSync(descriptor)};assertOwned();fs.renameSync(temporary,file);Object.assign(owner,patch)}
-      catch(error){fs.rmSync(temporary,{force:true});throw error}
-    },release(){if(released)return;assertOwned();fs.unlinkSync(file);released=true}}
-  }
-}
-
-export async function acquireRepositoryLease(file: string, waitMs=0, bindingLease?: RepositoryLeaseOwner['bindingLease'], access: 'read' | 'write' = 'write'): Promise<RepositoryLease> {
-  if (access === 'read') {
-    const key = leaseMapKey(file)
-    for (;;) {
-      const existing = inProcessReadLeases.get(key)
-      if (existing && !existing.releasing) {
-        try {
-          existing.baseLease.assertOwned()
-          existing.readers += 1
-          return createSharedReaderHandle(key, existing)
-        } catch {
-          if (inProcessReadLeases.get(key) === existing) inProcessReadLeases.delete(key)
-        }
-      }
-      const pending = inProcessReadPending.get(key)
-      if (pending) {
-        try {
-          const entry = await pending
-          if (!entry.releasing && inProcessReadLeases.get(key) === entry) {
-            entry.baseLease.assertOwned()
-            entry.readers += 1
-            return createSharedReaderHandle(key, entry)
-          }
-        } catch {
-          // Fall through and let this caller attempt acquisition or surface the error.
-        }
-        continue
-      }
-      const creation = acquirePhysicalRepositoryLease(file, waitMs, bindingLease, 'read').then((baseLease) => {
-        const entry: SharedReadLeaseEntry = { baseLease, readers: 1, releasing: false }
-        inProcessReadLeases.set(key, entry)
-        return entry
-      })
-      inProcessReadPending.set(key, creation)
+  for (;;) {
+    try {
+      const fd = fs.openSync(file, 'wx', 0o600)
       try {
-        const entry = await creation
-        return createSharedReaderHandle(key, entry)
+        fs.writeFileSync(fd, JSON.stringify(owner) + '\n', 'utf8')
       } finally {
-        if (inProcessReadPending.get(key) === creation) inProcessReadPending.delete(key)
+        fs.closeSync(fd)
       }
+      localHeld.set(file, owner)
+      let released = false
+      const assertOwned = (): void => {
+        if (released || localHeld.get(file)?.generation !== generation) {
+          throw new Error('Git repository lock ownership changed')
+        }
+      }
+      const release = (): void => {
+        if (released) return
+        released = true
+        if (localHeld.get(file)?.generation === generation) localHeld.delete(file)
+        try {
+          if (readOwner(file)?.generation === generation) fs.unlinkSync(file)
+        } catch { /* Already cleaned up. */ }
+        localWaiters.get(file)?.forEach(wake => wake())
+      }
+      return { owner, assertOwned, release }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (tryCleanStaleLock(file)) continue
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) throw createBusyError(file, await repositoryLeaseStatus(file))
+      await waitForRelease(file, Math.min(50, remaining))
     }
   }
-  return acquirePhysicalRepositoryLease(file, waitMs, bindingLease, access)
 }
 
-/** Recovery is explicit and fenced by generation. PID absence alone cannot
- * prove a detached hook stopped: the OS must also report the named job absent. */
-export async function recoverRepositoryLease(file: string, expectedGeneration: string): Promise<RepositoryLeaseState> {
-  if(!/^[0-9a-f-]{36}$/i.test(expectedGeneration)) throw new Error('Recovery requires the current lease generation')
-  const recoveryFile=file+'.recovery.lock';let handle: fsp.FileHandle
-  try {handle=await fsp.open(recoveryFile,'wx',0o600)} catch(error) {if((error as NodeJS.ErrnoException).code==='EEXIST')throw new Error('Git recovery is already running');throw error}
-  try {
-    await handle.writeFile(JSON.stringify({pid:process.pid,generation:expectedGeneration})+'\n');await handle.sync()
-    const state=await repositoryLeaseStatus(file)
-    if(!state.busy || state.generation!==expectedGeneration || !state.owner || !state.recoverable || !state.native?.verified) throw new Error(`Git lease recovery was refused: ${state.reason??'generation changed'}`)
-    // Recheck immediately before moving evidence: a newly acquired lease is
-    // never removed on the strength of a previous owner's audit.
-    const current=await readOwnerAsync(file)
-    if(current?.generation!==expectedGeneration || !(await auditRepositoryJob(current.jobName,current.owner,current.supervisor)).verified) throw new Error('Git lease recovery identity changed')
-    const archive=`${file}.recovered-${expectedGeneration}.json`
-    if(await fileExistsAsync(archive))throw new Error('Recovery archive already exists')
-    await fsp.rename(file,archive)
-    await fsp.writeFile(archive+'.audit.json',JSON.stringify({recoveredAt:new Date().toISOString(),state},null,2)+'\n',{flag:'wx',mode:0o600})
-    return{busy:false,recoverable:false}
-  } finally {await handle.close();await fsp.unlink(recoveryFile).catch(()=>{})}
-}
+/** Run a Git operation with lightweight write serialization.
+ * Read-only operations bypass the lock completely and run directly. */
+export async function withRepositoryLease<T>(
+  file: string,
+  action: (scope: RepositoryProcessScope, assertOwned: () => void) => Promise<T>,
+  waitMs = 0,
+  _bindingLease?: unknown,
+  access: RepositoryAccess = 'write',
+  op?: string
+): Promise<T> {
+  if (access === 'read') {
+    const scope = createRepositoryProcessScope()
+    try {
+      return await action(scope, () => {})
+    } finally {
+      await scope.close()
+    }
+  }
 
-export async function withRepositoryLease<T>(file: string, action: (scope: RepositoryProcessScope, assertOwned:()=>void)=>Promise<T>, waitMs=0, bindingLease?: RepositoryLeaseOwner['bindingLease'], access: 'read' | 'write' = 'write'): Promise<T> {
-  const lease=await acquireRepositoryLease(file,waitMs,bindingLease,access)
-  let scope: RepositoryProcessScope | undefined, result: T | undefined, failure: unknown
+  const lease = await acquireRepositoryLease(file, waitMs, op)
+  const scope = createRepositoryProcessScope()
   try {
-    scope=await openRepositoryProcessScope(lease.owner.jobName,`${file}.native-close-${lease.owner.generation}.json`,supervisor=>lease.update({phase:'supervising',supervisor}))
-    const containedScope=scope
-    const leasedScope:RepositoryProcessScope={...scope,run(file,args,options){
-      const beforeDispatch=options.beforeDispatch
-      return containedScope.run(file,args,{...options,beforeDispatch:()=>{lease.assertOwned();beforeDispatch?.()}})
-    }}
-    lease.assertOwned();result=await action(leasedScope,lease.assertOwned)
-  } catch(error) {failure=error}
-  let cleanupFailure: unknown
-  try {
-    if(scope) await scope.close()
-    const proof=await auditRepositoryJob(lease.owner.jobName,lease.owner.owner,lease.owner.supervisor)
-    if(proof.jobExists || proof.supervisorAlive || !proof.empty) throw new Error('Git process scope cleanup is unconfirmed')
-    const closure=lease.owner.supervisor?await nativeClosureAsync(lease.owner):undefined
-    await fsp.writeFile(file+'.last-audit.json',JSON.stringify({generation:lease.owner.generation,finishedAt:new Date().toISOString(),scopeAudits:scope?.audits??[],proof,closure,failure:failure instanceof Error?failure.message:failure?String(failure):undefined},null,2)+'\n',{mode:0o600})
+    return await action(scope, lease.assertOwned)
+  } finally {
+    await scope.close()
     lease.release()
-    if(closure)try{await fsp.rm(`${file}.native-close-${lease.owner.generation}.json`,{force:true})}catch{/* Completed proof may remain for audit if a filesystem observer briefly holds it. */}
-  } catch(error) {
-    cleanupFailure=error
-    try {lease.update({phase:'quarantined',diagnostic:error instanceof Error?error.message:String(error)})} catch { /* Changed ownership must not overwrite the new generation. */ }
   }
-  if(cleanupFailure) {const error=new Error(`Git repository remains quarantined: ${cleanupFailure instanceof Error?cleanupFailure.message:String(cleanupFailure)}`);Object.assign(error,{code:'GIT_REPOSITORY_QUARANTINED',executionDisposition:'may_have_effects',leaseFile:file,cause:failure});throw error}
-  if(failure) throw Object.assign(failure instanceof Error?failure:new Error(String(failure)),{executionDisposition:'may_have_effects'})
-  if(result && typeof result==='object' && 'success' in result && result.success===false)Object.assign(result,{executionDisposition:'may_have_effects'})
-  return result as T
-}
-
-/** Read metadata rather than executing Git before taking its repository lock.
- * Linked worktrees resolve to their canonical shared common directory. */
-export async function physicalRepositoryLock(cwd: string, prepareInit=false): Promise<string> {
-  const canonical=await fsp.realpath(cwd)
-  const clone=activeCloneRepositoryLease(canonical);if(clone)await rejectBusyRepositoryLease(clone)
-  if(prepareInit && !(await fileExistsAsync(path.join(canonical,'.git')))) await fsp.mkdir(path.join(canonical,'.git'))
-  let candidate=canonical
-  for(;;) {
-    const marker=path.join(candidate,'.git')
-    if(await fileExistsAsync(marker)) {
-      let directory: string
-      if((await fsp.stat(marker)).isDirectory()) directory=await fsp.realpath(marker)
-      else {const match=/^gitdir: ([^\r\n]+)\r?\n?$/.exec(await fsp.readFile(marker,'utf8'));if(!match)throw new Error('Git directory pointer is invalid');directory=await fsp.realpath(path.resolve(candidate,match[1]))}
-      const commonFile=path.join(directory,'commondir')
-      if(await fileExistsAsync(commonFile)) directory=await fsp.realpath(path.resolve(directory,(await fsp.readFile(commonFile,'utf8')).trim()))
-      return path.join(directory,'.aether-operation.lock')
-    }
-    const parent=path.dirname(candidate);if(parent===candidate)break;candidate=parent
-  }
-  return path.join(canonical,'.ae','git-operation.lock')
 }

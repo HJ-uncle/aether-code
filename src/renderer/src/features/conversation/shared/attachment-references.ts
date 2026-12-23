@@ -54,6 +54,44 @@ export function reorderAttachments(files: readonly ChatAttachment[], ids: readon
   return [...ordered, ...byId.values()]
 }
 
+export function setAttachmentInlineState(files: readonly ChatAttachment[], id: string, inlineReference: boolean): ChatAttachment[] {
+  let changed = false
+  const next = files.map(file => {
+    if (attachmentIdentity(file) !== id || file.inlineReference === inlineReference) return file
+    changed = true
+    return { ...file, inlineReference }
+  })
+  return changed ? next : [...files]
+}
+
+/** Moves an attachment (including source-only pasted text/history) into the strip at an optional card position. */
+export function moveAttachmentIntoStripOrder(
+  files: readonly ChatAttachment[],
+  file: ChatAttachment,
+  stripIds: readonly string[],
+  target?: { id: string; after: boolean }
+): ChatAttachment[] {
+  const id = attachmentIdentity(file)
+  const existing = files.find(item => attachmentIdentity(item) === id)
+  const moved: ChatAttachment = { ...(existing ?? file), inlineReference: false }
+  const remaining = files.filter(item => attachmentIdentity(item) !== id)
+  let insertAt = -1
+  if (target && target.id !== id) {
+    const index = remaining.findIndex(item => attachmentIdentity(item) === target.id)
+    if (index >= 0) insertAt = index + (target.after ? 1 : 0)
+  }
+  if (insertAt < 0) {
+    let lastStripIndex = -1
+    for (const stripId of stripIds) {
+      if (stripId === id) continue
+      const index = remaining.findIndex(item => attachmentIdentity(item) === stripId)
+      if (index > lastStripIndex) lastStripIndex = index
+    }
+    insertAt = lastStripIndex >= 0 ? lastStripIndex + 1 : 0
+  }
+  return [...remaining.slice(0, insertAt), moved, ...remaining.slice(insertAt)]
+}
+
 export function referencesAttachment(mention: Mention, reference: AttachmentReference): boolean {
   if (mention.source !== 'file' || mention.origin !== 'attachment' || mention.content !== undefined) return false
   const samePath = mention.path?.replace(/\\/g, '/') === reference.file.path.replace(/\\/g, '/')

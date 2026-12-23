@@ -1,5 +1,5 @@
 import type { RootRun } from '@shared/root-run'
-import type { ChatMessage } from './useChat'
+import type { ChatMessage, ToolActivity } from './useChat'
 import { replayMessages, type EngineHistoryRow } from './chat-history'
 import { reducePayload } from './chat-payload'
 import { normalizeRootFollowupMessage } from './root-followup-message'
@@ -7,6 +7,84 @@ import { normalizeRootFollowupMessage } from './root-followup-message'
 export function ownsRootMessage(message: ChatMessage, run: RootRun): boolean {
   return message.runId === run.runId || message.conversationId === run.turnId ||
     message.id === run.userMessageId || message.id === run.assistantMessageId
+}
+
+/** Background/detached tools can stay active across later ReAct iterations. */
+export function isDetachedRunningTool(tool: ToolActivity): boolean {
+  return Boolean(
+    tool.subagent ||
+    tool.subagentRef ||
+    tool.name === 'subagent' ||
+    tool.name === 'subagent_start' ||
+    tool.name === 'subagent_followup' ||
+    tool.commandJob?.status === 'running'
+  )
+}
+
+/** Settle orphaned foreground running tools at an explicit attempt/turn boundary. */
+export function settleOrphanRunningTools(
+  tools: ToolActivity[],
+  status: 'interrupted' | 'cancelled' = 'interrupted',
+  keepIds?: ReadonlySet<string>
+): ToolActivity[] {
+  let changed = false
+  const next = tools.map((tool) => {
+    if (tool.state !== 'running' || isDetachedRunningTool(tool) || keepIds?.has(tool.id)) return tool
+    changed = true
+    return {
+      ...tool,
+      state: status,
+      metadata: {
+        ...tool.metadata,
+        status,
+        notExecuted: tool.metadata?.notExecuted ?? true,
+        interrupted: true
+      }
+    }
+  })
+  return changed ? next : tools
+}
+
+/**
+ * A foreground tool still marked `running` is an orphan once later ReAct
+ * iterations have moved past it (new thinking/content followed by later tools,
+ * with at least one settled tool after it or multiple later model turns).
+ * Same-batch parallel tools never have a model thinking/content boundary after
+ * them, so they remain untouched.
+ */
+export function isSupersededRunningTool(
+  message: Pick<ChatMessage, 'tools' | 'items'>,
+  tool: ToolActivity
+): boolean {
+  if (tool.state !== 'running' || isDetachedRunningTool(tool)) return false
+  if (!message.items.length) return false
+  const toolIndex = message.items.findIndex((item) => item.kind === 'tool' && item.id === tool.id)
+  if (toolIndex < 0) return false
+  const toolsById = new Map(message.tools.map((item) => [item.id, item]))
+  let sawModelOutputAfter = false
+  let modelTurnBoundariesAfter = 0
+  let sawToolAfterModelOutput = false
+  let sawSettledToolAfter = false
+  let previousWasModelOutput = false
+  for (let index = toolIndex + 1; index < message.items.length; index++) {
+    const item = message.items[index]
+    if (item.kind === 'thinking' || item.kind === 'content') {
+      if (!previousWasModelOutput) modelTurnBoundariesAfter++
+      sawModelOutputAfter = true
+      previousWasModelOutput = true
+      continue
+    }
+    previousWasModelOutput = false
+    if (item.kind === 'tool') {
+      if (sawModelOutputAfter) sawToolAfterModelOutput = true
+      const later = toolsById.get(item.id)
+      if (later && later.state !== 'running' && later.state !== 'unknown') sawSettledToolAfter = true
+    }
+  }
+  return sawModelOutputAfter && (
+    (sawToolAfterModelOutput && sawSettledToolAfter) ||
+    modelTurnBoundariesAfter >= 2
+  )
 }
 
 export function emptyRunAssistant(run: RootRun, createdAt = run.createdAt): ChatMessage {
@@ -70,7 +148,7 @@ export function mergeContinuationAssistantSegments(messages: ChatMessage[], targ
     conversationId: current.conversationId ?? previous.conversationId,
     content: previous.content + current.content,
     thinking: previous.thinking + current.thinking,
-    tools: [...previous.tools, ...current.tools],
+    tools: [...settleOrphanRunningTools(previous.tools, 'interrupted'), ...current.tools],
     items: [...previous.items, ...current.items],
     createdAt: Math.min(previous.createdAt, current.createdAt),
     startedAt: previous.startedAt ?? current.startedAt,
@@ -98,11 +176,22 @@ export function applyProjectedAssistantSegment(messages: ChatMessage[], segment:
       attemptId: segment.attemptId, messageId: segment.messageId,
     })
     if (merged !== messages) return merged.map(message => message.id === segment.messageId
-      ? { ...message, status: rootStatusForSegment(run), run, endedAt: undefined, error: undefined, pending: undefined }
+      ? {
+          ...message,
+          status: rootStatusForSegment(run),
+          run,
+          endedAt: undefined,
+          error: undefined,
+          pending: undefined
+        }
       : message)
   }
   const index = messages.findLastIndex(message => ownsRootMessage(message, run))
-  const result = [...messages]
+  const result = messages.map((message, position) =>
+    position === index && message.role === 'assistant' && message.attemptId !== segment.attemptId
+      ? { ...message, tools: settleOrphanRunningTools(message.tools, 'interrupted') }
+      : message
+  )
   result.splice(index < 0 ? result.length : index + 1, 0, { ...emptyRunAssistant(run, segment.createdAt),
     id: segment.messageId, attemptId: segment.attemptId, status: segment.attemptId === run.attemptId ? rootStatusForSegment(run) : 'done' })
   return result
@@ -148,6 +237,7 @@ export function applyProjectedUserMessage(messages: ChatMessage[], row: EngineHi
     next.contextUsageEstimated = previous.contextUsageEstimated
     result[insertion - 1] = { ...previous,
       id: previous.id === run.assistantMessageId ? `segment:${run.runId}:before:${row.id}` : previous.id,
+      tools: settleOrphanRunningTools(previous.tools, 'interrupted'),
       status: 'done', endedAt: previous.endedAt ?? (user.createdAt || undefined),
       pending: undefined, error: undefined }
   }

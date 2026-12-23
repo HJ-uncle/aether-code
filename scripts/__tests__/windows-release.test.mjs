@@ -83,7 +83,7 @@ test('the release config inherits default NSIS resources and enables one SHA-256
       assert.equal(config.nsis.artifactName, '\${name}-\${version}-setup.\${ext}')
       assert.equal(config.nsis.script, undefined)
       assert.deepEqual(config.win.target, [{ target: 'nsis', arch: ['x64'] }])
-      assert.deepEqual(config.win.signExts, ['!repository-supervisor.exe', '!command-supervisor.exe', '!aether-sandbox-runner.exe', '!aether-desktop-cua.exe'])
+      assert.deepEqual(config.win.signExts, ['!command-supervisor.exe', '!aether-sandbox-runner.exe', '!aether-desktop-cua.exe'])
       assert.equal(config.win.forceCodeSigning, true)
       assert.equal(config.win.signtoolOptions.sign, './scripts/sign-windows-release.cjs')
       assert.deepEqual(config.win.signtoolOptions.signingHashAlgorithms, ['sha256'])

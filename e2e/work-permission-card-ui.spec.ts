@@ -82,7 +82,7 @@ const commandScript = 'const reports = [];\n' + Array.from({ length: 60 }, (_, i
   '\nconsole.log(JSON.stringify({ reports, note: "原样保留分号 ; 和空格" }));\n// COMMAND_ARGV_END_完整脚本末尾'
 const commandArgvArgs = { command: 'node', args: ['-e', commandScript], cwd: 'mcp-test-server', timeoutMs: 120000,
   options: { keepOriginal: true, limits: { retries: 0, label: null }, destinations: ['第一处', '第二处'] } }
-type Scenario = 'approval-replay' | 'create' | 'update' | 'delete' | 'command' | 'command-argv' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'long-multi-question' | 'multi-pending' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
+type Scenario = 'approval-replay' | 'create' | 'update' | 'delete' | 'batch-delete' | 'batch-edit' | 'command' | 'command-argv' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'long-multi-question' | 'multi-pending' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
 type Decision = 'approved' | 'rejected'
 const errors: string[] = [], forbidden: string[] = [], history: EngineHistoryRow[] = [], projection: ChatSsePayload[] = []
 const chats: Record<string, unknown>[] = [], decisions: Array<{ sessionId: string; runId: string; toolResponse: Record<string, unknown> }> = []
@@ -99,6 +99,27 @@ const attempt = (): string => `permission-attempt-${current?.runId ?? 'none'}-${
 
 function pendingFor(kind: Scenario, sequence: number): RootPending {
   const common = { requestId: `permission-request-${sequence}`, toolCallId: `permission-tool-call-${sequence}`, kind: 'permission' as const, status: 'pending' as const }
+  if (kind === 'batch-delete') {
+    return {
+      ...common,
+      toolName: 'delete_file',
+      args: { paths: ['tmp/a.lock', 'tmp/space name.txt', 'tmp/中文文件😀.json'] },
+      description: '安全策略拦截了此操作，是否允许执行？\n原因：将 3 个文件移入系统回收站。'
+    }
+  }
+  if (kind === 'batch-edit') {
+    return {
+      ...common,
+      toolName: 'edit_file',
+      args: {
+        files: [
+          { path: 'src/a.ts', expectedHash: `sha256:${'a'.repeat(64)}`, edits: [{ oldText: 'const a = 1', newText: 'const a = 2' }] },
+          { path: 'src/b.ts', expectedHash: `sha256:${'b'.repeat(64)}`, edits: [{ oldText: 'const b = true', newText: 'const b = false' }] }
+        ]
+      },
+      description: '安全策略拦截了此操作，是否允许执行？\n原因：批量修改 2 个源码文件。'
+    }
+  }
   if (kind === 'source-change' || kind === 'source-change-wait') {
     const choices = ['pause', 'recheck', 'rebuild', 'skip'] as const
     const root = `${workspaceRoot}/src`
@@ -1477,4 +1498,39 @@ test('多项待处理请求使用分段胶囊分页器切换，且多题提问�
   })
   await expect(card()).toHaveCount(0)
   await expect(questionCard()).toHaveCount(0)
+})
+
+test('批量删除与批量编辑审批卡片渲染专属清单并支持完整审批闭环', async () => {
+  await start('batch-delete', 'dark', 1440)
+  await expect(card()).toHaveCount(1)
+  const deletePill = card().getByRole('button', { name: '批量删除（3 个文件）', exact: true })
+  await expect(deletePill).toBeVisible()
+  await expect(card().getByRole('button', { name: '批量删除', exact: true })).toHaveCount(0)
+  await deletePill.click()
+  await expect(card()).toContainText('tmp/a.lock')
+  await expect(card()).toContainText('tmp/space name.txt')
+  await expect(card()).toContainText('tmp/中文文件😀.json')
+  await expect(card().getByRole('button', { name: '移入回收站', exact: true })).toBeVisible()
+  await shot('batch-delete-permission-card')
+
+  expectedDecision = 'approved'
+  await card().getByRole('button', { name: '移入回收站', exact: true }).click()
+  await expect.poll(() => decisions.length).toBe(1)
+  expect(decisions[0].toolResponse).toMatchObject({ name: 'delete_file', output: 'approved' })
+  await expect(card()).toHaveCount(0)
+
+  await start('batch-edit', 'dark', 1440)
+  await expect(card()).toHaveCount(1)
+  const editPill = card().getByRole('button', { name: '批量编辑', exact: true })
+  await expect(editPill).toBeVisible()
+  await editPill.click()
+  await expect(card()).toContainText('src/a.ts')
+  await expect(card()).toContainText('src/b.ts')
+  await shot('batch-edit-permission-card')
+
+  expectedDecision = 'approved'
+  await card().getByRole('button', { name: '允许执行', exact: true }).click()
+  await expect.poll(() => decisions.length).toBe(1)
+  expect(decisions[0].toolResponse).toMatchObject({ name: 'edit_file', output: 'approved' })
+  await expect(card()).toHaveCount(0)
 })

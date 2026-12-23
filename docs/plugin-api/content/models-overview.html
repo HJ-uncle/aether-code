@@ -133,7 +133,7 @@
     <tr>
       <td><a href="workflow.html#notes">备忘录 AI 润色</a></td>
       <td>在备忘录中点「AI 润色」</td>
-      <td>按「轻任务」设置调用</td>
+      <td>轻任务 &gt; 当前会话 &gt; 默认对话</td>
       <td>发送选中文字或全文，最多请求输出 8192 token。忽略首尾空白后，内容相同则提示「AI 未改动原文」；有改动才显示预览，供你选择替换或追加。</td>
     </tr>
     <tr>
@@ -268,7 +268,7 @@ EMBEDDING_SEND_DIMENSIONS=false</code></pre>
 <p>子代理运行时还受两项资源上限约束：</p>
 <ul>
   <li><strong>有效上下文窗口</strong>：同时受全局上下文预算、父会话窗口与子模型窗口约束（取较小值），避免突破任一侧上限。</li>
-  <li><strong>子代理并发数量上限</strong>：在「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」调整。预设提供 <code>1 个</code> 至 <code>16 个</code>（默认 <code>5 个（默认）</code>），右侧输入框支持填写自定义正整数，回车或失焦后<strong>立即热生效</strong>，调低上限不会中断正在运行的子代理。</li>
+  <li><strong>子代理并发数量上限</strong>：在「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」调整。下拉预设提供 <code>1 个</code> 至 <code>16 个</code>（默认 <code>5 个（默认）</code>），选择后<strong>立即热生效</strong>，调低上限不会中断正在运行的子代理。</li>
   <li><strong>持久化边界</strong>：桌面端<strong>不支持</strong>通过环境变量或 <code>aether.json</code> 持久化该并发上限；修改仅在当前引擎运行期间有效，重启引擎或应用后恢复为默认 <strong>5</strong> 个。</li>
 </ul>
 

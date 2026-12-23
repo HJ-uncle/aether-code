@@ -272,11 +272,12 @@ function toFriendlyMessage(error: unknown): string {
 /** 包装为失败信封 */
 function fail(error: unknown): GitResult {
   const raw = toMessage(error)
-  const errorCode = classifyGitError(undefined, raw)
+  const metadata = repositoryFailureMetadata(error)
+  const errorCode = classifyGitError(metadata.errorCode, raw)
   return {
     success: false,
     error: errorCode ? gitErrorMessage(errorCode) : toFriendlyMessage(error),
-    ...repositoryFailureMetadata(error),
+    ...metadata,
     ...(errorCode ? { errorCode } : {})
   }
 }
@@ -396,11 +397,24 @@ function mapChangeType(code: string | undefined): GitChangeType | null {
   }
 }
 
+const inFlightStatus = new Map<string, Promise<GitStatusResult>>()
+
 /**
  * 读取工作区状态：`status --porcelain=v2 --untracked-files=all --renames`，
  * 再补 numstat（暂存区与工作区各一次）与合并状态（MERGE_HEAD/MERGE_MSG）。
  */
 export async function status(cwd: string): Promise<GitStatusResult>{
+  const key = process.platform === 'win32' ? resolveCwd(cwd).toLowerCase() : resolveCwd(cwd)
+  const existing = inFlightStatus.get(key)
+  if (existing) return existing
+  const pending = runStatus(cwd).finally(() => {
+    if (inFlightStatus.get(key) === pending) inFlightStatus.delete(key)
+  })
+  inFlightStatus.set(key, pending)
+  return pending
+}
+
+async function runStatus(cwd: string): Promise<GitStatusResult>{
   return withMainGitOperation(cwd, async () => {
   const root = resolveCwd(cwd)
   try {

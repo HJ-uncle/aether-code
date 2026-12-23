@@ -50,8 +50,6 @@ export function gitFailure(value: unknown, message = 'Git 操作失败'): GitRes
     'merge-conflict',
     'clone-cancelled',
     'git-busy',
-    'git-orphan',
-    'git-quarantined',
     'workspace-unavailable',
     'git-not-installed'
   ]

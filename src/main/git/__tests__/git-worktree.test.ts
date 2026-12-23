@@ -2,12 +2,8 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { allowRoot, assertAllowed } from '../../fs/file-service'
-
-vi.mock('../assets/repository-supervisor.exe?asset&asarUnpack', () => ({
-  default: path.resolve(__dirname, '../assets/repository-supervisor.exe')
-}))
 import {
   resolveDotGitDirs,
   shouldIgnoreDotGitChange,

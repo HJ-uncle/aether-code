@@ -249,6 +249,11 @@ export function sessionToolTarget(tool: ToolActivity, workspacePath?: string | n
       return full && summary && Array.isArray(fields.files)
         ? fields.files.map(file => (file as { path: string }).path).join('\n') : summary ?? ''
     }
+    if (Object.hasOwn(fields, 'paths')) {
+      const summary = batchFileSummary(fields)
+      return full && summary && Array.isArray(fields.paths)
+        ? (fields.paths as string[]).join('\n') : summary ?? ''
+    }
     for (const field of ['path', 'filePath', 'file_path', 'file', 'command', 'pattern', 'query', 'url', 'description', 'task', 'title', 'skill', 'name']) {
       const value = fields[field]
       if (typeof value !== 'string' || !value.trim()) continue

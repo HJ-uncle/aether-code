@@ -5,6 +5,41 @@
   gap: 8px;
   min-width: 0;
   max-width: 100%;
+  border-radius: var(--radius-lg);
+  transition: background var(--duration-fast) var(--ease-out), outline-color var(--duration-fast) var(--ease-out);
+}
+.attachment-strip.is-drop-ready {
+  outline: 1px dashed var(--border-strong);
+  outline-offset: 4px;
+}
+.attachment-strip.is-drop-end {
+  outline: 1px dashed var(--accent);
+  outline-offset: 4px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.attachment-strip-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-control);
+  color: var(--fg-muted);
+  font-size: 12px;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.attachment-strip-dock.is-drop-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elevated));
+  color: var(--fg-strong);
 }
 .attachment-strip__item { position: relative; display: inline-flex; max-width: 100%; border-radius: var(--radius-lg); }
 .attachment-strip__item[draggable="true"] { cursor: grab; }
@@ -17,8 +52,6 @@
   width: 52px;
   height: 52px;
 }
-.attachment-strip__item.is-referenced .attach-chip__image-btn { opacity: 0.25; }
-.attachment-strip__item.is-referenced .attach-chip__image-btn:hover { opacity: 0.8; }
 .mention-chip__thumbnail,
 .mention-chip__image {
   align-self: center;
@@ -31,7 +64,7 @@
   background: var(--bg-elevated);
 }
 .attach-chip--image .attach-chip__image-btn { min-width: 32px; min-height: 32px; }
-.attachment-strip .attach-chip__image-btn { cursor: grab; }
+.attachment-strip :is(.attach-chip__image-btn, .attach-chip__open) { cursor: grab; }
 .attachment-strip .attach-chip__remove { top: 2px; right: 2px; width: 22px; height: 22px; background: var(--bg-elevated); }
 .attachment-strip .attach-chip__remove:hover { background: var(--danger); color: var(--danger-contrast); }
 .attachment-strip .attach-chip__remove:disabled { cursor: default; opacity: 0.4; }

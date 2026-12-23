@@ -33,3 +33,9 @@ test('keeps ordinary non-repository failures out of the unavailable states', () 
   assert.equal(api.classifyGitError('git-busy', 'Resource is busy: workspace session'), undefined)
 })
 
+test('does not misclassify repository busy failures as workspace unavailable', () => {
+  const leaseBusy = 'Git repository is busy: 仓库正在执行 commit'
+  assert.equal(api.classifyGitError('git-busy', leaseBusy), undefined)
+  assert.equal(api.classifyGitError(undefined, leaseBusy), undefined)
+})
+

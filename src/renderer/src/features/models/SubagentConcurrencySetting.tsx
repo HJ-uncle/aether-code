@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import type { JSX } from 'react'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
@@ -8,7 +8,6 @@ const SETTING = 'SUBAGENT_CONCURRENCY_LIMIT'
 
 export function SubagentConcurrencySetting({ field, remote }: { field: ExecutionField; remote: boolean }): JSX.Element {
   const { settings, ready, loading, error, canManage, refresh } = field
-  const [draft, setDraft] = useState<string>()
   const capability = settings?.subagentConcurrency
   const supported = capability?.hotReload && capability.scope === 'parent-session'
     && Number.isSafeInteger(capability.min) && Number.isSafeInteger(capability.max) && capability.min >= 1
@@ -34,31 +33,15 @@ export function SubagentConcurrencySetting({ field, remote }: { field: Execution
   const change = async (value: string): Promise<void> => {
     const limit = Number(value)
     if (disabled || !capability || !Number.isSafeInteger(limit) || limit < capability.min || limit > capability.max) return
-    if (value === effective && !error) { setDraft(undefined); return }
-    setDraft(value)
-    if (await refresh({ [SETTING]: limit })) setDraft(undefined)
+    if (value === effective && !error) return
+    await refresh({ [SETTING]: limit })
   }
-  const submitDraft = (): void => { if (draft !== undefined) void change(draft) }
   return (
     <SettingsGroup title="子代理执行" footer={supported ? `${remote ? '适用于当前远程引擎' : '适用于当前引擎'}的所有会话。${canManage && !managed ? '调整立即生效；降低数量不会中断正在执行的任务。' : ''}` : undefined}>
       <SettingsRow label="子代理并发数量" description={description}>
         <Select title="子代理并发数量" className="sg__select-field" width={160}
           disabled={disabled} value={effective} onChange={value => void change(value)}
           options={supported ? presets : [{ value: '', label: loading ? '读取中…' : '暂不可用' }]} />
-        <input
-          className="field__input sg__input--number"
-          type="number"
-          min={1}
-          max={Number.MAX_SAFE_INTEGER}
-          step={1}
-          inputMode="numeric"
-          aria-label="自定义子代理并发数量"
-          value={draft ?? effective}
-          disabled={disabled}
-          onChange={event => setDraft(event.target.value)}
-          onBlur={submitDraft}
-          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); submitDraft() } }}
-        />
       </SettingsRow>
       {error && <SettingsContent>
         <InlineNotice tone="error" onDismiss={settings ? field.dismiss : undefined} actions={

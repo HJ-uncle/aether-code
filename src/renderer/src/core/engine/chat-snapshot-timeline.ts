@@ -4,7 +4,15 @@ import type { ChatMessage, TimelineItem } from './useChat'
 import type { ChatRecoverySnapshot } from './chat-recovery'
 import { extractText, isInternalSubagentResultRow, normalizeTool, type EngineHistoryRow } from './chat-history'
 import { reducePayload } from './chat-payload'
-import { applyProjectedUserMessage, applyProjectedUsage, applyProjectedAssistantSegment, emptyRunAssistant, ownsRootMessage } from './chat-timeline'
+import {
+  applyProjectedUserMessage,
+  applyProjectedUsage,
+  applyProjectedAssistantSegment,
+  emptyRunAssistant,
+  isSupersededRunningTool,
+  ownsRootMessage,
+  settleOrphanRunningTools
+} from './chat-timeline'
 
 type ToolOwner = { message: number; tool: number }
 function reduceFrame(messages: ChatMessage[], payload: ChatSsePayload, run: RootRun, index: number,
@@ -153,10 +161,44 @@ export function restoreProjectedTimeline(snapshot: ChatRecoverySnapshot, history
   }
   if (snapshot.publishedUsage) projected = projected.map(message => message.role === 'assistant'
     ? { ...message, publishedChildFence: snapshot.publishedUsage!.fence } : message)
+  const activeRun = run.status === 'running' || run.status === 'waiting'
+  const activePendingToolIds = new Set(
+    run.status === 'waiting'
+      ? run.pending.filter(item => item.status === 'pending' && typeof item.toolCallId === 'string').map(item => item.toolCallId!)
+      : []
+  )
+  const lastAssistantIndex = projected.findLastIndex(message => message.role === 'assistant')
+  projected = projected.map((message, index) => {
+    if (message.role !== 'assistant' || !message.tools.length) return message
+    if (!activeRun) {
+      const terminalStatus = run.status === 'cancelled' ? 'cancelled' : 'interrupted'
+      const tools = settleOrphanRunningTools(message.tools, terminalStatus)
+      return tools === message.tools ? message : { ...message, tools }
+    }
+    if (index !== lastAssistantIndex) {
+      const tools = settleOrphanRunningTools(message.tools, 'interrupted', activePendingToolIds)
+      return tools === message.tools ? message : { ...message, tools }
+    }
+    let changed = false
+    const tools = message.tools.map((tool) => {
+      if (tool.state !== 'running' || activePendingToolIds.has(tool.id) || !isSupersededRunningTool(message, tool)) return tool
+      changed = true
+      return {
+        ...tool,
+        state: 'interrupted' as const,
+        metadata: {
+          ...tool.metadata,
+          status: 'interrupted',
+          notExecuted: tool.metadata?.notExecuted ?? true,
+          interrupted: true
+        }
+      }
+    })
+    return changed ? { ...message, tools } : message
+  })
   const first = historyMessages.findIndex(message => ownsRootMessage(message, run))
   const retained = historyMessages.filter(message => !ownsRootMessage(message, run))
   const baseInsertion = first < 0 ? retained.length : historyMessages.slice(0, first).filter(message => !ownsRootMessage(message, run)).length
-  const activeRun = run.status === 'running' || run.status === 'waiting'
   const hasNewerRetainedAfter = retained.slice(baseInsertion).some(message => (message.createdAt || 0) > run.createdAt)
   // An active live turn must never be spliced ahead of older historical messages
   // (e.g. orphan replies left after compaction/fork). Only keep an in-place slot

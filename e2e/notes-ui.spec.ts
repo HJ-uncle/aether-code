@@ -9,9 +9,11 @@ test('全局备忘录：调整窗口、持久化、选区润色与追加到草�
   mkdirSync(temp, { recursive: true })
   const profile = mkdtempSync(join(temp, 'profile-'))
   const prompts: unknown[] = []
+  const models: unknown[] = []
   const fixture = new ResourceSettingsFixture({ handleRequest({ path, body }, response) {
     if (path !== '/api/v1/utility/chat') return false
     prompts.push(body.userPrompt)
+    models.push(body.model)
     response.end(JSON.stringify({ code: 0, message: 'ok', data: { text: '请保留原有样式。' } }))
     return true
   } })
@@ -73,12 +75,20 @@ test('全局备忘录：调整窗口、持久化、选区润色与追加到草�
     await button('AI 润色').click()
     await expect(dialog.getByText('请保留原有样式。')).toBeVisible()
     expect(prompts).toEqual(['保留样式'])
+    expect(models).toEqual([resourceModel])
+    await expect(dialog.locator('.notes-preview ins')).toHaveText(['请', '原有', '。'])
+    await dialog.screenshot({ path: join(temp, 'notes-diff.png') })
+    await button('对比差异').click()
+    await expect(dialog.locator('.notes-preview ins')).toHaveCount(0)
+    await button('对比差异').click()
+    await expect(dialog.locator('.notes-preview ins')).toHaveCount(3)
     await button('取消').click()
     await expect(editor).toHaveValue('页面调整\n保留样式')
     await editor.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 9))
     await button('AI 润色').click()
     await button('替换原文').click()
     await expect(editor).toHaveValue('页面调整\n请保留原有样式。')
+    await expect(editor).toBeFocused()
     await editor.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, el.value.length))
     await button('AI 润色').click()
     await expect(dialog.getByRole('status')).toHaveText('AI 未改动原文')

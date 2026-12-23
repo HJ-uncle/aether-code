@@ -47,7 +47,7 @@ function failureReason(row: Record<string, unknown>): string | undefined {
 /** A batch with both succeeded and failed items is a partial success, not a failed step.
  * Only structured per-file receipts count; unrelated JSON outputs keep their usual outcome. */
 export function partialBatchSummary(tool: ToolActivity): PartialBatchSummary | null {
-  if (!['read_file', 'write_file', 'office_inspect'].includes(tool.name)) return null
+  if (!['read_file', 'write_file', 'edit_file', 'delete_file', 'office_inspect'].includes(tool.name)) return null
   let result: Record<string, unknown> | undefined
   const raw = text(tool.result)
   if (raw && /^[[{]/.test(raw)) {

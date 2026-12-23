@@ -22,7 +22,6 @@ function classifyCloneError(error: unknown): GitCloneResult {
   const value = error as { code?: string; stderr?: string; message?: string }
   const text = value.stderr || value.message || String(error)
   const metadata=repositoryFailureMetadata(error)
-  if (value.code === 'GIT_REPOSITORY_QUARANTINED') return { ...metadata, success: false, error: '克隆的后台进程未能确认停止。已保留目录，请检查恢复状态后重试。', errorCode: 'git-quarantined' }
   if (value.code === 'ABORT_ERR') return { ...metadata, success: false, error: '克隆已取消', errorCode: 'clone-cancelled' }
   if (value.code === 'ETIMEDOUT') return { ...metadata, success: false, error: '克隆超过 30 分钟，已安全停止。请检查网络后重试。' }
   if (/Authentication failed|Permission denied \(publickey\)|could not read Username/i.test(text)) return { ...metadata, success: false, error: '仓库认证失败：请检查账号权限；若使用 SSH 且私钥设有口令，请先加载 SSH 私钥。', errorCode: 'ssh-passphrase' }

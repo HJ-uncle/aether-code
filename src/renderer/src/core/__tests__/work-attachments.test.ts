@@ -3,7 +3,8 @@ import { expect, test } from 'vitest'
 import type { ChatAttachment, ChatMessage } from '../engine/useChat'
 import type { Mention } from '../../features/conversation/shared/mention-context'
 import { draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, historyImageReferences, mergeSessionAttachments, restoreSessionAttachments, sessionMessageAttachments } from '../../features/composer/attachments'
-import { attachmentIdentity, attachmentMention, attachmentReferences } from '../../features/conversation/shared/attachment-references'
+import { attachmentIdentity, attachmentMention, attachmentReferences, moveAttachmentIntoStripOrder, setAttachmentInlineState } from '../../features/conversation/shared/attachment-references'
+import { inlineAttachmentDragId } from '../../features/conversation/shared/attachment-editor-transfer'
 import { normalizeSessionState } from '../../features/sessions/state'
 import { sessionResourceSelection } from '../../features/workspace/resource-selection'
 
@@ -161,4 +162,43 @@ test('deleting the final resource tag persists an explicit empty selection witho
   expect(sessionResourceSelection(normalizeSessionState({}).homeResources, 'skills')).toBeUndefined()
   const restored = normalizeSessionState(JSON.parse(JSON.stringify(state)))
   expect(sessionResourceSelection(restored.homeResources, 'skills')).toEqual([])
+})
+
+test('bidirectional strip/inline movement preserves order, source promotion and persisted strip pinning', () => {
+  const red = { ...file('red.png', 'red.png'), type: 'image/png', attachmentId: 'red' }
+  const blue = { ...file('blue.png', 'blue.png'), type: 'image/png', attachmentId: 'blue' }
+  const notes = { ...file('notes.txt', 'notes.txt'), attachmentId: 'notes', inlineReference: true }
+  const pasted = { ...file('粘贴的文本-1.txt', '粘贴的文本-1.txt'), attachmentId: 'pasted' }
+
+  const movedInline = setAttachmentInlineState([red, blue, notes], 'red', true)
+  expect(movedInline.find(item => item.attachmentId === 'red')?.inlineReference).toBe(true)
+
+  const redAfterBlue = moveAttachmentIntoStripOrder(movedInline, red, ['blue'], { id: 'blue', after: true })
+  expect(redAfterBlue.map(item => [item.attachmentId, item.inlineReference])).toEqual([
+    ['blue', undefined], ['red', false], ['notes', true]
+  ])
+
+  const notesBeforeBlue = moveAttachmentIntoStripOrder(redAfterBlue, notes, ['blue', 'red'], { id: 'blue', after: false })
+  expect(notesBeforeBlue.map(item => [item.attachmentId, item.inlineReference])).toEqual([
+    ['notes', false], ['blue', undefined], ['red', false]
+  ])
+
+  const pastedAtStripEnd = moveAttachmentIntoStripOrder(notesBeforeBlue, pasted, ['notes', 'blue', 'red'])
+  expect(pastedAtStripEnd.map(item => [item.attachmentId, item.inlineReference])).toEqual([
+    ['notes', false], ['blue', undefined], ['red', false], ['pasted', false]
+  ])
+
+  const toEmptyStrip = moveAttachmentIntoStripOrder([movedInline[0], notes], notes, [])
+  expect(toEmptyStrip.map(item => [item.attachmentId, item.inlineReference])).toEqual([
+    ['notes', false], ['red', true]
+  ])
+
+  const persisted = normalizeSessionState({ homeAttachments: pastedAtStripEnd })
+  expect(persisted.homeAttachments.map(item => [item.attachmentId, item.inlineReference])).toEqual([
+    ['notes', false], ['blue', undefined], ['red', false], ['pasted', false]
+  ])
+
+  expect(inlineAttachmentDragId(JSON.stringify({ owner: 'o', key: 'k', attachmentId: 'red' }))).toBe('red')
+  expect(inlineAttachmentDragId(JSON.stringify({ owner: 'o', key: 'k' }))).toBeNull()
+  expect(inlineAttachmentDragId('invalid')).toBeNull()
 })

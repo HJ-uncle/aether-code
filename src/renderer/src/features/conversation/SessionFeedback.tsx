@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import { useSecondClock } from '@renderer/core/shared-second-clock'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
+import { isSupersededRunningTool } from '@renderer/core/engine/chat-timeline'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
@@ -27,7 +28,9 @@ function useSessionRunFeedback(controller: SessionController) {
   const compacting = current?.run?.compaction?.phase === 'running'
   const dependency = !controller.stopping && !controller.launching && !waiting && !compacting ? sessionDependencyProgress(current?.run) : undefined
   const running = current && !dependency
-    ? [...current.tools].reverse().find((tool) => tool.state === 'running' && isVisibleToolActivity(tool))
+    ? [...current.tools].reverse().find((tool) =>
+        tool.state === 'running' && isVisibleToolActivity(tool) && !isSupersededRunningTool(current, tool)
+      )
     : null
   const subagentName = running && (running.name === 'subagent' || running.subagent || running.subagentRef)
     ? sessionSubagentName(running) : undefined

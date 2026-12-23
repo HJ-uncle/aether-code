@@ -138,11 +138,31 @@ test('read_file shows requested range and explicit batch boundaries without pret
   expect(section(render('read_file', { files: [{ path: 'a.md' }, { path: 'b.md' }] }), 'files')?.label).toBe('批量读取')
 })
 
-test('delete_file names the actual recycle-bin behavior and directory creation stays separate', () => {
+test('delete_file names the actual recycle-bin behavior, supports batch paths, and edit_file supports batch files', () => {
   const deletion = render('delete_file', { path: 'report.docx' })
   expect(deletion.destructive).toBe(true)
   expect(deletion.confirmLabel).toBe('移入回收站')
   expect(section(deletion, 'file-operation')?.text).toBe('将文件移入系统回收站。')
+
+  const batchDeletion = render('delete_file', { paths: ['a.lock', 'dir/b.lock', '中文.txt'] })
+  expect(batchDeletion.destructive).toBe(true)
+  expect(batchDeletion.sections.filter(item => item.id === 'paths')).toHaveLength(1)
+  expect(section(batchDeletion, 'paths')).toEqual({
+    id: 'paths',
+    label: '批量删除（3 个文件）',
+    items: ['a.lock', 'dir/b.lock', '中文.txt'],
+    code: true,
+  })
+
+  const batchEdit = render('edit_file', {
+    files: [
+      { path: 'a.ts', expectedHash: 'sha256:' + 'a'.repeat(64), edits: [{ oldText: '1', newText: '2' }] },
+      { path: 'b.ts', expectedHash: 'sha256:' + 'b'.repeat(64), edits: [{ oldText: 'x', newText: 'y' }] },
+    ],
+  })
+  expect(section(batchEdit, 'files')?.label).toBe('批量编辑')
+  expect(section(batchEdit, 'files')?.tree?.map(item => child(item, '文件路径')?.value)).toEqual(['a.ts', 'b.ts'])
+
   const creation = render('create_dir', { path: 'reports/2026' })
   expect(creation.destructive).toBe(false)
   expect(creation.fields).toEqual([{ label: '目录路径', value: 'reports/2026' }])

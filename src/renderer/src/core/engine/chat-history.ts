@@ -87,7 +87,7 @@ export interface EngineHistoryRow {
   toolCall?: { id?: string; name?: string; args?: unknown; planStepId?: string } | null
   success?: boolean
   error?: unknown
-  metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; guardianApproval?: unknown; guardian_approval?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
+  metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; guardianApproval?: unknown; guardian_approval?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string; interruptedToolArguments?: unknown; notExecuted?: boolean; interrupted?: boolean }
   isSidechain?: boolean
 }
 
@@ -316,6 +316,31 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
         // durable segment. The previous attempt remains in the server audit.
         message.id = row.metadata?.assistantSegmentId || row.id || message.id
         message.attemptId = attemptId
+        // Any foreground tool from the predecessor attempt without a tool result
+        // cannot still be running once continuation has moved to a fresh attempt.
+        for (let toolIndex = 0; toolIndex < message.tools.length; toolIndex++) {
+          const tool = message.tools[toolIndex]
+          const detached = Boolean(
+            tool.subagent ||
+            tool.subagentRef ||
+            tool.name === 'subagent' ||
+            tool.name === 'subagent_start' ||
+            tool.name === 'subagent_followup' ||
+            tool.commandJob?.status === 'running'
+          )
+          if (!detached && (tool.state === 'running' || tool.state === 'unknown') && openTools.has(tool.id)) {
+            message.tools[toolIndex] = {
+              ...tool,
+              state: 'interrupted',
+              metadata: {
+                ...tool.metadata,
+                status: 'interrupted',
+                notExecuted: tool.metadata?.notExecuted ?? true,
+                interrupted: true
+              }
+            }
+          }
+        }
       }
       // 轮内后续行时间更晚：更新为「本轮已知的最后时刻」，
       // 供历史回放后「任务耗时」用 startedAt~endedAt 跨度计算
@@ -398,13 +423,19 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
       rowItems.push({ kind: 'content', text: rowContent })
     }
     if (row.toolCall && typeof row.toolCall === 'object' && row.toolCall.name) {
+      const interruptedAnnouncement = Boolean(
+        row.metadata?.interruptedToolArguments !== undefined ||
+        row.metadata?.notExecuted === true ||
+        row.metadata?.interrupted === true
+      )
       const tool: ToolActivity = {
         id: row.toolCall.id || newId(),
         planStepId: planStepId(row.toolCall.planStepId) ?? planStepId(row.metadata?.planStepId) ?? planStepId(row.planStepId),
         name: row.toolCall.name,
         args: JSON.stringify(row.toolCall.args ?? {}, null, 2),
         result: '',
-        state: 'unknown',
+        state: interruptedAnnouncement ? 'interrupted' : 'unknown',
+        ...(interruptedAnnouncement ? { metadata: { status: 'interrupted', notExecuted: true, interrupted: true } } : {}),
         ...(row.toolCall.name === 'ask_user' ? { hidden: true } : {})
       }
       message.tools.push(tool)

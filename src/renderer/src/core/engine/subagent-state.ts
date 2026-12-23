@@ -46,6 +46,28 @@ export function isNotExecutedTool(tool: ToolActivity): boolean {
   return tool.metadata?.notExecuted === true
 }
 
+const PARTIAL_BATCH_TOOLS = new Set(['read_file', 'write_file', 'edit_file', 'delete_file', 'office_inspect'])
+
+function partialBatchCounts(tool: ToolActivity): { succeeded: number; total: number } | null {
+  if (!PARTIAL_BATCH_TOOLS.has(tool.name)) return null
+  if (tool.state !== 'error' && tool.state !== 'done') return null
+  let parsed: Record<string, unknown> | undefined
+  if (typeof tool.result === 'string' && /^[[{]/.test(tool.result.trim())) {
+    try { parsed = record(JSON.parse(tool.result)) } catch { /* ignore non-JSON */ }
+  }
+  const meta = record(tool.metadata)
+  const source = parsed?.batch === true && Array.isArray(parsed.files)
+    ? parsed
+    : meta?.batch === true && Array.isArray(meta.files) ? meta : undefined
+  if (!source) return null
+  if (meta?.batchStatus && meta.batchStatus !== 'partial_success') return null
+  const rows = (source.files as unknown[]).map(record)
+  if (!rows.length || rows.some(row => !row || typeof row.path !== 'string' || typeof row.success !== 'boolean')) return null
+  const succeeded = rows.filter(row => row!.success === true).length
+  if (succeeded < 1 || succeeded >= rows.length) return null
+  return { succeeded, total: rows.length }
+}
+
 export function toolStatusLabel(tool: ToolActivity): string {
   if (isDeferredTool(tool)) return '待继续'
   if (isNotExecutedTool(tool)) return '未执行'
@@ -53,6 +75,8 @@ export function toolStatusLabel(tool: ToolActivity): string {
   const commandFailure = commandFailureLabel(tool)
   if (commandFailure) return commandFailure
   if (tool.commandJob) return commandJobDisplayLabel(tool.commandJob)
+  const partial = partialBatchCounts(tool)
+  if (partial) return `部分完成（${partial.succeeded}/${partial.total}）`
   if (tool.state === 'done' && (tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio')) return '已完成'
   if (tool.state === 'done' && tool.name === 'subagent_followup') return '已接纳'
   if (tool.state === 'done' && tool.name === 'subagent_wait') return '已读取'
@@ -197,9 +221,20 @@ export function exportSubagentDetails(tool: ToolActivity): string {
     lines.push(`目标任务：${run.task}`)
     if (run.stopReason) lines.push(`结束原因：${subagentStopReasonLabel(run.stopReason)}`)
     if (run.externalEffectStatus === 'unknown') lines.push('已停止本地执行；外部操作结果可能未知')
+    const runTerminal = run.status !== 'running' && run.status !== 'queued' && run.status !== 'cancelling'
     for (const call of run.toolCalls) {
+      const statusText =
+        call.status === 'succeeded'
+          ? '成功'
+          : call.status === 'failed'
+            ? '失败'
+            : call.status === 'cancelled'
+              ? '已取消'
+              : runTerminal
+                ? run.status === 'cancelled' ? '已取消' : '已中断'
+                : '运行中'
       lines.push(
-        `  - ${toolDisplayName(call.name)}（${call.status === 'succeeded' ? '成功' : call.status === 'failed' ? '失败' : call.status === 'cancelled' ? '已取消' : '运行中'}）${call.error?.message ? `：${call.error.message}` : ''}`
+        `  - ${toolDisplayName(call.name)}（${statusText}）${call.error?.message ? `：${call.error.message}` : ''}`
       )
       if (call.args !== undefined)
         lines.push(

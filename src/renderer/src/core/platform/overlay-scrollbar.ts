@@ -89,19 +89,55 @@ function createAxisOverlay(axis: Axis): {
   let hideTimer: ReturnType<typeof setTimeout> | undefined
   let drag: { id: number; startPos: number; startScroll: number } | undefined
 
-  const mutation = new MutationObserver(() => {
-    if (!active) return
-    if (!active.isConnected || active.closest('[hidden], [inert], [aria-hidden="true"]')) {
+  const isTargetHidden = (target: HTMLElement): boolean =>
+    !target.isConnected ||
+    target.clientWidth <= 0 ||
+    target.clientHeight <= 0 ||
+    Boolean(target.closest('[hidden], [inert], [aria-hidden="true"]'))
+
+  const isOverlayBarNode = (node: Node): boolean =>
+    node === bar || (node instanceof Element && node.classList.contains('overlay-scrollbar'))
+
+  const resize = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(() => {
+        if (!active || disposed) return
+        if (isTargetHidden(active)) {
+          clear()
+          return
+        }
+        schedule(true)
+      })
+    : null
+
+  const mutation = new MutationObserver((records) => {
+    if (!active || disposed) return
+    if (isTargetHidden(active)) {
       clear()
+      return
     }
+    const meaningful = records.some(
+      (record) =>
+        record.type === 'attributes' ||
+        Array.from(record.addedNodes).some((node) => !isOverlayBarNode(node)) ||
+        Array.from(record.removedNodes).some((node) => !isOverlayBarNode(node))
+    )
+    if (meaningful) schedule(true)
   })
 
   const observeActive = (target: HTMLElement): void => {
     mutation.disconnect()
-    // 监听 DOM 卸载及祖先隐藏状态，避免弹窗/面板关闭后浮动滚动条残留。
-    mutation.observe(document.body, { childList: true, subtree: true })
-    for (let node: HTMLElement | null = target; node && node !== document.body; node = node.parentElement) {
-      mutation.observe(node, { attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden'] })
+    resize?.disconnect()
+    // 监听自身与祖先链的卸载、属性变化（含 class/style/data-*）及尺寸变化，
+    // 避免面板通过 display:none / visibility:hidden 收起或调整尺寸后浮动滚动条残留或漂移。
+    // 不开启 subtree，避免页面其他区域或虚拟列表内部高频 DOM 变动触发重排。
+    resize?.observe(target)
+    mutation.observe(target, { attributes: true })
+    for (let node = target.parentElement; node; node = node.parentElement) {
+      mutation.observe(node, { attributes: true, childList: true })
+      if (node !== document.body && node !== document.documentElement) {
+        resize?.observe(node)
+      }
+      if (node === document.body) break
     }
   }
 
@@ -126,13 +162,17 @@ function createAxisOverlay(axis: Axis): {
   const hide = (): void => {
     releaseDrag()
     cachedGeo = null
+    barHovered = false
     bar.classList.remove('is-visible')
     bar.hidden = true
   }
 
   const clear = (): void => {
     clearTimeout(hideTimer)
+    cancelAnimationFrame(frame)
+    frame = 0
     mutation.disconnect()
+    resize?.disconnect()
     hide()
     active = null
     barHovered = false
@@ -163,7 +203,12 @@ function createAxisOverlay(axis: Axis): {
 
   const measureAndLayout = (): void => {
     if (!active || disposed) return
-    if (!active.isConnected || active.closest('[hidden], [inert], [aria-hidden="true"]')) {
+    if (isTargetHidden(active)) {
+      clear()
+      return
+    }
+    const activeStyle = getComputedStyle(active)
+    if (activeStyle.visibility !== 'visible') {
       clear()
       return
     }
@@ -185,7 +230,6 @@ function createAxisOverlay(axis: Axis): {
     let clipRight = Math.min(window.innerWidth, bounds.left + active.clientLeft + active.clientWidth)
     let clipTop = Math.max(0, bounds.top + active.clientTop)
     let clipBottom = Math.min(window.innerHeight, bounds.top + active.clientTop + active.clientHeight)
-    const activeStyle = getComputedStyle(active)
     let maxZ = Number.parseInt(activeStyle.zIndex, 10)
     if (!Number.isFinite(maxZ)) maxZ = 0
     bar.classList.toggle('overlay-scrollbar--light-surface', activeStyle.colorScheme === 'light')
@@ -193,7 +237,7 @@ function createAxisOverlay(axis: Axis): {
     for (let parent = active.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
       const style = getComputedStyle(parent)
       if (style.visibility !== 'visible') {
-        hide()
+        clear()
         return
       }
       const z = Number.parseInt(style.zIndex, 10)
@@ -210,6 +254,10 @@ function createAxisOverlay(axis: Axis): {
     }
 
     const trackLength = isY ? clipBottom - clipTop : clipRight - clipLeft
+    if (clipRight - clipLeft <= 0 || clipBottom - clipTop <= 0) {
+      clear()
+      return
+    }
     if (trackLength < MIN_THUMB || clipRight - clipLeft < HIT_SIZE || clipBottom - clipTop < HIT_SIZE) {
       hide()
       return

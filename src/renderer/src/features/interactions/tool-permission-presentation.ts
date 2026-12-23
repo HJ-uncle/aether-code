@@ -62,16 +62,24 @@ export function appendToolPresentation(presentation: PermissionPresentation, pen
   } else if (fileTools.has(pending.toolName)) {
     presentation.kind = 'tool'
     takeField('path', pending.toolName === 'create_dir' ? '目录路径' : '文件路径')
-    if (['read_file', 'write_file'].includes(pending.toolName) && Object.hasOwn(args, 'files')) {
+    if (['read_file', 'write_file', 'edit_file'].includes(pending.toolName) && Object.hasOwn(args, 'files')) {
       consumed.add('files')
       const files = args.files
-      presentation.sections.push({ id: 'files', label: pending.toolName === 'write_file' ? '批量写入' : '批量读取',
+      const batchLabel = pending.toolName === 'write_file' ? '批量写入' : pending.toolName === 'edit_file' ? '批量编辑' : '批量读取'
+      presentation.sections.push({ id: 'files', label: batchLabel,
         tree: Array.isArray(files) ? files.map((file, index) => {
           const node = permissionValueNode(`文件 ${index + 1}`, file)
-          const fileLabels: Record<string, string> = { path: '文件路径', data: '写入内容', content: '写入内容（content）', copyFrom: '复制来源', expectedHash: '文件版本', createOnly: '仅新建', trailingNewline: '尾部换行' }
+          const fileLabels: Record<string, string> = { path: '文件路径', data: '写入内容', content: '写入内容（content）', copyFrom: '复制来源', expectedHash: '文件版本', createOnly: '仅新建', trailingNewline: '尾部换行', edits: '修改项' }
           if (node.children) node.children = node.children.map(child => ({ ...child, label: Object.hasOwn(fileLabels, child.label) ? fileLabels[child.label] : child.label }))
           return node
         }) : [permissionValueNode('files', files)] })
+    }
+    if (pending.toolName === 'delete_file' && Object.hasOwn(args, 'paths')) {
+      consumed.add('paths')
+      const paths = args.paths
+      presentation.sections.push(strings(paths)
+        ? { id: 'paths', label: `批量删除（${paths.length} 个文件）`, items: [...paths], code: true, ...(!paths.length ? { text: '无文件' } : {}) }
+        : { id: 'paths', label: '批量删除', tree: [permissionValueNode('paths', paths)] })
     }
     if (pending.toolName === 'read_file') {
       takeField('mode', '读取方式')
