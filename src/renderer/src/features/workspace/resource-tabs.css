@@ -26,9 +26,11 @@
 }
 .work-workspace__collapse {
   display: flex;
+  order: 3;
   flex: 0 0 42px;
   align-items: center;
   justify-content: center;
+  margin-inline-start: auto;
 }
 .work-workspace__collapse > .ui-icon-button {
   width: 30px;

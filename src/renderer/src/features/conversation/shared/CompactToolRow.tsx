@@ -3,7 +3,11 @@ import { cleanTerminalOutput } from '@shared/ansi'
 import { isCommandTool } from '@shared/command-receipt'
 import { useApp } from '@renderer/core/app-context'
 import { readGuardianApproval } from '@renderer/core/engine/chat-history'
-import type { GuardianDecisionMeta } from '@renderer/core/engine/security'
+import {
+  guardianReviewToDecisionMeta,
+  type GuardianDecisionMeta,
+  type ToolGuardianReviewState
+} from '@renderer/core/engine/security'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
 import { isNotExecutedTool, toolStatusLabel } from '@renderer/core/engine/subagent-state'
@@ -49,11 +53,56 @@ const GUARDIAN_BADGE_STYLE = {
   whiteSpace: 'nowrap' as const
 }
 
+export interface ToolGuardianBadge {
+  kind: 'reviewing' | 'approved'
+  label: string
+  title: string
+}
+
 function guardianApprovalTitle(approval: GuardianDecisionMeta): string {
   const risk = GUARDIAN_RISK_TEXT[approval.riskLevel] ?? GUARDIAN_RISK_TEXT.unknown
+  const duration = approval.durationMs > 0
+    ? ` · ${approval.durationMs >= 1000 ? `${(approval.durationMs / 1000).toFixed(1)}s` : `${approval.durationMs}ms`}`
+    : ''
   return approval.reason
-    ? `Guardian 自动放行 · ${risk}：${approval.reason}`
-    : `Guardian 自动放行 · ${risk}`
+    ? `Guardian 自动放行 · ${risk}${duration}：${approval.reason}`
+    : `Guardian 自动放行 · ${risk}${duration}`
+}
+
+export function resolveToolGuardianBadge(tool: {
+  metadata?: Record<string, unknown>
+  guardianReview?: ToolGuardianReviewState
+}): ToolGuardianBadge | null {
+  if (tool.guardianReview?.phase === 'started') {
+    return {
+      kind: 'reviewing',
+      label: 'Guardian 正在安全评估…',
+      title: 'Guardian 正在对该操作进行实时安全评估…'
+    }
+  }
+  if (
+    tool.guardianReview?.phase === 'completed' &&
+    tool.guardianReview.decision === 'approve' &&
+    !tool.guardianReview.fallback
+  ) {
+    const meta = guardianReviewToDecisionMeta(tool.guardianReview)
+    if (meta) {
+      return {
+        kind: 'approved',
+        label: 'Guardian 已放行',
+        title: guardianApprovalTitle(meta)
+      }
+    }
+  }
+  const approval = readGuardianApproval(tool.metadata)
+  if (approval) {
+    return {
+      kind: 'approved',
+      label: 'Guardian 已放行',
+      title: guardianApprovalTitle(approval)
+    }
+  }
+  return null
 }
 
 function LiveCommandOutputPreview({
@@ -135,7 +184,10 @@ export const CompactToolRow = memo(function CompactToolRow({
   // Collaboration receipts can include entire child replies, even on errors. Do not
   // feed them to the generic media, diagnostic, hover or copy renderers.
   const collaboration = tool.name === 'subagent' || tool.name.startsWith('subagent_') || Boolean(tool.subagent || tool.subagentRef)
-  const guardianApproval = useMemo(() => readGuardianApproval(tool.metadata), [tool.metadata])
+  const guardianBadge = useMemo(
+    () => resolveToolGuardianBadge({ metadata: tool.metadata, guardianReview: tool.guardianReview }),
+    [tool.metadata, tool.guardianReview]
+  )
   const baseOutcome = isTaskPlanControl(tool.name) || isNotExecutedTool(tool) || state === 'cancelled' || state === 'error' || (!collaboration && quiet) ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
   const outcome = recovered && baseOutcome && isInvalidArgumentFailure(tool, state)
     ? { ...baseOutcome, label: '已重试', detail: '参数校验未通过，模型已自动调整并重新执行。', routine: true, summaryOnly: true }
@@ -243,13 +295,16 @@ export const CompactToolRow = memo(function CompactToolRow({
         {/* Work 把“命令跑完但退出码非零”当正常迭代：行内不再重复失败文案，
             退出码与诊断仍保留在展开后的处理结果里。未启动/超时/被终止仍要提示。 */}
         {quiet && includeStatus && !feedback?.routine ? <span className="logline__status">{statusLabel}</span> : null}
-        {guardianApproval ? (
+        {guardianBadge ? (
           <span
-            className="logline__guardian-badge"
-            title={guardianApprovalTitle(guardianApproval)}
-            style={GUARDIAN_BADGE_STYLE}
+            className={`logline__guardian-badge logline__guardian-badge--${guardianBadge.kind}`}
+            title={guardianBadge.title}
+            role={guardianBadge.kind === 'reviewing' ? 'status' : undefined}
+            aria-live={guardianBadge.kind === 'reviewing' ? 'polite' : undefined}
+            style={guardianBadge.kind === 'approved' ? GUARDIAN_BADGE_STYLE : undefined}
           >
-            Guardian 已放行
+            {guardianBadge.kind === 'reviewing' ? <span className="logline__guardian-dot" aria-hidden="true" /> : null}
+            {guardianBadge.label}
           </span>
         ) : null}
         {visibleReadRange ? <span className="logline__read-range">{visibleReadRange.label}</span> : null}

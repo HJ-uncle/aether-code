@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type JSX, type MouseEvent, type KeyboardEvent } from 'react'
-import '@xterm/xterm/css/xterm.css'
 import { createTerminalScrollbarAddon } from './terminal-scrollbar'
 import {
   getWorkspaceState,

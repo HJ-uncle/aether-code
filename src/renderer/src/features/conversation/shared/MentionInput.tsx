@@ -52,6 +52,7 @@ import {
   clipboardAttachmentsForDraft,
   formatClipboardPlainText,
   readAttachmentClipboard,
+  readAttachmentClipboardByPlainText,
   rebindAttachmentClipboard,
   saveAttachmentClipboard,
   type MentionClipboardSnapshot
@@ -1414,7 +1415,9 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         onPaste={(event) => {
           if (disabled) { event.preventDefault(); return }
           const clipboardToken = event.clipboardData.getData(ATTACHMENT_CLIPBOARD_TYPE)
-          const clipboard = clipboardToken ? readAttachmentClipboard(clipboardToken) : null
+          const clipboard = clipboardToken
+            ? readAttachmentClipboard(clipboardToken)
+            : readAttachmentClipboardByPlainText(event.clipboardData.getData('text/plain'))
           if (clipboard && clipboard.engineSource === engineSource) {
             event.preventDefault()
             if (clipboard.scope === draftScopeRef.current) {

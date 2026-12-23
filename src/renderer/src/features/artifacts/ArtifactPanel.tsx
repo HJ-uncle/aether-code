@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import type { SessionArtifact } from '../sessions/state'
 import { captureSessionFileTarget, isCleanAbsolutePath, isOutsideWorkspaceError, isWorkspaceRecoveryPath, openInSystem, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates, writeExternalFile, writeFile, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
@@ -20,7 +20,6 @@ import { FilePreview } from '../editor/FilePreview'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { PreviewActions, PreviewHeaderTargets } from '../documents/preview-controls'
 import { isLargeSessionText } from '../workspace/TextPreview'
-import { CodePreview } from '../workspace/CodePreview'
 import type { Mention } from '../conversation/shared/mention-context'
 import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
 import { invalidateSessionFileReadCachePaths, readSessionFileCached } from '../workspace/file-read-cache'
@@ -29,6 +28,10 @@ import { observePreviewSelection } from '@renderer/features/documents/document-s
 import { runHtmlFile } from '../editor/run-html'
 import { browserAction } from '../browser/browser-store'
 import { DocumentMenuProvider, useDocumentContextMenu, type DocumentMenuOptions } from '@renderer/core/editor/useDocumentContextMenu'
+
+const CodePreview = lazy(() =>
+  import('../workspace/CodePreview').then(m => ({ default: m.CodePreview }))
+)
 
 export interface ArtifactPanelProps {
   artifact: SessionArtifact | null
@@ -530,6 +533,7 @@ function ArtifactContent({
             />
           </div>
         ) : (
+          <Suspense fallback={<div className="document-preview-loading"><Spinner size={18} /></div>}>
           <CodePreview key={sessionId ?? 'local'} content={content} name={artifact.name}
             sessionId={sessionId} workspacePath={workspaceRoot} extensionAccess={!effectivePickedToken}
             showGitChanges={showGitChanges && !localResource && value?.coverage === 'current'}
@@ -563,6 +567,7 @@ function ArtifactContent({
             }}
             path={effectivePickedToken ? artifact.name : read.path ?? artifact.path} origin={inResourceTab ? 'workspace' : 'artifact'} reveal={reveal} active={active}
             onSelectionChange={setCodeSelections} onAddToConversation={onAddToConversation ? addCodeReference : undefined} />
+          </Suspense>
         )}
       </div></DocumentMenuProvider>
       {documentContextMenu}

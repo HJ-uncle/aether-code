@@ -8,6 +8,7 @@ import { applyToolResult, normalizeTool, type EngineHistoryRow } from './chat-hi
 import { hasAgentCatalogueChange, notifyAgentCatalogueChanged } from './agent-catalogue'
 import { resourceCatalogueChange, notifyResourceCatalogueChanged } from './resource-catalogue'
 import { mergeFileChanges } from './tool-file-changes'
+import type { ToolGuardianReviewState } from './security'
 import { requestSessionPreviews } from '../workbench/preview-request'
 export { extractText } from './chat-history'
 import { attachSubagentRuns, applySubagentDeletions } from './subagent-state'
@@ -134,6 +135,8 @@ export interface ToolActivity {
   liveOutputTruncated?: boolean
   liveOutputDroppedBytes?: number
   liveOutputPty?: boolean
+  /** Guardian 实时安全评估状态（started 评估中 / completed 放行或升级人工确认） */
+  guardianReview?: ToolGuardianReviewState
   /**
    * 该调用由交互卡片（提问 / 安全授权）代表，不再单独渲染工具条目。
    *
@@ -176,7 +179,10 @@ export interface ChatMessage {
   rootFollowup?: RootFollowupMessage
   content: string
   thinking: string
+  /** 工具调用列表（按发生顺序） */
   tools: ToolActivity[]
+  /** 本轮通过 fileChange 事件汇总的文件变更（流式期间实时追加） */
+  fileChanges?: EngineFileChange[]
   /** 输出时间线（流式期间精确保序；历史回放为近似顺序） */
   items: TimelineItem[]
   status: 'streaming' | 'done' | 'error' | 'aborted' | 'waiting' | 'interrupted'
@@ -1537,6 +1543,7 @@ export function useChat(options: {
         !payload.fileChange &&
         !payload.mcpElicitation &&
         !payload.mcpEvent &&
+        !(payload as { guardianReview?: unknown }).guardianReview &&
         !normalizePending(payload)
       ) {
         scheduleCommandOutputDelta(payload.commandOutputDelta, receipt, (prev, merged, latestReceipt) => {
@@ -1569,6 +1576,7 @@ export function useChat(options: {
           !payload.toolCall &&
           !payload.toolEnd &&
           !payload.toolResult &&
+          !(payload as { guardianReview?: unknown }).guardianReview &&
           !normalizePending(payload)
         ) {
           return

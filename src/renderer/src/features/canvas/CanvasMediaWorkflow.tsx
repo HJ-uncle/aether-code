@@ -1361,7 +1361,7 @@ export function CanvasMediaWorkflow({
               </div>
             )}
 
-            <div className="canvas-workflow__panel" role="tabpanel" id={`${tabId}-panel-graph`} aria-labelledby={`${tabId}-tab-graph`} hidden={tab !== 'graph'}>
+            <div className="canvas-workflow__panel canvas-workflow__panel--graph" role="tabpanel" id={`${tabId}-panel-graph`} aria-labelledby={`${tabId}-tab-graph`} hidden={tab !== 'graph'}>
               {tab === 'graph' && <>
                 <div className="canvas-workflow__toolbar">
                   <button type="button" className="btn btn--sm" disabled={mutationBusy} onClick={() => void addNode('storyboard')} data-testid="add-node-storyboard">+ 分镜</button>

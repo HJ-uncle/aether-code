@@ -278,7 +278,7 @@
 .canvas-workflow__body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   padding: 14px;
   display: flex;
@@ -286,7 +286,25 @@
   gap: 14px;
 }
 
-.canvas-workflow__panel,
+.canvas-workflow__body > :not(.canvas-workflow__panel) {
+  flex: none;
+}
+
+.canvas-workflow__panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-inline-size: 0;
+  gap: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.canvas-workflow__panel--graph {
+  overflow-y: hidden;
+}
+
 .canvas-workflow__fields {
   display: flex;
   flex-direction: column;
@@ -412,6 +430,7 @@
 
 .canvas-workflow__toolbar {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
@@ -427,6 +446,7 @@
   font-weight: 600;
   color: var(--fg-muted);
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -446,6 +466,28 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.canvas-workflow__panel--graph .canvas-workflow__nodes,
+.canvas-workflow__panel--graph .canvas-workflow__edge-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.canvas-workflow__panel--graph .canvas-workflow__nodes,
+.canvas-workflow__panel--graph .canvas-workflow__edge-list {
+  flex: 0 1 auto;
+}
+
+.canvas-workflow__panel--graph .canvas-workflow__nodes > *,
+.canvas-workflow__panel--graph .canvas-workflow__edge-list > * {
+  flex: none;
+}
+
+.canvas-workflow__panel--graph .canvas-workflow__edge-builder,
+.canvas-workflow__panel--graph > .canvas-workflow__empty-card {
+  flex: none;
 }
 
 .canvas-workflow__node {

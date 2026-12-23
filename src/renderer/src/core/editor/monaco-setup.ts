@@ -7,6 +7,9 @@
  *
  * CSP 注意：worker 由 Vite 以同源文件形式加载，index.html 里已放行 worker-src。
  */
+// Monaco 在模块求值时注册菜单和命令，译文必须先于 monaco-editor 模块加载。
+// 直接使用当前 Monaco 版本自带的语言包，避免消息索引与编辑器版本不匹配。
+import 'monaco-editor/nls/lang/zh-cn'
 import * as monaco from 'monaco-editor'
 import { fileIdentity } from './file-identity'
 import { setupMonacoMenuStyles } from './monaco-menu-styles'

@@ -12,8 +12,8 @@
  * 更新走「取旧值 → 展开覆盖 → set 新对象」。
  */
 import { useSyncExternalStore } from 'react'
-import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
+import type { Terminal } from '@xterm/xterm'
+import type { FitAddon } from '@xterm/addon-fit'
 import type { TerminalDataEvent, TerminalExitInfo } from '@shared/ipc'
 import { toast } from '@renderer/core/toast'
 import { getSettings, getSnapshot } from '@renderer/core/engine/client'
@@ -225,7 +225,30 @@ export async function pasteTerminalClipboard(id: string): Promise<void> {
   }
 }
 
-function newTerminal(id: string): { term: Terminal; fit: FitAddon } {
+let xtermModulesPromise: Promise<{
+  Terminal: typeof import('@xterm/xterm').Terminal
+  FitAddon: typeof import('@xterm/addon-fit').FitAddon
+}> | null = null
+
+function loadXtermModules(): Promise<{
+  Terminal: typeof import('@xterm/xterm').Terminal
+  FitAddon: typeof import('@xterm/addon-fit').FitAddon
+}> {
+  if (!xtermModulesPromise) {
+    xtermModulesPromise = Promise.all([
+      import('@xterm/xterm'),
+      import('@xterm/addon-fit'),
+      import('@xterm/xterm/css/xterm.css')
+    ]).then(([xterm, fitAddon]) => ({
+      Terminal: xterm.Terminal,
+      FitAddon: fitAddon.FitAddon
+    }))
+  }
+  return xtermModulesPromise
+}
+
+async function newTerminal(id: string): Promise<{ term: Terminal; fit: FitAddon }> {
+  const { Terminal, FitAddon } = await loadXtermModules()
   const preferences = getTerminalPreferences()
   const term = new Terminal({
     fontFamily: preferences.fontFamily,
@@ -378,7 +401,7 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
         (replacing && !state.sessions.some(session => session.id === replacing.id))) {
       throw new Error('连接或目标终端已变化，终端创建已取消')
     }
-    const { term, fit } = newTerminal(id)
+    const { term, fit } = await newTerminal(id)
     pendingTerm = term
 
     const transport: TerminalTransport = {

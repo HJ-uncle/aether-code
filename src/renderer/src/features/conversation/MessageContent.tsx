@@ -8,6 +8,7 @@ import { deliveryFallbackCandidates } from '@shared/delivery-fallback-contract'
 import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
 import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
 import { finalAnswerForMessage, getMessageFinalResult } from '@renderer/core/engine/final-result'
+import { collectTurnFileChanges, mergeFileChanges, type TurnFileChangeKind } from '@renderer/core/engine/tool-file-changes'
 import { getEngineSource, getExpectedEngine, isEngineReady } from '@renderer/core/engine/source'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
@@ -41,6 +42,68 @@ import { sessionDeliveryProse } from './delivery-prose'
 import { parseMentionContent, type Mention } from './shared/mention-context'
 import { useSessionReferenceNavigation } from './ReferenceNavigation'
 import { sessionChangePathKey } from '../artifacts/file-changes'
+import { sessionFileChangeStats } from '../artifacts/file-change-presentation'
+import { ChangeReviewActions } from '../artifacts/ChangeReviewActions'
+import { Popover } from '@renderer/ui/Popover'
+import type { ArtifactNavigation } from '../sessions/session-presentation'
+import { sessionProgressTurnScope } from './turn-progress'
+
+// Only mount the receipt merge and line diffs while the popover is present.
+function TurnFileDetails({ files, message, processTools, sessionId, fileContext, turnRunning, readOnly, onViewArtifacts }:
+  Pick<MessageContentProps, 'message' | 'sessionId' | 'fileContext' | 'readOnly'> & {
+    files: ReturnType<typeof collectTurnFileChanges>['files']
+    onViewArtifacts?: () => void
+    processTools: NonNullable<ChatMessage['tools']>
+    turnRunning: boolean
+  }): JSX.Element {
+  const root = fileContext.workspaceRoot
+  const changes = useMemo(() => mergeFileChanges(
+    message.fileChanges,
+    processTools.flatMap(tool => [tool.change, tool.changes, tool.commandJob?.sessionId === sessionId ? tool.commandJob.changes : undefined])
+  ).filter(change => !change.sessionId || change.sessionId === sessionId).map(change => change.sessionId ? change : { ...change, sessionId }), [message.fileChanges, processTools, sessionId])
+  const statsByPath = useMemo(() => {
+    const stats = new Map<string, ReturnType<typeof sessionFileChangeStats>>()
+    for (const change of changes) {
+      const key = sessionChangePathKey(change.path, root)
+      const previous = stats.get(key)
+      if (previous === null) continue
+      const next = sessionFileChangeStats(change)
+      stats.set(key, previous && next ? {
+        added: previous.added + next.added,
+        removed: previous.removed + next.removed,
+        approximate: previous.approximate || next.approximate
+      } : next)
+    }
+    return stats
+  }, [root, changes])
+  const prefix = root?.replace(/\\/g, '/').replace(/\/+$/, '')
+  const labels: Record<TurnFileChangeKind, string> = { created: '新增', deleted: '删除', modified: '修改' }
+  return <>
+    <div className="work-message__file-summary-card-head">
+      <span>文件修改</span>
+      {changes.length ? <ChangeReviewActions mode="turn" sessionId={sessionId} workspacePath={root}
+        changes={changes} streaming={turnRunning} disabled={readOnly} onChanged={() => undefined}
+        revertActionLabel="撤回修改" showBlockedHint={false} /> : null}
+      {onViewArtifacts ? <button type="button" className="work-message__view-artifacts" onClick={onViewArtifacts}>查看成果</button> : null}
+    </div>
+    <ul className="work-message__file-summary-list" aria-label="修改文件列表">
+      {files.map(item => {
+        const stats = statsByPath.get(sessionChangePathKey(item.path, root))
+        const path = item.path.replace(/\\/g, '/')
+        return <li key={item.path} className="work-message__file-summary-item">
+          <span className={`work-message__file-summary-kind work-message__file-summary-kind--${item.kind}`}>{labels[item.kind]}</span>
+          <span className="work-message__file-summary-path" title={item.path}>
+            {prefix && path.toLowerCase().startsWith(`${prefix.toLowerCase()}/`) ? path.slice(prefix.length + 1) : path}
+          </span>
+          {stats ? <span className="work-message__file-summary-stats" title={stats.approximate ? '行数为估算值' : undefined}>
+            <span className="work-message__file-summary-add">{stats.approximate ? '≈' : ''}+{stats.added}</span>
+            <span className="work-message__file-summary-del">{stats.approximate ? '≈' : ''}−{stats.removed}</span>
+          </span> : null}
+        </li>
+      })}
+    </ul>
+  </>
+}
 
 export interface MessageReveal {
   messageId: string
@@ -77,6 +140,7 @@ export interface MessageContentProps {
   onFileKeyDown?: (event: KeyboardEvent<HTMLElement>) => void
   onOpenFile?: (path: string) => void
   onOpenChange?: (change: EngineFileChange) => void
+  onOpenArtifacts?: (request: ArtifactNavigation) => void
   revealTool?: { toolId: string; revision: number } | null
   reveal?: MessageReveal
   turnSegments?: SessionMessageSegment[]
@@ -100,7 +164,7 @@ export interface MessageContentProps {
 
 /** Message presentation is shared; the owning conversation supplies its actions and approvals. */
 export const MessageContent = memo(function MessageContent({
-  message, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange,
+  message, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange, onOpenArtifacts,
   revealTool = null, reveal, turnSegments, processKey, todos, planAtTurnBottom, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
   userActions, replyActions, replyMenuItems, usage, footer, children, resizeBlocks
 }: MessageContentProps): JSX.Element {
@@ -201,10 +265,17 @@ export const MessageContent = memo(function MessageContent({
   const showDirectProcessPanel = hasRecords && (!inProcessPlan || planToolStats.assigned === 0)
   const showFallbackProcessPanel = hasRecords && Boolean(inProcessPlan) && planToolStats.assigned > 0 && (planToolStats.unassigned > 0 || Boolean(revealTool))
   const hasProcess = hasRecords || Boolean(plan)
+  // Live turns show activity inline. The separate transcript keeps its own disclosure.
+  const inlineProcess = turnRunning && !showAllContent
+  const showProcessToggle = hasProcess && !inlineProcess
+  const [fileSummaryOpen, setFileSummaryOpen] = useState(false)
+  const turnFileChanges = useMemo(
+    () => collectTurnFileChanges({ fileChanges: message.fileChanges, tools: message.tools }),
+    [message.fileChanges, message.tools]
+  )
   const hasReplyContent = presentation.some(segment => segment.kind === 'answer' || segment.kind === 'content')
   const hasStandaloneActivity = presentation.some(segment => segment.kind === 'tool' || segment.kind === 'collaboration')
-  // For image work, keep an explicit inspection open when the image arrives. With no
-  // manual choice the running/settled default still collapses the completed process.
+  // Image and plan inspections keep the same manual choice across run phases.
   const hasImageStep = processTools.some(tool =>
     tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio'
   )
@@ -213,7 +284,7 @@ export const MessageContent = memo(function MessageContent({
   const processPhase = turnRunning ? 'running' : 'settled'
   const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${hasImageStep ? 'image-process' : plan ? 'plan-process' : processPhase}`)
   const [revealedProcess, setRevealedProcess] = useRevealOpen(followupTarget)
-  const processOpen = revealedProcess || (processMemory ?? defaultProcessOpen ?? turnRunning)
+  const processOpen = inlineProcess || revealedProcess || (processMemory ?? defaultProcessOpen ?? false)
   // A folded process is not visible output. Keep acknowledging active work
   // instead of leaving only its disclosure bar and an empty reply.
   const awaitingVisibleOutput = showProcessing && turnRunning && !message.error && !hasReplyContent && !hasStandaloneActivity && (!hasProcess || !processOpen)
@@ -244,8 +315,8 @@ export const MessageContent = memo(function MessageContent({
     // A phase change updates the memory setter; it is not a fresh reveal request.
     if (previous?.scope === processScope && previous.toolId === revealTool.toolId && previous.revision === revealTool.revision) return
     consumedReveal.current = { scope: processScope, toolId: revealTool.toolId, revision: revealTool.revision }
-    setProcessOpen(true)
-  }, [processScope, revealTool, setProcessOpen])
+    if (!inlineProcess) setProcessOpen(true)
+  }, [inlineProcess, processScope, revealTool, setProcessOpen])
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -317,20 +388,21 @@ export const MessageContent = memo(function MessageContent({
         </SessionUserMessageBody>
       ) : (
         <>
-          {hasProcess ? <div ref={processBar} className="work-message__process-bar" data-expanded={processOpen ? 'true' : undefined}><button
-            type="button"
-            className="work-message__process-toggle"
-            aria-expanded={processOpen}
-            aria-controls={processId}
-            aria-label={processOpen ? '收起过程' : '展开过程'}
-            onClick={toggleProcess}
-          >
-            <span>过程</span>
-            {plan ? <small aria-live="polite">{todoSummary(plan)}</small> : processTools.length ? <small>{processTools.length} 步</small> : null}
-            {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
-            <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
-          </button>
-            {processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label="过程导航">
+          {showProcessToggle || turnFileChanges.totalFiles > 0 ? <div ref={processBar} className="work-message__process-bar" data-expanded={showProcessToggle && processOpen ? 'true' : undefined}>
+            {showProcessToggle ? <button
+              type="button"
+              className="work-message__process-toggle"
+              aria-expanded={processOpen}
+              aria-controls={processId}
+              aria-label={processOpen ? '收起过程' : '展开过程'}
+              onClick={toggleProcess}
+            >
+              <span>过程</span>
+              {plan ? <small aria-live="polite">{todoSummary(plan)}</small> : processTools.length ? <small>{processTools.length} 步</small> : null}
+              {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
+              <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
+            </button> : null}
+            {showProcessToggle && processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label="过程导航">
               {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
                 aria-label={direction === 'first' ? '查看最早步骤' : '查看最新步骤'} title={direction === 'first' ? '查看最早步骤' : '查看最新步骤'}
                 onClick={() => {
@@ -338,6 +410,26 @@ export const MessageContent = memo(function MessageContent({
                   if (viewport) { viewport.dispatchEvent(new Event(`work-process-${direction}`)); viewport.focus({ preventScroll: true }) }
                 }}><Icon name={direction === 'first' ? 'chevron-double-up' : 'chevron-double-down'} size={15} /></button>)}
             </div> : null}
+            {turnFileChanges.totalFiles > 0 ? (
+              <Popover label="本轮已修改文件" align="end" width={440} fitHeight flush
+                open={fileSummaryOpen} onOpenChange={setFileSummaryOpen}
+                className="work-message__file-summary" panelClassName="work-message__file-summary-card"
+                trigger={({ open }) => (
+                  <button type="button" className="work-message__file-summary-trigger" aria-haspopup="dialog" aria-expanded={open}>
+                    已修改 {turnFileChanges.totalFiles} 个文件
+                  </button>
+                )}>
+                <TurnFileDetails files={turnFileChanges.files} message={message} processTools={processTools}
+                  sessionId={sessionId} fileContext={fileContext} turnRunning={turnRunning} readOnly={readOnly}
+                  onViewArtifacts={onOpenArtifacts ? () => {
+                    setFileSummaryOpen(false)
+                    const scope = sessionProgressTurnScope(sessionId, { id: message.id, messages: [message] })
+                    const file = turnFileChanges.files.find(item => item.kind !== 'deleted')
+                    onOpenArtifacts({ sessionId, path: (file ?? turnFileChanges.files[0]).path,
+                      view: file ? 'current' : 'operation', turnScope: scope.kind === 'turn' ? scope : { kind: 'session' } })
+                  } : undefined} />
+              </Popover>
+            ) : null}
           </div> : null}
           <div id={processId} className="work-message__timeline" onPointerDownCapture={preserveCollaborationLayout}
             onFocusCapture={preserveCollaborationLayout} onKeyDownCapture={preserveCollaborationLayout}>

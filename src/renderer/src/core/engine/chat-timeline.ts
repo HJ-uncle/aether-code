@@ -29,10 +29,16 @@ export function settleOrphanRunningTools(
 ): ToolActivity[] {
   let changed = false
   const next = tools.map((tool) => {
-    if (tool.state !== 'running' || isDetachedRunningTool(tool) || keepIds?.has(tool.id)) return tool
+    const clearGhostGuardian = tool.guardianReview?.phase === 'started' && !keepIds?.has(tool.id)
+    if (tool.state !== 'running' || isDetachedRunningTool(tool) || keepIds?.has(tool.id)) {
+      if (!clearGhostGuardian) return tool
+      changed = true
+      return { ...tool, guardianReview: undefined }
+    }
     changed = true
     return {
       ...tool,
+      ...(tool.guardianReview?.phase === 'started' ? { guardianReview: undefined } : {}),
       state: status,
       metadata: {
         ...tool.metadata,

@@ -1,8 +1,8 @@
-import { useEffect, useState, type JSX } from 'react'
+import { lazy, Suspense, useEffect, useState, type JSX } from 'react'
 import { ApplicationView } from '@renderer/app/ApplicationView'
-import { AppSettingsView } from '@renderer/features/settings/AppSettingsView'
 import { subscribeSectionRequest } from '@renderer/features/settings/app-settings-navigation'
 import { Dialog } from '../ui/Dialog'
+import { Spinner } from '../ui/ui-primitives'
 import { IconProvider } from '../ui/icons'
 import { useApp } from '@renderer/core/app-context'
 import { useTheme } from '@renderer/core/useTheme'
@@ -15,6 +15,10 @@ import { StatusBar } from './StatusBar'
 import { GitDiffHost } from '@renderer/features/git/GitDiffHost'
 import { HelpDialogs } from '@renderer/features/help/help-menu'
 import './shell.css'
+
+const AppSettingsView = lazy(() =>
+  import('@renderer/features/settings/AppSettingsView').then(m => ({ default: m.AppSettingsView }))
+)
 
 /** The application owns one workspace surface and shared global overlays. */
 export function ApplicationShell(): JSX.Element {
@@ -45,7 +49,11 @@ export function ApplicationShell(): JSX.Element {
               className="work-settings-dialog"
               onClose={() => setSessionSettingsOpen(false)}
             >
-              <AppSettingsView controller={controller} />
+              {sessionSettingsOpen && (
+                <Suspense fallback={<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: 320 }}><Spinner size={18} /></div>}>
+                  <AppSettingsView controller={controller} />
+                </Suspense>
+              )}
             </Dialog>
           )} />
         </IconProvider>

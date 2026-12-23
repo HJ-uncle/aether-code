@@ -551,10 +551,13 @@ export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
     liveOutputTruncated: _liveOutputTruncated,
     liveOutputDroppedBytes: _liveOutputDroppedBytes,
     liveOutputPty: _liveOutputPty,
+    guardianReview,
     ...rest
   } = previous
+  const settledGuardianReview = guardianReview?.phase === 'started' ? undefined : guardianReview
   return {
     ...rest,
+    ...(settledGuardianReview ? { guardianReview: settledGuardianReview } : {}),
     planStepId: normalized.planStepId ?? previous.planStepId ?? subagent?.planStepId ?? normalized.subagentRef?.identity.planStepId,
     name,
     result:

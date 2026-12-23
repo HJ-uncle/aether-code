@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useMotionPresence } from './MotionPresence'
-import { OverlayScope, useOverlay } from './overlay'
+import { hasChildModal, OverlayScope, useOverlay } from './overlay'
 
 /** 浮层展开方向 */
 export type PopoverPlacement = 'up' | 'down'
@@ -125,7 +125,9 @@ export function Popover({
     if (
       disabled ||
       !anchor.isConnected ||
-      anchor.closest('[hidden], [inert]') ||
+      anchor.closest('[hidden]') ||
+      // 子确认框会临时隔离触发区；此时卸载浮层会中断等待确认的操作。
+      (anchor.closest('[inert]') && !hasChildModal(overlay.id)) ||
       !anchor.getClientRects().length
     ) {
       setOpen(false)
@@ -164,7 +166,7 @@ export function Popover({
 
     setPos(previous => previous?.left === left && previous.top === top && previous.placement === side
       ? previous : { left, top, placement: side })
-  }, [placement, align, disabled, fitHeight, setOpen])
+  }, [placement, align, disabled, fitHeight, setOpen, overlay.id])
 
   // 打开后先量一次；面板尺寸可能因内容异步变化（列表加载完成），用 ResizeObserver 跟随
   useLayoutEffect(() => {

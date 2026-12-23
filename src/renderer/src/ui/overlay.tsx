@@ -72,6 +72,10 @@ function active(layer: Layer): boolean { return layer.open }
 function top(): Layer | undefined { return ordered().findLast(active) }
 function topModal(): Layer | undefined { return ordered().findLast(layer => active(layer) && layer.read().modal) }
 export function getTopOverlayId(): string | null { return top()?.id ?? null }
+export function hasChildModal(id: string): boolean {
+  const modal = topModal()
+  return Boolean(modal && modal.id !== id && descendant(modal, id))
+}
 export function isTopOverlay(id: string): boolean { return top()?.id === id }
 
 function roots(id: string, includeTriggers = false): HTMLElement[] {

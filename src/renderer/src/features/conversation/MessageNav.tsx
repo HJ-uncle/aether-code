@@ -3,7 +3,7 @@ import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { DisplayHistoryTurn } from '@renderer/core/engine/display-history'
 import { toast } from '@renderer/core/toast'
 import { MessageNavRail, type NavTurn } from './shared/MessageNavRail'
-import { userMessageText } from './shared/mention-context'
+import { copyUserMessage } from './shared/user-message-clipboard'
 import { sessionNavigationTurns, type SessionNavigationGroup } from './message-nav'
 import type { ConversationTurnWindowHandle } from './ConversationTurnWindow'
 import './message-nav.css'
@@ -11,10 +11,12 @@ import './message-nav.css'
 const TURN_SELECTOR = '.conversation-turn-window .work-conversation-turn[data-turn-id]'
 
 export function MessageNav({
-  sessionKey, messages, groups, historyIndex, loadedTurnIds, onLoadTurn, scrollRef, windowRef, onInspectHistory, onLatest, onPositioned
+  sessionKey, sessionId, workspaceRoot, messages, groups, historyIndex, loadedTurnIds, onLoadTurn, scrollRef, windowRef, onInspectHistory, onLatest, onPositioned
 }: {
   /** Include engine source as well as task id so marks never cross engines. */
   sessionKey: string
+  sessionId?: string
+  workspaceRoot?: string | null
   messages: ChatMessage[]
   groups: readonly SessionNavigationGroup[]
   historyIndex?: readonly DisplayHistoryTurn[] | null
@@ -91,9 +93,9 @@ export function MessageNav({
     onLatest()
   }, [onLatest])
   const copyText = useCallback((message: ChatMessage): void => {
-    void navigator.clipboard.writeText(userMessageText(message.content))
+    void copyUserMessage(message.content, { sessionId, workspaceRoot, attachments: message.attachments })
       .then(() => toast.success('已复制'), () => toast.error('复制失败，请重试'))
-  }, [])
+  }, [sessionId, workspaceRoot])
   const copy = useCallback((message: ChatMessage) => {
     // Never copy the abbreviated index preview as though it were the prompt.
     const existing = current.current.messages.find(item => item.id === message.id)

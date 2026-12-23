@@ -9,7 +9,12 @@ import { getEngineSource } from '@renderer/core/engine/source'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { commandJobActive, commandJobDisplayLabel, commandJobInvocation, commandJobStopMessage, commandToolState, mergeCommandJob } from '@renderer/core/engine/command-job-state'
-import { normalizeGuardianDecisionMeta, type GuardianDecisionMeta } from '@renderer/core/engine/security'
+import {
+  guardianReviewToDecisionMeta,
+  normalizeGuardianDecisionMeta,
+  type GuardianDecisionMeta,
+  type ToolGuardianReviewState
+} from '@renderer/core/engine/security'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { cancelCommandJob, commandJobMissing, deleteCommandJob, ingestCommandJob, refreshCommandJobs, refreshCommandOutput, restartCommandJob, useCommandJob } from '@renderer/core/engine/command-job-store'
 import { MotionPresence, useMotionVisibility } from '@renderer/ui/MotionPresence'
@@ -44,9 +49,12 @@ const GUARDIAN_BADGE_STYLE = {
 
 function guardianApprovalTitle(approval: GuardianDecisionMeta): string {
   const risk = GUARDIAN_RISK_TEXT[approval.riskLevel] ?? GUARDIAN_RISK_TEXT.unknown
+  const duration = approval.durationMs > 0
+    ? ` · ${approval.durationMs >= 1000 ? `${(approval.durationMs / 1000).toFixed(1)}s` : `${approval.durationMs}ms`}`
+    : ''
   return approval.reason
-    ? `Guardian 自动放行 · ${risk}：${approval.reason}`
-    : `Guardian 自动放行 · ${risk}`
+    ? `Guardian 自动放行 · ${risk}${duration}：${approval.reason}`
+    : `Guardian 自动放行 · ${risk}${duration}`
 }
 
 function resolveJobGuardianApproval(job: CommandJobSnapshot, explicit?: GuardianDecisionMeta): GuardianDecisionMeta | undefined {
@@ -59,7 +67,7 @@ function resolveJobGuardianApproval(job: CommandJobSnapshot, explicit?: Guardian
   return candidate?.decision === 'approve' ? candidate : undefined
 }
 
-export function CommandJobCard({ job: initial, sessionId, active: surfaceActive = true, preserveHistory = false, presentation = 'card', readOnly = false, guardianApproval: explicitGuardianApproval }: { job: CommandJobSnapshot; sessionId: string; active?: boolean; preserveHistory?: boolean; presentation?: 'card' | 'service'; readOnly?: boolean; guardianApproval?: GuardianDecisionMeta }): JSX.Element {
+export function CommandJobCard({ job: initial, sessionId, active: surfaceActive = true, preserveHistory = false, presentation = 'card', readOnly = false, guardianApproval: explicitGuardianApproval, guardianReview }: { job: CommandJobSnapshot; sessionId: string; active?: boolean; preserveHistory?: boolean; presentation?: 'card' | 'service'; readOnly?: boolean; guardianApproval?: GuardianDecisionMeta; guardianReview?: ToolGuardianReviewState }): JSX.Element {
   const { engine, ready } = useApp()
   const visible = useWorkbenchVisible()
   const remoteReadOnly = engine.snapshot.mode === 'remote'
@@ -107,7 +115,14 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   const stopMessage = commandJobStopMessage(job)
   const label = job.background ? '后台命令' : '执行命令'
   const state = commandToolState(job)
-  const guardianApproval = resolveJobGuardianApproval(job, explicitGuardianApproval)
+  const guardianReviewing = guardianReview?.phase === 'started'
+  const guardianApprovalFromReview =
+    guardianReview?.phase === 'completed' && guardianReview.decision === 'approve' && !guardianReview.fallback
+      ? guardianReviewToDecisionMeta(guardianReview)
+      : undefined
+  const guardianApproval = guardianReviewing
+    ? undefined
+    : (guardianApprovalFromReview ?? resolveJobGuardianApproval(job, explicitGuardianApproval))
   const { triggerProps, tooltip } = useHoverDetail({
     enabled: !servicePresentation && Boolean(commandPreview), label, preferredSide: 'above',
     content: <div className="logline-hover__target">{commandText}</div>
@@ -282,9 +297,19 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
             <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
             <strong>{name}</strong>
             <span className="work-service-card__status" role="status" aria-label="命令状态">{commandJobDisplayLabel(job)}</span>
-            {guardianApproval ? (
+            {guardianReviewing ? (
               <span
-                className="command-job-card__guardian-badge"
+                className="command-job-card__guardian-badge command-job-card__guardian-badge--reviewing"
+                title="Guardian 正在对该操作进行实时安全评估…"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="logline__guardian-dot" aria-hidden="true" />
+                Guardian 正在安全评估…
+              </span>
+            ) : guardianApproval ? (
+              <span
+                className="command-job-card__guardian-badge command-job-card__guardian-badge--approved"
                 title={guardianApprovalTitle(guardianApproval)}
                 style={GUARDIAN_BADGE_STYLE}
               >
@@ -330,9 +355,19 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
         <span className="logline__name">{label}</span>
         <span className="logline__summary">{commandSummary}</span>
         {includeStatus && !feedback?.routine ? <span className={`logline__status command-job-card__status${cancelledByStop ? ' command-job-card__status--stopped' : ''}`} role="status" aria-label="命令状态">{statusLabel}</span> : null}
-        {guardianApproval ? (
+        {guardianReviewing ? (
           <span
-            className="command-job-card__guardian-badge"
+            className="command-job-card__guardian-badge command-job-card__guardian-badge--reviewing"
+            title="Guardian 正在对该操作进行实时安全评估…"
+            role="status"
+            aria-live="polite"
+          >
+            <span className="logline__guardian-dot" aria-hidden="true" />
+            Guardian 正在安全评估…
+          </span>
+        ) : guardianApproval ? (
+          <span
+            className="command-job-card__guardian-badge command-job-card__guardian-badge--approved"
             title={guardianApprovalTitle(guardianApproval)}
             style={GUARDIAN_BADGE_STYLE}
           >

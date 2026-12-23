@@ -1,0 +1,302 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"><title>长会话加载专项 · Aether × Codex</title><style>:root{--text:#182d31;--muted:#506467;--green:#006957;--line:#d8e1de;--paper:#fff;--mint:#e4f4ed;--light:#f3f7f5;--blue:#385785;color-scheme:light;font:16px/1.8 'Segoe UI','Microsoft YaHei',sans-serif;color:var(--text);background:#f2f6f4}*{box-sizing:border-box}body{margin:0}main{width:min(1110px,100%);margin:auto;background:var(--paper);padding:32px clamp(18px,5.3vw,66px) 60px}header{padding:0 0 24px;border-bottom:1px solid var(--line)}.path,footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:14px}.label{margin:32px 0 8px;text-transform:uppercase;font-weight:650;letter-spacing:.15em;font-size:13px;color:var(--green)}h1,h2,h3,figcaption{line-height:1.37;text-wrap:balance}h1{font-size:clamp(26px,3.6vw,38px);letter-spacing:-.02em;margin:8px 0 10px}header p{margin:0;color:var(--muted)}h2{margin:48px 0 18px;padding-top:25px;border-top:1px solid var(--line);font-size:clamp(21px,2.7vw,27px);scroll-margin-top:10px}h3{margin-top:30px;font-size:19px}a{color:var(--green);text-underline-offset:4px;text-decoration-thickness:1px}a:hover{color:#158871}a:focus-visible,.tablewrap:focus-visible{outline:3px solid #e8a648;outline-offset:4px}blockquote{background:var(--mint);border-left:4px solid var(--green);margin:24px 0;padding:17px 22px;border-radius:0 8px 8px 0}blockquote p{margin:0}blockquote+p{display:flex;gap:7px 18px;flex-wrap:wrap;font-size:14px;line-height:1.65;margin:0}strong{font-weight:650}p,li,td{overflow-wrap:anywhere}ol,ul{padding-left:1.45em}li{margin:11px 0}li::marker{font-weight:bold;color:var(--green)}code{font:.88em/1.6 Consolas,monospace;background:var(--light);border-radius:4px;padding:1px 4px;white-space:normal;overflow-wrap:anywhere}.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:8px;margin:17px 0 21px}table{border-collapse:collapse;width:100%;min-width:660px;font-size:14px;line-height:1.7}th,td{vertical-align:top;padding:11px 13px;border-bottom:1px solid var(--line);text-align:left}th{background:var(--light);color:var(--muted);font-size:13px}td:first-child{font-weight:600;min-width:116px}td[align=right],th[align=right]{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}td strong{color:var(--green)}tr:last-child td{border-bottom:0}tr:hover td{background:var(--light)}figure{margin:22px 0}figcaption{font-weight:650;margin:0 0 10px;font-size:15px}small{color:var(--muted);margin-left:10px;font-weight:400}.comparison{display:grid;grid-template-columns:1fr 1fr;gap:14px}.sample{border:1px solid var(--line);border-radius:9px;padding:17px 20px;background:#fafcfb}.sample strong{color:var(--green);font-size:19px}.sample .sub{font-size:14px;line-height:1.6;color:var(--muted)}.visual{display:flex;gap:19px;height:137px;margin-top:14px}.rail{width:12px;background:repeating-linear-gradient(#8eaaa2 0 2px,transparent 2px 9px)}.body{flex:1;display:flex;flex-direction:column;gap:6px;font-size:13px;text-align:center;font-weight:550}.empty,.sheet{display:grid;place-items:center;border-radius:5px}.empty{height:36px;color:var(--muted);border:1px dashed #99afa7;background:#eef2f0}.all .empty{height:94px;background:repeating-linear-gradient(#eff3f0 0 14px,#dce7e0 14px 15px)}.sheet{flex:1;background:var(--mint);color:var(--green)}.bar{position:relative;width:6px;background:#e2eae6;border-radius:8px}.bar i{position:absolute;bottom:0;left:0;width:100%;height:43px;background:var(--green);border-radius:8px}.all .bar i{height:12px;background:var(--blue)}.all .sheet{background:#e7eff9;color:var(--blue)}.all strong{color:var(--blue)}footer{padding-top:22px;margin-top:32px;border-top:1px solid var(--line)}@media(max-width:670px){.comparison{grid-template-columns:1fr}.sample{padding:14px}.path{font-size:13px;gap:6px}main{padding-top:19px}blockquote{padding:14px 16px}h2{margin-top:30px}table{font-size:13px}th,td{padding:8px 10px}.label{margin-top:22px}small{display:block;margin:4px 0 0}body{font-size:15px}}@media print{body{background:white;font-size:10pt}main{padding:0}a{color:inherit;text-decoration:none}.tablewrap{overflow:visible}table{min-width:0;font-size:8pt}th,td{padding:5px}h2,h3{break-after:avoid}figure,tr{break-inside:avoid}.path,footer,blockquote+p{display:none}}</style></head><body><main><header><div class="path"><a href="index.html#matrix">← 返回 115 项能力矩阵</a><span>Windows 本机调研　/　2026.12.23</span></div><div class="label">Aether × Codex　/　长会话专项</div><h1>打开长会话，时间花在哪？</h1><p>从左侧短线和右侧滚动条，追到历史读取、状态恢复与虚拟列表。</p></header><blockquote>
+<p><strong>截图中的判断基本正确。</strong> Codex 能先拿最近几轮，让左侧导航单独查位置，右侧正文只为已加载的内容和缺口计算高度。Aether 已经有虚拟列表；在本次实验中，耗时最多的工作发生在挂载消息之前。先改历史读取和状态恢复，再改滚动条对应的布局。</p>
+</blockquote>
+<p><a href="#scroll">01 读懂截图</a>　<a href="#codex">02 Codex 链路</a>　<a href="#aether">03 Aether 链路</a>　<a href="#bench">04 本机实测</a>　<a href="#plan">05 改动顺序</a>　<a href="#evidence">06 证据与复测</a></p>
+<h2 id="scroll">01　同一份历史，为什么两个滚动条不一样</h2>
+<p><strong>左边是“去哪儿”，右边是“这段内容有多高”。</strong> Codex 左侧的短线用于定位用户输入。支持稀疏导航时，即使某轮正文还没读入，也能先知道它的位置；同一轮里还可能有多次用户输入。右侧滑块反映当前滚动容器的高度比例，既不是总消息条数，也不是加载进度。</p>
+<p>假设会话共有 500 轮，正文只载入了末尾几轮：</p><figure><figcaption>同一份长历史，两个滚动区域 <small>布局示意 · 不按比例</small></figcaption><div class="comparison"><div class="sample gap"><strong>Codex</strong><div class="sub">缺少一整段，也只放一个缺口</div><div class="visual" aria-hidden="true"><div class="rail"></div><div class="body"><div class="empty">未读的一段 · 1 个缺口</div><div class="sheet">已加载 5 轮</div></div><div class="bar"><i></i></div></div></div><div class="sample all"><strong>Aether</strong><div class="sub">未读轮次依然逐行占高度</div><div class="visual" aria-hidden="true"><div class="rail"></div><div class="body"><div class="empty">未读的多轮 · 逐行估高</div><div class="sheet">已加载 10 轮</div></div><div class="bar"><i></i></div></div></div></div></figure>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>比较项</th>
+<th>Codex 的分段历史路径</th>
+<th>Aether Work 当前路径</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>左侧导航</td>
+<td>可以后台读轮次位置，预览再单独取</td>
+<td>随展示页取完整导航目录，再与本地分组拼接</td>
+</tr>
+<tr>
+<td>较早的一段尚未加载</td>
+<td>连续缺失段用一个 <code>gap</code> 表示，初估 <strong>144 px</strong>；跳转后可有多个缺口</td>
+<td>每轮目录都建布局行，未测量默认 <strong>160 px / 轮</strong>，即使没有正文也留高度</td>
+</tr>
+<tr>
+<td>右边能拖多远</td>
+<td>已知内容高度加缺口；补页、测高、回收都会改变滑块</td>
+<td>500 行都未测量时已估算 <strong>80,000 px</strong>；挂载节点仍然很少</td>
+</tr>
+<tr>
+<td>直接跳到很早的提问</td>
+<td>目标位置可按游标补出独立的一段</td>
+<td>可按 <code>anchorMessageId</code> 加载目标页，再定位和测高</td>
+</tr>
+</tbody></table></div>
+<p>因此 Codex 可以同时出现<strong>很多短线和很长的滑块</strong>。这也有代价：拖到顶部不一定等于已到整段会话的第一条。不能从截图反算已加载轮数；也不能据 Aether 红框内只有“过程 4 步”就认定答案丢失。那需要单独核对该轮是否有最终回复、是否折叠、是否仍在补正文。累计 token 数不等于显示数据量。</p>
+<h2 id="codex">02　Codex：把恢复执行、读历史、查目录和渲染拆开</h2>
+<p>下列数字来自本机 Windows <strong>26.1218.5643.0</strong> 安装包的 WebView 静态代码，并交叉检查了之前的 <strong>26.1215.5372.0</strong> 解包树。描述的是本地、支持分页、普通文本会话的相关路径，不是对截图那一次的抓包。一个 <strong>turn</strong> 是一轮交互，一个 <strong>item</strong> 可以是一条提问、回答、命令或工具事件；一轮可能有很多项。</p>
+<ol>
+<li><strong>先查线程信息。</strong> 打开路径可先以 <code>thread/read</code>、<code>includeTurns:false</code> 读取元数据。恢复执行的 <code>thread/resume</code> 支持 <code>excludeTurns</code>，不要求整份历史随恢复结果回到界面。未加载线程存在预览与恢复重叠的路径；版本、轮次 ID 和读取选项一致时可复用预览。支持分页且开关启用时会抑制恢复后自动排空剩余历史。</li>
+<li><strong>从最新的 5 轮开始。</strong> 普通分页读默认按时间倒序取最近 <strong>5 轮</strong>，显示时翻回正序。<code>thread/turns/list</code> 可只拿轮次位置（<code>notLoaded</code>）或摘要（<code>summary</code>）。本地分页路径可根据元数据投影，或继续调用 <code>thread/items/list</code>：常见单次请求不超过 <strong>100 个条目</strong>，这一条路径的共享主预算是 <code>100 × min(轮次请求量, 5)</code>。某一轮内容很多时可以用掉多批，剩下的内容有独立游标；还可能另读轮首。<strong>不是 5 条消息，不是每轮固定 100 条，也没有证据证明统一的首屏字节上限。</strong></li>
+<li><strong>按需取重内容。</strong> 符合条件时发送 <code>deferOutput</code>，暂不随条目返回命令或 MCP 结果。需要查看时按线程、轮次、条目 ID 用 <code>thread/items/read</code> 补读。桌面查询键含 <code>deferred-item</code>，有结果校验和缓存。对应开源实现对成功且输出非空的命令、部分无错误的普通文本 MCP 结果有明确限制，不是所有错误和结构化结果都隐藏。延后传输并不证明底层完全没有读盘。</li>
+<li><strong>按视口补缺。</strong> 把已加载的连续段和缺口放在一起，缺口两端可分别指向更老或更新的游标。协调器默认距离阈值 <strong>800 px</strong>；向上读时可提前触发，关闭预取时阈值是 <strong>0</strong>，缺口进入视口仍可加载。普通边界请求默认 <strong>5 轮</strong>，向旧为 <code>desc</code>，向新为 <code>asc</code>。同页在途请求复用，游标没推进会报错；切换会话或版本变化时拒绝过期结果。它不要求每一次都滚到第一个像素才发请求。</li>
+<li><strong>左侧另走轻量查询。</strong> 非子代理、历史尚不完整且支持该模式时，<code>prompt-rail-history</code> 使用 <code>listThreadTurnPositions</code>，查询新鲜期 <strong>30 秒</strong>。后台每页最多 <strong>100 轮</strong>、最多 <strong>10 页</strong>，只保留轮次 ID、页位置和偏移。第 10 页后仍有下一页则该函数返回 <code>null</code>，不是保证显示前 1,000 条。目标预览可以定位后单取 <strong>1 轮</strong>，预览文本默认最多 <strong>240 字符</strong>；点击可借助目标游标定位到该段，不需要先拼齐两段之间的所有正文。</li>
+<li><strong>仅绘制视口附近的行。</strong> 用高度表与二分定位可见区，按屏高和邻近行计算缓冲区；有实测高度时优先用实测，无行估值时通用回退为 <strong>280 px</strong>。<code>ResizeObserver</code> 修正高度。滚动状态记录距离底部、锚点 key、窗口和高度；在前方插入内容时按锚点新旧几何差纠偏，缺口不作为稳定锚点。</li>
+<li><strong>有条件地回收旧内容。</strong> 支持恢复锚点、已恢复且没有未完成请求等条件满足时，最近连续段按每轮 <code>max(1, items.length)</code> 计量，超过 <strong>1,000</strong> 才尝试裁剪，使用 <strong>500</strong> 作为保留预算参考。可保护正在查看的内容、进行中轮次和必要关联项，先确认可恢复游标再释放。因此既不是固定保留 500 轮，也不是只把 DOM 隐藏。</li>
+</ol>
+<p><strong>重要例外。</strong> 旧协议可以走 <code>initialTurnsPage</code>，某些情况下回到 <code>includeTurns:true</code> 或后台补齐。另有受开关控制的 <code>thread/timeline/list</code> 路径（请求 500 个时间线条目）、云端有界预览、搜索与完整历史读取等。不可把任一数字推广成所有会话的固定值。开源服务端缺省页大小 <strong>25</strong>、最大 <strong>100</strong>，和桌面主动指定 <strong>5</strong> 并不矛盾。</p>
+<p><strong>存储并不总是按页。</strong> 本地开源 Core 的 <code>Paginated</code> 线程可走 SQLite 游标、分段和 <code>LIMIT</code>；首次可能需要建立投影。兼容路径明确先重放整份 rollout 再分页，原因包括回滚、压缩会改变前序轮次。桌面流畅的直接证据是它能限制传到 UI 和进入布局的数据，不能据此断言所有后端都只读五轮，更不能推断模型上下文也只剩五轮。</p>
+<h2 id="aether">03　Aether：10 轮只限制展示页，快照里还有另一份历史</h2>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>位置</th>
+<th>实际执行</th>
+<th>对加载的影响</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Work 打开</td>
+<td><code>useChat</code> 发 <code>GET /chat/snapshot?initialDisplay=1</code></td>
+<td><code>initialDisplay</code> 是希望附带展示页，不是要求只回这一页</td>
+</tr>
+<tr>
+<td>持久态快照</td>
+<td><code>getFullHistory</code> 取当前有效历史，另取整份运行记录、变更、任务等。无活动流、无未结束运行且支持展示时，再加最近 10 轮</td>
+<td>无摘要时有效历史可覆盖整段；摘要后可能只有摘要和尾部。子代理恢复、活动流和失败回退是不同分支</td>
+</tr>
+<tr>
+<td>JSONL</td>
+<td>首次恢复读主文件；展示索引未命中时再扫两遍，处理编辑、删除、分组和选择正文</td>
+<td>同版本热索引可按字节区间读；文件版本变化时可能重建。<code>full</code> 配置的 SQLite 展示路径也能先取全会话再筛页、计算修订摘要，换库不自动解决问题</td>
+</tr>
+<tr>
+<td>工具输出</td>
+<td>展示轻量化时，大于 <strong>8 KiB</strong> 的工具正文可改为 <code>deferredBody</code>；符合条件的 <strong>16 KiB</strong> 及以上字符串在 JSONL 中可外置</td>
+<td>轻量化发生在还原数据之后。外置内容的同步读取、解压和校验可能已经发生</td>
+</tr>
+<tr>
+<td>跨进程前的数据</td>
+<td><code>history</code> + <code>runs</code> + <code>displayHistory.turns</code>（目录）+ <code>displayHistory.messages</code>（10 轮）。补页也带整套目录</td>
+<td>限制 10 轮并不限制响应字节数；响应 JSON 大小也不是 IPC 实际复制量</td>
+</tr>
+<tr>
+<td>前端恢复</td>
+<td><code>restoreChatSnapshot</code> 先重放 <code>history</code>；<code>applyRootRuns</code> 排序后，对每个 run 调 <code>applyRootRun</code>，内部多次扫描、复制、映射消息</td>
+<td>一般路径工作量随 <strong>运行记录数 × 可恢复消息数</strong> 增长。两者一起变大时接近平方增长；这一步同步发生在展示前</td>
+</tr>
+<tr>
+<td>合并与分组</td>
+<td><code>mergeDisplayHistory</code> 保留当前有效历史中已有的消息，即使它们不在十轮展示页里。随后按组生成时间线及导航</td>
+<td>即使首屏显示极少，前端也可能先处理了全部有效对话</td>
+</tr>
+<tr>
+<td>页面与导航</td>
+<td>已有虚拟列表、自动预取、跳转、测高和锚点补偿。超过 16 轮或达到内容阈值时可启用虚拟化，常规窗口预算 24 轮，运行中固定尾部 6 轮，焦点或跳转目标可额外加入</td>
+<td>每轮目录仍占一行估算高度。向滚动方向预取约 1.5 屏，反向约 0.5 屏，静止约 1 屏。普通预取不是强制读完所有历史</td>
+</tr>
+</tbody></table></div>
+<p>普通补页使用 <code>/conversation/display</code>、<code>limit=10</code> 和可选的 <code>anchorMessageId</code>；无锚点取最近十轮，有锚点从目标起向后切页。完整加载和部分导出等操作可显式补齐。<strong>把 10 改成 5、把 24 改成 12、单独换滚动条样式，都绕不过上面的快照和状态恢复。</strong></p>
+<h2 id="bench">04　两组本机实验，分别定位两种卡顿</h2>
+<p>使用隔离目录和纯合成记录。仅 Aether 侧计时，Codex 是代码分析；没有访问真实会话、抓取账号流量或测量官方客户端端到端延迟。表中接口列是 Fastify 进程内请求，恢复列是 Edge 中的同步函数。两者均不是点击到首帧，也不能直接相加当用户等待时间。</p>
+<h3>A. 轮次多：还没绘制，运行状态已经反复扫过消息</h3>
+<p>每轮一个用户行、一条独立工具结果行和一个助手行，分别为 64、256、1,024 个 ASCII 字节；一轮一条已完成运行记录。此组刻意简化工具行，不模拟实际工具卡；下一组包含配对的调用及输出。虚拟窗口高度为 800 px，测试行固定 160 px。</p>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th align="right">有效历史行 / 运行记录</th>
+<th align="right">首次响应大小</th>
+<th align="right">引擎首次 / 热中位</th>
+<th align="right">前端恢复中位</th>
+<th align="right">恢复后分组 / 挂载行</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>50 轮</td>
+<td align="right">150 / 50</td>
+<td align="right">0.14 MB</td>
+<td align="right">5.5 / 4.1 ms</td>
+<td align="right">0.3 ms</td>
+<td align="right">50 / 9</td>
+</tr>
+<tr>
+<td>500 轮</td>
+<td align="right">1,500 / 500</td>
+<td align="right">1.21 MB</td>
+<td align="right">25.0 / 12.4 ms</td>
+<td align="right">17.7 ms</td>
+<td align="right">500 / 9</td>
+</tr>
+<tr>
+<td>1,000 轮</td>
+<td align="right">3,000 / 1,000</td>
+<td align="right">2.41 MB</td>
+<td align="right">46.7 / 20.5 ms</td>
+<td align="right">73.9 ms</td>
+<td align="right">1,000 / 9</td>
+</tr>
+<tr>
+<td>2,000 轮</td>
+<td align="right">6,000 / 2,000</td>
+<td align="right">4.80 MB</td>
+<td align="right">94.2 / 41.4 ms</td>
+<td align="right">301.4 ms</td>
+<td align="right">2,000 / 9</td>
+</tr>
+<tr>
+<td>5,000 轮</td>
+<td align="right">15,000 / 5,000</td>
+<td align="right">12.00 MB</td>
+<td align="right">227.7 / 91.8 ms</td>
+<td align="right"><strong>2,145.9 ms</strong></td>
+<td align="right">5,000 / 9</td>
+</tr>
+<tr>
+<td>5,000 轮，摘要后留 10 轮</td>
+<td align="right">31 / 5,000</td>
+<td align="right">3.17 MB</td>
+<td align="right">219.3 / 46.0 ms</td>
+<td align="right"><strong>4.9 ms</strong></td>
+<td align="right">10 / 9</td>
+</tr>
+</tbody></table></div>
+<p><strong>对照一：</strong> 5,000 轮未压缩样本里，展示页确实只有 10 轮、30 行，但恢复出 10,000 条界面消息。保持相同 <code>history</code> 不动，仅在离线对照中让 <code>runs</code> 只剩最后一条，恢复中位数从 <strong>2,145.9 ms 降至 2.0 ms</strong>。这能定位反复合并的成本，不代表能删掉其余状态；重试、审批、失败结果和中断恢复都要保留。</p>
+<p><strong>对照二：</strong> 加摘要后，正文分组只剩 10 轮，导航和布局仍为 5,000 行，测试滚动高度仍是 800,000 px。相同的 9 个挂载行不能解释两秒差距。未压缩组的 JSON 解析中位 5.4 ms；合并、分组、目录与导航合计 13.2 ms。另取最早 10 轮时，响应仍约 0.90 MB，含 5,000 个目录项。</p>
+<h3>B. 轮数不多、工具密集：返回给界面之前已经读了解压后的正文</h3>
+<p>均为 <strong>50 轮</strong>、每轮一条已完成运行。每次工具调用都有独立的助手声明和工具结果。每轮 20 次时共有 1,000 次工具调用，历史为 2,100 行，展示页 420 行。</p>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>每轮调用 × 每次输出</th>
+<th align="right">快照大小</th>
+<th align="right">首次快照</th>
+<th align="right">热快照中位</th>
+<th align="right">补页中位</th>
+<th align="right">前端恢复中位</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1 × 256 B</td>
+<td align="right">179,479 B</td>
+<td align="right">7.7 ms</td>
+<td align="right">4.2 ms</td>
+<td align="right">2.2 ms</td>
+<td align="right">0.6 ms</td>
+</tr>
+<tr>
+<td>20 × 1 KiB</td>
+<td align="right">2,108,159 B</td>
+<td align="right">41.2 ms</td>
+<td align="right">17.0 ms</td>
+<td align="right">7.0 ms</td>
+<td align="right">2.2 ms</td>
+</tr>
+<tr>
+<td>20 × 12 KiB</td>
+<td align="right">984,247 B</td>
+<td align="right">94.3 ms</td>
+<td align="right">19.6 ms</td>
+<td align="right">8.9 ms</td>
+<td align="right">2.4 ms</td>
+</tr>
+<tr>
+<td>20 × 32 KiB</td>
+<td align="right">984,247 B</td>
+<td align="right"><strong>626.0 ms</strong></td>
+<td align="right"><strong>110.9 ms</strong></td>
+<td align="right"><strong>100.5 ms</strong></td>
+<td align="right">2.0 ms</td>
+</tr>
+</tbody></table></div>
+<p><strong>同样的 984,247 字节，不同的等待时间。</strong> 在 32 KiB 组单独加计数器后，首个快照对 1,471,176 B 的 JSONL 主文件做了一次整读、另读 2,942,352 B，逻辑读取正好为文件的 <strong>3 倍</strong>。<code>HistoryBlobStore.read</code> 被调用 <strong>1,200 次</strong>，相当于有效历史 1,000 份加展示页 200 份。热快照和补页仍各读 <strong>200 次</strong>。这不是 1,200 个独立文件，更不是物理磁盘读取次数。样本按步骤复用相同文本，易压缩，实际机器和输出形态会影响耗时。</p>
+<p><strong>如何判断自己的会话：</strong> 如果只有几十轮但执行过程长，优先看引擎扫描与工具正文读取；如果有成百上千条运行记录且未压缩，优先看前端恢复长任务。两种现象可能叠加，截图本身不能确定哪一项占主导。</p>
+<h2 id="plan">05　建议先做什么，怎样验收</h2>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>顺序</th>
+<th>建议</th>
+<th>用什么证明有效</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>P0 · 引擎</td>
+<td>新增可协商的首屏读取模式。先给最近 5–10 轮、这些轮次的运行状态、必需的活动/待审批信息和游标。独立维护可重建的轮次位置索引；读取展示页不先组装完整有效历史</td>
+<td>固定末尾 5 轮，从 50 增至 5,000 轮时，首屏正文、状态条数和传输大小不随总轮数线性增长；首次建索引单独计时</td>
+</tr>
+<tr>
+<td>P0 · 工具</td>
+<td>在读外置正文前决定是否只返回大小、状态、预览与引用。展开时鉴权补读；同一快照避免重复解压，错误摘要仍可见</td>
+<td>重跑 50 × 20 × 32 KiB；未展开且不必显示的输出，正常有索引时正文解压目标为 0。打开一项只补该项，失败可重试</td>
+</tr>
+<tr>
+<td>P0 · 客户端</td>
+<td>用 <code>runId / turnId / messageId</code> 建一次索引后批量关联，保留顺序、续接与缺失身份的兼容处理。先恢复目标页，不在主线程按每个 run 遍历整个数组</td>
+<td>旧快照也测 500 / 1,000 / 2,000 轮，不能再每翻倍耗时近四倍。对比重试、续写、无回复、审批、工具归属与撤回结果，不能简单截掉 runs</td>
+</tr>
+<tr>
+<td>P1 · 阅读</td>
+<td>导航与滚动高度分开。连续空白段用一个可加载缺口；沿用现有虚拟窗口和锚点补偿。先按方向和距离预取，再按稳定 ID 跳转。释放远处正文前保护当前可见、焦点、运行中和选中内容</td>
+<td>新增更早历史不改变当前消息位置；上翻不重复、不缺失。直跳第一轮不串行下载中间所有页；返回末尾不丢流式更新</td>
+</tr>
+<tr>
+<td>P1 · 观测</td>
+<td>分开记录点击、快照发送/接收、首次正文可见、首个可操作输入、补页耗时、长任务、正文读次数和响应大小；不记聊天文本</td>
+<td>真实 Electron 冷开/热切分别复测，固定窗口、机器、夹具，至少 20 次报中位与 P95。另测压缩、分叉、子代理、长 Markdown、图片和单轮超大 diff</td>
+</tr>
+</tbody></table></div>
+<p><strong>边界：</strong> UI 分页不能裁剪模型上下文，也不能改变导出、搜索、回滚和审计的数据范围。协议要支持旧引擎回退；索引随编辑、清除、分叉和压缩正确失效。切换会话时拒收旧响应，定位失败或加载失败应能原位重试。以上是建议，未改业务代码。</p>
+<h2 id="evidence">06　源码证据与复测口径</h2>
+<h3>官方客户端：按文件名和关键词可复查</h3>
+<p>当前检查的 Windows 包 <code>OpenAI.Codex_26.1218.5643.0_x64__2p2nqsd0c76g0</code>，内部版本 <code>26.1218.42203</code>。文件位于 <code>app/resources/webview.asar</code> 的 <code>webview/assets/async/</code>。以下索引为解码后 JS 字符位置附近，<strong>不是</strong>行号。只读分析了发布代码，未执行提取的脚本。</p>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>文件</th>
+<th>代码锚点</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>509236.0c1e093da6.js</code></td>
+<td>3383000–3406500：<code>includeTurns</code>、<code>excludeTurns</code>、<code>initialTurnsPage</code>、<code>turnsBackwardsCursor</code>；3448586 和 3588747：<code>suppressResumeHistoryDrain</code>、<code>paginatedHistoryEnabled</code></td>
+<td>恢复和正文分离、兼容模式及自动补全条件</td>
+</tr>
+<tr>
+<td>同上</td>
+<td>1844537–1852040：<code>openingSnapshot</code>、<code>itemsRevision</code>、<code>Math.min</code>、<code>deferOutput</code>；2848714：<code>unchanged cursor</code>；2867646：<code>thread/timeline/list</code>；9414000：<code>deferred-item</code></td>
+<td>轮和条目两级读取、工具补读、旧/新方向</td>
+</tr>
+<tr>
+<td>同上</td>
+<td>1865646、10147131：<code>history-gap</code>、<code>estimatedHeightPx:144</code>；2853500–2861600：<code>setHistoryViewport</code>、<code>oldestProtectedTurnId</code>、<code>itemCuts</code>；2893305 和 3545703：<code>listThreadTurnPositions</code></td>
+<td>缺口、释放窗口、目录上限</td>
+</tr>
+<tr>
+<td><code>234070.29346ce7a6.js</code></td>
+<td>77277、227600–228250、234595–237000、249689：<code>prompt-rail-history</code>、<code>supportsSparseThreadNavigation</code>、<code>maxPreviewCharacters</code>；182718–186600：<code>proximityThresholdPx</code>、<code>prefetch</code></td>
+<td>导航、预览、预取和视口调度</td>
+</tr>
+<tr>
+<td><code>742669.126e3b5261.js</code></td>
+<td>0–3035、23356、26495：<code>distanceFromBottomPx</code>、<code>overscanPx</code>、<code>anchorKey</code>、<code>ResizeObserver</code>、<code>renderedWindow</code></td>
+<td>虚拟布局和读点恢复</td>
+</tr>
+</tbody></table></div>
+<p>对照旧版 <code>E:/rea/codex-src-26.1215.5372.0-clean</code>（内部 <code>26.1215.41732</code>）：<code>749749.f56c6e8c76.js</code> 对应 5 轮、轮内预算、位置查询、缺口和保留策略；<code>734014.54ee839bfd.js</code> 对应导航与 800 px；<code>276172.7ce7a90fbe.js</code> 对应虚拟窗口。另见 <a href="index.html#D07">前次桌面证据 D07</a>。</p>
+<h3>开源 Core 与两个项目</h3>
+<ul>
+<li><strong>开源 Codex</strong> <code>e22a98b11ee8</code>： <a href="../../../codex/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L2029" title="../../../codex/codex-rs/app-server-protocol/src/protocol/v2/thread.rs : 2029">轮次参数</a> · <a href="../../../codex/codex-rs/app-server/src/request_processors/thread_processor.rs#L3659" title="../../../codex/codex-rs/app-server/src/request_processors/thread_processor.rs : 3659">索引与回放分支</a> · <a href="../../../codex/codex-rs/app-server/src/request_processors/thread_processor.rs#L3707" title="../../../codex/codex-rs/app-server/src/request_processors/thread_processor.rs : 3707">兼容路径说明</a> · <a href="../../../codex/codex-rs/app-server/src/request_processors/thread_processor.rs#L6555" title="../../../codex/codex-rs/app-server/src/request_processors/thread_processor.rs : 6555">缺省与上限</a> · <a href="../../../codex/codex-rs/app-server/src/request_processors/thread_processor.rs#L6834" title="../../../codex/codex-rs/app-server/src/request_processors/thread_processor.rs : 6834">延迟输出条件</a> · <a href="../../../codex/codex-rs/thread-store/src/local/thread_history/read.rs#L126" title="../../../codex/codex-rs/thread-store/src/local/thread_history/read.rs : 126">读取轮次</a> · <a href="../../../codex/codex-rs/thread-store/src/local/thread_history/segment_paging.rs#L169" title="../../../codex/codex-rs/thread-store/src/local/thread_history/segment_paging.rs : 169">分段 SQL</a>。这是协议和存储语义的交叉证据，不认定为安装包内同一原生构建。</li>
+<li><strong>Aether</strong> <code>399fb2ee575a</code> 工作树：<a href="../../src/renderer/src/features/sessions/runtime.ts#L479" title="../../src/renderer/src/features/sessions/runtime.ts : 479">Work 装配</a> · <a href="../../src/renderer/src/core/engine/useChat.ts#L1937" title="../../src/renderer/src/core/engine/useChat.ts : 1937">快照请求</a> · <a href="../../src/renderer/src/core/engine/chat-recovery.ts#L55" title="../../src/renderer/src/core/engine/chat-recovery.ts : 55">重放</a> · <a href="../../src/renderer/src/core/engine/root-run-state.ts#L222" title="../../src/renderer/src/core/engine/root-run-state.ts : 222">逐次合并</a> · <a href="../../src/renderer/src/core/engine/root-run-state.ts#L95" title="../../src/renderer/src/core/engine/root-run-state.ts : 95">单次扫描</a> · <a href="../../src/renderer/src/core/engine/display-history.ts#L244" title="../../src/renderer/src/core/engine/display-history.ts : 244">合并展示历史</a> · <a href="../../src/renderer/src/core/engine/complete-display-history.ts#L142" title="../../src/renderer/src/core/engine/complete-display-history.ts : 142">翻页条件</a> · <a href="../../src/renderer/src/features/conversation/ConversationView.tsx#L1209" title="../../src/renderer/src/features/conversation/ConversationView.tsx : 1209">目录转布局行</a> · <a href="../../src/renderer/src/features/conversation/ConversationTurnWindow.tsx#L50" title="../../src/renderer/src/features/conversation/ConversationTurnWindow.tsx : 50">估高和行数</a> · <a href="../../src/renderer/src/features/conversation/conversation-history-prefetch.ts#L21" title="../../src/renderer/src/features/conversation/conversation-history-prefetch.ts : 21">预取</a> · <a href="../../src/renderer/src/features/conversation/MessageNav.tsx#L33" title="../../src/renderer/src/features/conversation/MessageNav.tsx : 33">导航</a>。</li>
+<li><strong>引擎</strong> <code>d4c1959eb3bb</code> 工作树：<a href="../../../ai-agent-engine/src/core/runtime-profile.ts#L1046" title="../../../ai-agent-engine/src/core/runtime-profile.ts : 1046">启动档位</a> · <a href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L2688" title="../../../ai-agent-engine/src/api/http/routes/chat.ts : 2688">普通快照</a> · <a href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L2733" title="../../../ai-agent-engine/src/api/http/routes/chat.ts : 2733">附加展示页</a> · <a href="../../../ai-agent-engine/src/api/http/routes/conversation.ts#L265" title="../../../ai-agent-engine/src/api/http/routes/conversation.ts : 265">另取展示页</a> · <a href="../../../ai-agent-engine/src/storage/root-runs/index.ts#L274" title="../../../ai-agent-engine/src/storage/root-runs/index.ts : 274">运行记录</a> · <a href="../../../ai-agent-engine/src/api/http/initial-display.ts#L21" title="../../../ai-agent-engine/src/api/http/initial-display.ts : 21">响应轻量化</a> · <a href="../../../ai-agent-engine/src/storage/conversation/jsonl-history.ts#L578" title="../../../ai-agent-engine/src/storage/conversation/jsonl-history.ts : 578">JSONL 恢复</a> · <a href="../../../ai-agent-engine/src/storage/conversation/jsonl-history.ts#L1450" title="../../../ai-agent-engine/src/storage/conversation/jsonl-history.ts : 1450">展示索引</a> · <a href="../../../ai-agent-engine/src/storage/conversation/history-blobs.ts#L75" title="../../../ai-agent-engine/src/storage/conversation/history-blobs.ts : 75">正文还原</a> · <a href="../../../ai-agent-engine/src/storage/conversation/history.ts#L473" title="../../../ai-agent-engine/src/storage/conversation/history.ts : 473">SQLite 展示页</a> · <a href="../../../ai-agent-engine/src/storage/conversation/display-history.ts#L76" title="../../../ai-agent-engine/src/storage/conversation/display-history.ts : 76">锚点选择</a>。两仓均有既存未提交改动，行号按调研时工作树标注。</li>
+</ul>
+<h3>怎样复测</h3>
+<ol>
+<li>参照 <a href="../../../ai-agent-engine/src/api/http/routes/__tests__/initial-display-http.test.ts#L20" title="../../../ai-agent-engine/src/api/http/routes/__tests__/initial-display-http.test.ts : 20">引擎已有隔离用例</a>，独立临时数据库、<code>HISTORY_BACKEND=jsonl</code>、无活动流；用 <code>writeForkedSession</code> 和 <code>insertClonedRuns</code> 构造上述样本。摘要组在最后 10 轮前插入压缩摘要。写入、启动、预热不计入时长。</li>
+<li>Fastify 注入 <code>GET /chat/snapshot?sessionId=…&amp;initialDisplay=1</code>，记录第一次和 5 次热读中位数。穿插请求 <code>/conversation/display</code>，按首条用户消息锚点取 10 轮，启用 <code>initialDisplay</code>、<code>groupRootFollowups</code>、<code>groupSteers</code>。每次断言目录长度和 10 轮展示页。大小取未压缩 HTTP 响应体，MB 为十进制。首次指该会话第一次走路由，<strong>不是清空系统磁盘缓存</strong>。另跑独立计数器验证读量，不混入时延样本。</li>
+<li>离线 Edge 159，打包当前前端生产模式函数。以同一份合成响应分别测解析、<code>restoreChatSnapshot</code>、展示页合并/导航，再挂真实 <code>ConversationTurnWindow</code> 统计行数。2,000 和 5,000 轮未压缩恢复各 3 次，其他恢复各 5 次，报告中位数。固定高度行只用于验证窗口，不代表实际 Markdown 渲染；未覆盖 Electron 主进程、真实 IPC、用户私有数据、键入或滚动帧率。</li>
+</ol>
+<footer><a href="index.html#matrix">← 返回能力矩阵</a><a href="long-conversation.md">Markdown 原稿</a><a href="#scroll">回到图解 ↑</a></footer></main></body></html>

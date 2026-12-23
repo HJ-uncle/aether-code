@@ -19,6 +19,7 @@ export interface MentionClipboardSnapshot {
   sourceSessionId?: string
   sourceRoot: string | null
   attachments: MentionClipboardAttachment[]
+  plainText?: string
 }
 
 // Keep the latest structured snapshot at module scope so copying an attachment
@@ -26,12 +27,27 @@ export interface MentionClipboardSnapshot {
 // switches while still requiring the matching opaque clipboard token.
 let activeAttachmentClipboard: MentionClipboardSnapshot | null = null
 
+function normalizeClipboardText(text: string): string {
+  return text.replace(/\r\n?/g, '\n')
+}
+
 export function saveAttachmentClipboard(snapshot: MentionClipboardSnapshot): void {
   activeAttachmentClipboard = snapshot
 }
 
+export function clearAttachmentClipboard(): void {
+  activeAttachmentClipboard = null
+}
+
 export function readAttachmentClipboard(token: string): MentionClipboardSnapshot | null {
   return token && activeAttachmentClipboard?.token === token ? activeAttachmentClipboard : null
+}
+
+export function readAttachmentClipboardByPlainText(plainText: string): MentionClipboardSnapshot | null {
+  if (!plainText || !activeAttachmentClipboard?.plainText) return null
+  return normalizeClipboardText(activeAttachmentClipboard.plainText) === normalizeClipboardText(plainText)
+    ? activeAttachmentClipboard
+    : null
 }
 
 /** Collect unique attachment files referenced by a copied draft in first-seen order. */
@@ -94,15 +110,18 @@ export function rebindAttachmentClipboard(draft: { text: string; mentions: reado
   for (const mention of draft.mentions) {
     const toolkit = mention.source === 'toolkit'
     const resource = isResourceMention(mention), binding = toolkit || resource
-    if (!binding && (mention.origin !== 'attachment' || mention.content !== undefined)) continue
+    const inlineContent = mention.content !== undefined && !mention.path
+    if (!binding && !inlineContent && (mention.origin !== 'attachment' || mention.content !== undefined)) continue
     if (binding && !isStoredMention(mention)) return null
     const token = mentionToken(mention), start = mention.textOffset
     if (start === undefined || start < cursor || draft.text.slice(start, start + token.length) !== token) return null
-    const reference = binding ? undefined : references.find(item => referencesAttachment(mention, item))
-    if (!binding && !reference) return null
+    const reference = (binding || inlineContent) ? undefined : references.find(item => referencesAttachment(mention, item))
+    if (!binding && !inlineContent && !reference) return null
     text += draft.text.slice(cursor, start)
     const rebound: Mention = toolkit ? { source: 'toolkit', path: mention.path, displayText: toolkitName(mention.path!) }
-      : resource ? { source: mention.source, path: mention.path, displayText: mention.displayText } : attachmentMention(reference!)
+      : resource ? { source: mention.source, path: mention.path, displayText: mention.displayText }
+      : inlineContent ? { ...mention }
+      : attachmentMention(reference!)
     mentions.push({ ...rebound, textOffset: text.length })
     text += mentionToken(rebound)
     cursor = start + token.length
@@ -132,13 +151,16 @@ export function remapCrossSessionClipboard(
   for (const mention of draft.mentions) {
     const toolkit = mention.source === 'toolkit'
     const resource = isResourceMention(mention), binding = toolkit || resource
-    if (!binding && (mention.origin !== 'attachment' || mention.content !== undefined)) continue
+    const inlineContent = mention.content !== undefined && !mention.path
+    if (!binding && !inlineContent && (mention.origin !== 'attachment' || mention.content !== undefined)) continue
     if (binding && !isStoredMention(mention)) return null
     const token = mentionToken(mention), start = mention.textOffset
     if (start === undefined || start < cursor || draft.text.slice(start, start + token.length) !== token) return null
     let rebound: Mention
     if (toolkit) {
       rebound = { source: 'toolkit', path: mention.path, displayText: toolkitName(mention.path!) }
+    } else if (inlineContent) {
+      rebound = { ...mention }
     } else if (resource) {
       rebound = { source: mention.source, path: mention.path, displayText: mention.displayText }
     } else {

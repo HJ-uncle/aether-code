@@ -8,7 +8,7 @@ let mockedMemory: boolean | undefined
 vi.mock('@renderer/core/app-context', () => ({ useApp: () => ({ engine: { snapshot: {} } }) }))
 vi.mock('../useCollapseMemory', () => ({ useCollapseMemory: () => [mockedMemory, vi.fn()] }))
 
-import { CompactToolRow } from '../CompactToolRow'
+import { CompactToolRow, resolveToolGuardianBadge } from '../CompactToolRow'
 
 const runningCommand: ToolActivity = {
   id: 'cmd-1',
@@ -50,5 +50,54 @@ describe('CompactToolRow live command output disclosure', () => {
     const settled: ToolActivity = { ...runningCommand, state: 'done', result: 'ok', liveOutput: undefined }
     const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: settled, quiet: true, defaultOpen: false }))
     expect(html).not.toContain('data-live-output="true"')
+  })
+
+  it('renders Guardian reviewing pill while started and transitions to approved badge on completion', () => {
+    const reviewing: ToolActivity = {
+      ...runningCommand,
+      guardianReview: {
+        phase: 'started',
+        startedAt: 1700000000000
+      }
+    }
+    const reviewingHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: reviewing, quiet: true }))
+    expect(reviewingHtml).toContain('logline__guardian-badge--reviewing')
+    expect(reviewingHtml).toContain('Guardian 正在安全评估…')
+
+    const approved: ToolActivity = {
+      ...runningCommand,
+      guardianReview: {
+        phase: 'completed',
+        startedAt: 1700000000000,
+        decision: 'approve',
+        riskLevel: 'low',
+        reason: '只读命令安全',
+        durationMs: 420,
+        fallback: false,
+        reviewedAt: 1700000000420
+      }
+    }
+    const approvedHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: approved, quiet: true }))
+    expect(approvedHtml).not.toContain('logline__guardian-badge--reviewing')
+    expect(approvedHtml).toContain('logline__guardian-badge--approved')
+    expect(approvedHtml).toContain('Guardian 已放行')
+    expect(approvedHtml).toContain('420ms')
+
+    const escalated: ToolActivity = {
+      ...runningCommand,
+      guardianReview: {
+        phase: 'completed',
+        startedAt: 1700000000000,
+        decision: 'escalate',
+        riskLevel: 'high',
+        reason: '可能修改生产数据',
+        durationMs: 1200,
+        reviewedAt: 1700000001200
+      }
+    }
+    expect(resolveToolGuardianBadge(escalated)).toBeNull()
+    const escalatedHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: escalated, quiet: true }))
+    expect(escalatedHtml).not.toContain('Guardian 正在安全评估…')
+    expect(escalatedHtml).not.toContain('Guardian 已放行')
   })
 })

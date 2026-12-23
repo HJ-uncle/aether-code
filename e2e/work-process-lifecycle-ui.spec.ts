@@ -9,6 +9,7 @@ import { createServer, type ServerResponse } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 
@@ -268,14 +269,19 @@ const toggle = (ordinal: number): Locator => turn(ordinal).locator('.work-messag
 const thinking = (ordinal: number): Locator => turn(ordinal).locator('.work-message__thinking')
 const receipt = (ordinal: number): Locator => turn(ordinal).locator(`[data-work-tool-id="${toolId(ordinal)}"]`)
 async function expectProcess(ordinal: number, open: boolean): Promise<void> {
-  await expect(toggle(ordinal)).toHaveCount(1)
-  await expect(toggle(ordinal)).toHaveAttribute('aria-expanded', String(open))
+  const settled = roots.find(run => run.seq === ordinal)?.status === 'succeeded'
+  if (settled) {
+    await expect(toggle(ordinal)).toHaveAttribute('aria-expanded', String(open))
+    await expect(toggle(ordinal)).toContainText(/\d+ 步/)
+  } else {
+    expect(open).toBe(true)
+    await expect(turn(ordinal).locator('.work-message__process-bar')).toHaveCount(0)
+  }
   await expect(turn(ordinal).locator('.work-message__thinking-toggle')).toHaveCount(0)
   const process = turn(ordinal).locator('.work-message__process')
   const notes = process.locator('.work-message__process-note')
   const initialNote = notes.filter({ hasText: `LIFECYCLE_PROCESS_${ordinal}：` })
   const answer = turn(ordinal).locator('.work-message__answer')
-  const settled = roots.find(run => run.seq === ordinal)?.status === 'succeeded'
   await expect(turn(ordinal).locator('.work-message__body')).toHaveCount(0)
   await expect(answer).toHaveCount(settled ? 1 : 0)
   await expect(turn(ordinal).locator('.work-message__process-divider')).toHaveCount(settled ? 1 : 0)
@@ -323,8 +329,7 @@ async function expectThinkingPreference(ordinal: number): Promise<void> {
   await expect(thinking(ordinal)).toHaveCount(0)
   await setThinkingVisibility(true, true)
   await expect(thinking(ordinal)).toBeVisible()
-  await toggle(ordinal).click(); await expectProcess(ordinal, false)
-  await toggle(ordinal).click(); await expectProcess(ordinal, true)
+  await expectProcess(ordinal, true)
   await setThinkingVisibility(false, true)
   await expect(thinking(ordinal)).toHaveCount(0)
   try {
@@ -494,7 +499,7 @@ test.afterAll(async () => {
 })
 
 test('Work process folds on completion while conversation thinking visibility survives phases and remounts', async ({}, info) => {
-  await test.step('running choices survive waiting and repeated explicit activity reveal', async () => {
+  await test.step('live activity stays inline through waiting and resuming', async () => {
     await work().getByRole('button', { name: '新任务', exact: true }).click()
     await work().getByRole('textbox', { name: '任务目标', exact: true }).fill(prompts[0])
     holdInitialOutput = new Promise<void>(resolve => { releaseInitialOutput = resolve })
@@ -516,17 +521,14 @@ test('Work process folds on completion while conversation thinking visibility su
     await expectProcess(1, true)
     await expect(processing).toHaveCount(0)
     await expectThinkingPreference(1)
-    await toggle(1).click(); await expectProcess(1, false)
-    await expect(processing).toHaveCount(1)
-    await expect(processing).toBeVisible()
-    await toggle(1).click(); await expectProcess(1, true)
+    await expectProcess(1, true)
     await expect(processing).toHaveCount(0)
     await setThinkingVisibility(true); await expect(thinking(1)).toBeVisible()
     await turn(1).locator('.work-message__thinking .logline').click()
     await expect(turn(1).locator('.logline__detail--thinking')).toContainText('LIFECYCLE_THINKING_1')
-    await toggle(1).click(); await expectProcess(1, false)
+    await setThinkingVisibility(false)
     await expect(turn(1).locator('.logline__detail--thinking')).toBeHidden()
-    await toggle(1).click(); await expectProcess(1, true)
+    await setThinkingVisibility(true)
     await expect(thinking(1)).toBeVisible()
     await expect(turn(1).locator('.logline__detail--thinking')).toContainText('LIFECYCLE_THINKING_1')
 
@@ -539,7 +541,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(deferred).toHaveCount(1)
     await expect(deferred.locator('.compact-tool-row')).toHaveAttribute('data-tool-state', 'waiting')
     await expect(deferred).toContainText('待继续')
-    await expect(toggle(1)).not.toContainText('步未通过')
+    await expect(toggle(1)).toHaveCount(0)
     await deferred.locator('button.logline').click()
     await expect(deferred.locator('.work-tool-outcome')).toHaveText('等待同批提问或确认完成后继续执行')
     await expect(deferred).not.toContainText(/复制诊断|诊断详情/)
@@ -556,7 +558,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await deferred.locator('button.logline').click()
     await expect(deferred.locator('.logline__detail')).toContainText('LIFECYCLE_DEFERRED_DONE')
     await deferred.locator('button.logline').click()
-    await expect(toggle(1)).not.toContainText('步未通过')
+    await expect(toggle(1)).toHaveCount(0)
     const resumed = turn(1).locator('.work-message__process-note').filter({ hasText: 'LIFECYCLE_RESUMED' })
     await expect(resumed).toHaveCount(1)
     await expect(resumed).toContainText('LIFECYCLE_RESUMED：已收到选择，原轮次继续执行。')
@@ -566,12 +568,7 @@ test('Work process folds on completion while conversation thinking visibility su
       return Boolean(tool.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING)
     })).toBe(true)
     await expectProcess(1, true); await expect(thinking(1)).toBeVisible()
-    for (let request = 0; request < 2; request++) {
-      await toggle(1).click(); await expectProcess(1, false)
-      await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toHaveCount(0)
-      await toggle(1).click()
-      await expectProcess(1, true); await expect(receipt(1)).toBeVisible()
-    }
+    await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toHaveCount(0)
   })
 
   await test.step('completion closes live inspection; settled manual choices survive Code/Work', async () => {
@@ -644,12 +641,11 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(turn(1).getByText(finalText(1), { exact: true })).toBeVisible()
   })
 
-  await test.step('failed receipts add a badge without opening process or changing older turns', async () => {
+  await test.step('failed receipts stay inline until completion without changing older turns', async () => {
     await sendNext(2)
     await expectProcess(1, true)
-    await toggle(2).click(); await expectProcess(2, false)
     const activity = conversation().locator('.work-run-status__detail')
-    await expect(turn(2).locator('.work-message__process')).toHaveCount(0)
+    await expect(turn(2).locator('.work-message__process')).toBeVisible()
     await expect(activity).toHaveText(commandInvocation.slice(0, 177) + '…')
     await expect(activity).toHaveAttribute('title', commandInvocation)
     await expect(activity).toHaveCSS('white-space', 'nowrap')
@@ -657,10 +653,9 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toHaveCount(0)
     await activity.hover()
     await expect(page.getByRole('tooltip')).toHaveCount(0)
-    await expectProcess(2, false)
+    await expectProcess(2, true)
     const path = info.outputPath('work-running-command-full-arguments.png')
     await page.screenshot({ path, animations: 'disabled' }); await info.attach('运行命令完整参数', { path, contentType: 'image/png' })
-    await toggle(2).click(); await expectProcess(2, true)
     await expect(receipt(2).locator('.logline__summary')).toHaveText(commandInvocation.slice(0, 177) + '…')
     requestPermission()
     const dockedPending = page.locator('.work-pending-dock .work-pending')
@@ -678,9 +673,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await receipt(2).locator('button.logline').click()
     await expect(receipt(2)).toContainText('命令已结束，退出码 1')
     await expect(receipt(2).locator('.logline__summary')).toHaveText(commandInvocation.slice(0, 177) + '…')
-    await toggle(2).click(); await expectProcess(2, false)
-    await expect(toggle(2)).not.toContainText('步未通过')
-    await expectProcess(2, false)
+    await expectProcess(2, true)
     complete()
     await expectProcess(2, false); await expect(toggle(2)).not.toContainText('步未通过')
     await expect(turn(2).getByText(finalText(2), { exact: true })).toBeVisible()
@@ -689,8 +682,6 @@ test('Work process folds on completion while conversation thinking visibility su
 
   await test.step('completion while the task is unmounted also starts settled process closed', async () => {
     await sendNext(3)
-    await toggle(3).click(); await expectProcess(3, false)
-    await toggle(3).click(); await expectProcess(3, true)
     await setThinkingVisibility(true); await expect(thinking(3)).toBeVisible()
     await work().getByRole('button', { name: '新任务', exact: true }).click()
     await expect(work().getByRole('textbox', { name: '任务目标', exact: true })).toBeVisible()
@@ -704,9 +695,8 @@ test('Work process folds on completion while conversation thinking visibility su
     await toggle(3).click(); await expectProcess(3, false)
     await expectProcess(1, true); await expectProcess(2, false)
   })
-  await test.step('leaving while a process is running preserves its collapsed state', async () => {
+  await test.step('a live turn completed offscreen returns with a collapsed process', async () => {
     await sendNext(4)
-    await toggle(4).click(); await expectProcess(4, false)
     await page.locator('.work-navigation__item').filter({ hasText: '项目' }).click()
     await expect(conversation()).toHaveCount(0)
     finishTool(true); complete()
@@ -745,7 +735,8 @@ test('Work process folds on completion while conversation thinking visibility su
     expect(truncateCalls[0]).toMatchObject({ sessionId: original.sessionId, messageId: original.userMessageId })
     expect(truncateCalls[0].removedIds).toContain(original.userMessageId)
     expect(truncateCalls[0].removedIds).toContain(later.userMessageId)
-    expect(chats[6]).toMatchObject({ sessionId: original.sessionId, message: prompts[2],
+    expect(stripOriginalDeliveryGuidance(String(chats[6].message))).toBe(prompts[2])
+    expect(chats[6]).toMatchObject({ sessionId: original.sessionId,
       attachments: [{ name: originalAttachment.name, type: originalAttachment.type }] })
     expect(history.filter(row => row.role === 'user').map(row => row.id)).toEqual(['lifecycle-user-1', 'lifecycle-user-2', 'lifecycle-user-5'])
     expect(roots.map(run => run.runId)).toEqual(['lifecycle-run-1', 'lifecycle-run-2', 'lifecycle-run-5'])

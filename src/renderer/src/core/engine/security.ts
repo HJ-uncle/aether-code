@@ -52,6 +52,34 @@ export interface GuardianDecisionMeta {
   reviewedAt: number
 }
 
+export interface GuardianReviewEvent {
+  phase: 'started' | 'completed'
+  toolCallId: string
+  toolName: string
+  startedAt: number
+  decision?: 'approve' | 'escalate'
+  riskLevel?: GuardianRiskLevel
+  reason?: string
+  modelKey?: string
+  durationMs?: number
+  fallback?: boolean
+  fallbackCode?: GuardianFallbackCode
+  reviewedAt?: number
+}
+
+export interface ToolGuardianReviewState {
+  phase: 'started' | 'completed'
+  startedAt: number
+  decision?: 'approve' | 'escalate'
+  riskLevel?: GuardianRiskLevel
+  reason?: string
+  modelKey?: string
+  durationMs?: number
+  fallback?: boolean
+  fallbackCode?: GuardianFallbackCode
+  reviewedAt?: number
+}
+
 export const GUARDIAN_TIMEOUT_MIN_MS = 2000
 export const GUARDIAN_TIMEOUT_MAX_MS = 15000
 export const GUARDIAN_TIMEOUT_DEFAULT_MS = 8000
@@ -67,6 +95,7 @@ export const SECURITY_AUDIT_EVENT_LABELS: Record<string, string> = {
   guardian_approved: 'Guardian 自动放行',
   guardian_escalated: 'Guardian 转人工确认',
   guardian_fallback: 'Guardian 审查回退',
+  guardian_overridden: 'Guardian 人工覆写放行',
   guardian_config_updated: '更新 Guardian 配置'
 }
 
@@ -87,6 +116,80 @@ export function clampGuardianTimeoutMs(value: unknown): number {
   const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
   if (!Number.isFinite(num)) return GUARDIAN_TIMEOUT_DEFAULT_MS
   return Math.min(GUARDIAN_TIMEOUT_MAX_MS, Math.max(GUARDIAN_TIMEOUT_MIN_MS, Math.round(num)))
+}
+
+export function normalizeGuardianReviewEvent(value: unknown): GuardianReviewEvent | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Record<string, unknown>
+  const phase = raw.phase === 'started' || raw.phase === 'completed' ? raw.phase : undefined
+  const toolCallId = typeof raw.toolCallId === 'string' ? raw.toolCallId.trim() : ''
+  const toolName = typeof raw.toolName === 'string' ? raw.toolName.trim() : ''
+  if (!phase || !toolCallId) return undefined
+  const startedAt = typeof raw.startedAt === 'number' && Number.isFinite(raw.startedAt) ? raw.startedAt : 0
+  const decision = raw.decision === 'approve' || raw.decision === 'escalate' ? raw.decision : undefined
+  const riskLevel = typeof raw.riskLevel === 'string' && GUARDIAN_RISK_LEVELS.has(raw.riskLevel as GuardianRiskLevel)
+    ? raw.riskLevel as GuardianRiskLevel
+    : undefined
+  const reason = typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason.trim() : undefined
+  const modelKey = typeof raw.modelKey === 'string' && raw.modelKey.trim() ? raw.modelKey.trim() : undefined
+  const durationMs = typeof raw.durationMs === 'number' && Number.isFinite(raw.durationMs)
+    ? Math.max(0, Math.round(raw.durationMs))
+    : undefined
+  const fallback = typeof raw.fallback === 'boolean' ? raw.fallback : undefined
+  const fallbackCode = typeof raw.fallbackCode === 'string' && GUARDIAN_FALLBACK_CODES.has(raw.fallbackCode as GuardianFallbackCode)
+    ? raw.fallbackCode as GuardianFallbackCode
+    : undefined
+  const reviewedAt = typeof raw.reviewedAt === 'number' && Number.isFinite(raw.reviewedAt) ? raw.reviewedAt : undefined
+  return {
+    phase,
+    toolCallId,
+    toolName,
+    startedAt,
+    ...(decision ? { decision } : {}),
+    ...(riskLevel ? { riskLevel } : {}),
+    ...(reason ? { reason } : {}),
+    ...(modelKey ? { modelKey } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(fallback !== undefined ? { fallback } : {}),
+    ...(fallbackCode ? { fallbackCode } : {}),
+    ...(reviewedAt !== undefined ? { reviewedAt } : {})
+  }
+}
+
+export function toToolGuardianReviewState(event: GuardianReviewEvent): ToolGuardianReviewState {
+  return {
+    phase: event.phase,
+    startedAt: event.startedAt,
+    ...(event.decision ? { decision: event.decision } : {}),
+    ...(event.riskLevel ? { riskLevel: event.riskLevel } : {}),
+    ...(event.reason ? { reason: event.reason } : {}),
+    ...(event.modelKey ? { modelKey: event.modelKey } : {}),
+    ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+    ...(event.fallback !== undefined ? { fallback: event.fallback } : {}),
+    ...(event.fallbackCode ? { fallbackCode: event.fallbackCode } : {}),
+    ...(event.reviewedAt !== undefined ? { reviewedAt: event.reviewedAt } : {})
+  }
+}
+
+export function clearPendingGuardianReview<T extends { guardianReview?: ToolGuardianReviewState }>(tool: T): T {
+  if (tool.guardianReview?.phase !== 'started') return tool
+  return { ...tool, guardianReview: undefined }
+}
+
+export function guardianReviewToDecisionMeta(review?: ToolGuardianReviewState): GuardianDecisionMeta | undefined {
+  if (!review || review.phase !== 'completed') return undefined
+  const decision = review.decision ?? (review.fallback ? 'escalate' : undefined)
+  if (!decision) return undefined
+  return {
+    decision,
+    riskLevel: review.riskLevel ?? 'unknown',
+    reason: review.reason ?? '',
+    ...(review.modelKey ? { modelKey: review.modelKey } : {}),
+    durationMs: review.durationMs ?? 0,
+    ...(review.fallback !== undefined ? { fallback: review.fallback } : {}),
+    ...(review.fallbackCode ? { fallbackCode: review.fallbackCode } : {}),
+    reviewedAt: review.reviewedAt ?? 0
+  }
 }
 
 export function normalizeGuardianModelKey(value: unknown): string | null {

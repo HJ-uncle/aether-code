@@ -135,7 +135,7 @@ function Activity({ tool, fileContext, onOpenFile, onOpenChange, revealRevision,
       {details}
       <CommandFileChanges changes={changes} state={fileChangeState} onOpenChange={onOpenChange} />
     </> : kind === 'subagent' && !toolDenial(displayListing) ? <SessionSubagentCompactContext.Provider value><SubagentCard tool={displayListing} fileContext={fileContext} active={active} /></SessionSubagentCompactContext.Provider>
-      : kind === 'command' && displayListing.commandJob && !displayListing.commandJob.background ? <><CommandJobCard job={displayListing.commandJob} sessionId={fileContext.sessionId} active={active} readOnly={readOnly} /><CommandFileChanges changes={changes} state={fileChangeState} onOpenChange={onOpenChange} /></>
+      : kind === 'command' && displayListing.commandJob && !displayListing.commandJob.background ? <><CommandJobCard job={displayListing.commandJob} sessionId={fileContext.sessionId} active={active} readOnly={readOnly} guardianReview={displayListing.guardianReview} /><CommandFileChanges changes={changes} state={fileChangeState} onOpenChange={onOpenChange} /></>
         : kind === 'command' && displayListing.commandJob ? <div className="work-tool-activity__service-row" data-service-job-id={displayListing.commandJob.jobId}>{details}</div>
         : kind === 'file-change' && changes.length ? <div data-tool-id={tool.id}>
           {changes.map(change => <FileChangeRow key={change.id} change={change} state={fileChangeState} onOpenChange={onOpenChange} />)}

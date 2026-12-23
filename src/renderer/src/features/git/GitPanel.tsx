@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
 import {
   getEngineSource,
   isEngineReady,
@@ -17,8 +17,10 @@ import { gitFilePath } from '@renderer/core/git/git-target'
 import { publishGitActivity } from '@renderer/core/git/git-activity'
 import { changeCountOf, totalAdditionsOf, totalDeletionsOf } from '@renderer/core/git/git-store'
 import type { GitCommitFileChange } from '@shared/git-types'
-import { GitDiff } from './GitDiff'
+import { Spinner } from '@renderer/ui/ui-primitives'
 import './git-panel.css'
+
+const GitDiff = lazy(() => import('./GitDiff').then(m => ({ default: m.GitDiff })))
 
 export interface GitPanelProps {
   cwd: string | null | undefined
@@ -164,12 +166,14 @@ function TaskGitPanel({
             label="Git 列表" defaultRatio={32} enabled={Boolean(comparison)}
             list={<div className="work-git-panel__manager"><GitChangesPanel key={repositoryPath} /></div>}>
             {comparison ? (
-              <GitDiff
-                store={store}
-                {...comparison}
-                onClose={() => setComparison(null)}
-                onOpenFile={openFile}
-              />
+              <Suspense fallback={<div className="work-git-panel work-git-panel--empty"><Spinner size={18} /></div>}>
+                <GitDiff
+                  store={store}
+                  {...comparison}
+                  onClose={() => setComparison(null)}
+                  onOpenFile={openFile}
+                />
+              </Suspense>
             ) : null}
           </PreviewSplit>
           {cloneOpen ? (

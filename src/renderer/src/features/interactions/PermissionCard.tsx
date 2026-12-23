@@ -510,6 +510,9 @@ export function PermissionCard({
             <Icon name={presentation.guardianNotice.isFallback ? 'info' : 'shield'} size={13} />
             <span className="work-permission__guardian-text">
               <strong>{presentation.guardianNotice.headline}</strong>
+              {presentation.guardianNotice.durationText ? (
+                <span className="work-permission__guardian-duration"> · {presentation.guardianNotice.durationText}</span>
+              ) : null}
               {presentation.guardianNotice.reason ? (
                 <span className="work-permission__guardian-reason"> · {presentation.guardianNotice.reason}</span>
               ) : null}
@@ -619,6 +622,9 @@ export function PermissionCard({
           <Icon name={presentation.guardianNotice.isFallback ? 'info' : 'shield'} size={14} />
           <span className="work-permission__guardian-text">
             <strong>{presentation.guardianNotice.headline}</strong>
+            {presentation.guardianNotice.durationText ? (
+              <span className="work-permission__guardian-duration"> · {presentation.guardianNotice.durationText}</span>
+            ) : null}
             {presentation.guardianNotice.reason ? (
               <span className="work-permission__guardian-reason"> · {presentation.guardianNotice.reason}</span>
             ) : null}

@@ -447,6 +447,7 @@ export function Conversation({
     openSessionFileLink(event, controllerRef.current, engine.snapshot.baseUrl, actionsRef.current.openArtifact), [engine.snapshot.baseUrl])
   const openActivityFile = useCallback((path: string): void => actionsRef.current.openArtifact(`path:${path}`), [])
   const openMessageChange = useCallback((change: EngineFileChange): void => actionsRef.current.openChange(change), [])
+  const openMessageArtifacts = useCallback((request: ArtifactNavigation): void => actionsRef.current.onOpenArtifacts(request), [])
   const openBranch = useCallback((id: string, reveal?: MessageRevealTarget): void => actionsRef.current.onOpenTask(id, reveal), [])
   const openFinalItem = useCallback((result: FinalResult, item: FinalResultItem): void => actionsRef.current.onOpenFinalItem(result, item), [])
   const fileLinkMenu = useFileLinkMenu(fileContext, active && !task.archived, path => {
@@ -1270,6 +1271,7 @@ export function Conversation({
         onFileKeyDown={fileLinkMenu.onKeyDown}
         openFile={openActivityFile}
         openChange={openMessageChange}
+        openArtifacts={openMessageArtifacts}
         openBranch={openBranch}
         onOpenFinalItem={openFinalItem}
         restartFailedTask={restartFailedTask}
@@ -1364,7 +1366,7 @@ export function Conversation({
             onClose={conversationFind.closeFindBar}
           />
         </MotionPresence>
-        <MessageNav sessionKey={positionKey} messages={controller.messages} groups={conversationGroups}
+        <MessageNav sessionKey={positionKey} sessionId={task.id} workspaceRoot={task.workspacePath} messages={controller.messages} groups={conversationGroups}
           historyIndex={displayTurns} loadedTurnIds={controller.displayLoadedTurnIds} onLoadTurn={loadNavigationTurn}
           scrollRef={scrollRef} windowRef={turnWindowRef} onLatest={latest} onInspectHistory={pauseReading} onPositioned={rememberNavigationAnchor} />
       <div
@@ -1655,6 +1657,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   onFileKeyDown,
   openFile,
   openChange,
+  openArtifacts,
   openBranch,
   onOpenFinalItem,
   restartFailedTask,
@@ -1700,6 +1703,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   onFileKeyDown: (event: KeyboardEvent<HTMLElement>) => void
   openFile: (path: string) => void
   openChange: (change: EngineFileChange) => void
+  openArtifacts: (request: ArtifactNavigation) => void
   openBranch: (id: string, reveal?: MessageRevealTarget) => void
   onOpenFinalItem: (result: FinalResult, item: FinalResultItem) => void
   restartFailedTask: SessionController['restartFailedTask']
@@ -1810,6 +1814,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               canRecover={!readOnly && message.id === recoverableMessageId}
               canRetry={canRetry}
               openChange={openChange}
+              openArtifacts={openArtifacts}
               branchCandidates={final ? branchCandidates : undefined}
               onOpenBranch={openBranch}
               recommendation={recommendation}
@@ -1880,6 +1885,7 @@ const SessionMessage = memo(function SessionMessage({
   canRecover,
   canRetry,
   openChange,
+  openArtifacts,
   branchCandidates,
   onOpenBranch,
   recommendation,
@@ -1917,6 +1923,7 @@ const SessionMessage = memo(function SessionMessage({
   canRecover: boolean
   canRetry: boolean
   openChange: (change: EngineFileChange) => void
+  openArtifacts: (request: ArtifactNavigation) => void
   branchCandidates?: readonly SessionTask[]
   onOpenBranch: (id: string, reveal?: MessageRevealTarget) => void
   recommendation?: JSX.Element
@@ -1953,6 +1960,7 @@ const SessionMessage = memo(function SessionMessage({
       onFileKeyDown={onFileKeyDown}
       onOpenFile={openFile}
       onOpenChange={openChange}
+      onOpenArtifacts={openArtifacts}
       reveal={reveal}
       revealTool={revealTool}
       turnSegments={turnSegments}
@@ -1967,6 +1975,7 @@ const SessionMessage = memo(function SessionMessage({
         canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
       replyMenuItems={replyMenuItems}
       userActions={showUserActions ? <UserMessageActions taskId={taskId} messageId={message.id} content={message.content}
+        workspaceRoot={fileContext.workspaceRoot} attachments={message.attachments}
         readOnly={readOnly} canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
     >
       {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || '任务已停止'} context={message.run} compact retryInMenu

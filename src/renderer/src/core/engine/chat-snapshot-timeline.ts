@@ -185,6 +185,7 @@ export function restoreProjectedTimeline(snapshot: ChatRecoverySnapshot, history
       changed = true
       return {
         ...tool,
+        ...(tool.guardianReview?.phase === 'started' ? { guardianReview: undefined } : {}),
         state: 'interrupted' as const,
         metadata: {
           ...tool.metadata,

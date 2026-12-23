@@ -109,7 +109,7 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
-  if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/chat/admission/receipt'].includes(path)) {
+  if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/codegraph/activate', '/api/v1/chat/admission/receipt'].includes(path)) {
     mutations.push(`${request.method} ${path}`); throw new Error(`Process reading must not mutate: ${path}`)
   }
   const run = ownedRun(id), rows = history(id)
@@ -155,7 +155,7 @@ const server = createServer((request, response) => { void (async () => {
 
 const work = (): Locator => page.locator('.work-view')
 const conversation = (): Locator => work().getByRole('region', { name: '协作对话', exact: true })
-const message = (): Locator => conversation().locator('.work-message--assistant[data-process-view="focused"]').filter({ has: page.locator('.work-message__process-toggle') })
+const message = (): Locator => conversation().locator('.work-message--assistant[data-process-view="focused"]').filter({ has: page.locator('.work-message__process-toggle, .work-message__process-viewport') })
 const toggle = (): Locator => message().locator('.work-message__process-toggle')
 const viewport = (): Locator => message().getByRole('region', { name: '执行过程', exact: true })
 const receipt = (id: string, index: number): Locator => message().locator(`[data-work-tool-id="${toolId(id, index)}"]`)
@@ -234,6 +234,13 @@ async function waitForProcessLayout(): Promise<void> {
   }))
 }
 
+async function expectInlineProcess(): Promise<void> {
+  await expect(viewport()).toBeVisible()
+  await expect(message().locator('.work-message__process-toggle, .work-message__process-navigation')).toHaveCount(0)
+  await expect(message().locator('.work-message__process-bar:not(:has(.work-message__file-summary-trigger))')).toHaveCount(0)
+  await expect(message().locator('.work-message__body, .work-message__answer, .work-message__process-divider')).toHaveCount(0)
+}
+
 async function expectProcessHeaderLayout(expanded: boolean, hasAnswer = true): Promise<void> {
   await expect(toggle()).toHaveAttribute('aria-expanded', String(expanded))
   await expect(message().locator('.work-message__body')).toHaveCount(0)
@@ -264,12 +271,14 @@ async function expectProcessHeaderLayout(expanded: boolean, hasAnswer = true): P
     const process = element.querySelector('.work-message__process') ?? element.querySelector('.work-message__process-bar')!
     return { labels, chevron: chevron.getBoundingClientRect().toJSON(), trailingChevron: button.lastElementChild === chevron,
       contentLeft: element.querySelector('.work-message__timeline')!.getBoundingClientRect().left,
+      detailsLeft: element.querySelector('.work-message__process-viewport')?.getBoundingClientRect().left,
       separator: separator?.toJSON(), border: dividerStyle ? parseFloat(dividerStyle.borderTopWidth) : 0, style: dividerStyle?.borderTopStyle,
       content, processBottom: process.getBoundingClientRect().bottom,
       followsProcess: Boolean(divider && process.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING),
       precedesContent: Boolean(divider && blocks[0] && divider.compareDocumentPosition(blocks[0]) & Node.DOCUMENT_POSITION_FOLLOWING) }
   })
   expect(Math.abs(layout.labels[0].left - layout.contentLeft)).toBeLessThanOrEqual(1)
+  if (expanded) expect(layout.detailsLeft! - layout.contentLeft).toBeCloseTo(16, 0)
   expect(layout.content).toHaveLength(hasAnswer ? 1 : 0)
   for (const content of layout.content) {
     expect(Math.abs(layout.labels[0].left - content.paragraph.left)).toBeLessThanOrEqual(1)
@@ -367,8 +376,11 @@ test.describe.serial('Work 展开过程阅读', () => {
       { toolEnd: { id: toolId(bulk, 0), name: 'execute_cmd', output: '已安装运行依赖。', success: true,
         finishedAt: now + 3, metadata: { changes: bulkChanges } } })
     await page.evaluate(({ key, entries, selected, model, timestamp }) => {
-      localStorage.setItem(key, JSON.stringify({ tasks: entries.map(([id, title]) => ({ id, title, status: id.endsWith('-live') ? 'running' : 'done',
-        draft: '', mentions: [], createdAt: timestamp, updatedAt: timestamp, workspacePath: '/remote/process-layout', modelId: model, attachments: [], sources: [] })), activeTaskId: selected }))
+      const state = { tasks: entries.map(([id, title]) => ({ id, title, status: id.endsWith('-live') ? 'running' : 'done',
+        draft: '', mentions: [], createdAt: timestamp, updatedAt: timestamp, workspacePath: '/remote/process-layout', modelId: model, attachments: [], sources: [] })), activeTaskId: selected }
+      // Seed both the synchronous startup read and the later storage hydration.
+      localStorage.setItem(key, JSON.stringify(state))
+      if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
       localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
     }, { key: 'aether.work.state.v1:' + encodeURIComponent(source), entries: [...titles], selected: settled, model, timestamp: now })
@@ -502,7 +514,8 @@ test.describe.serial('Work 展开过程阅读', () => {
     await selectTask(paged)
     await toggle().click(); await expectProcessHeaderLayout(true)
     const section = sectionWithCount(105), reader = section.locator('.work-process-section__viewport')
-    await expect(section.locator('.work-process-section__toggle')).toHaveAttribute('aria-expanded', 'true')
+    await expect(section.locator('.work-process-section__toggle')).toHaveAttribute('aria-expanded', 'false')
+    await setSectionOpen(section, true)
     await expect(reader).toBeVisible()
     const pages = section.getByRole('navigation', { name: '活动分页', exact: true })
     await expect(pages).toContainText('101–105 / 105')
@@ -549,12 +562,17 @@ test.describe.serial('Work 展开过程阅读', () => {
     await toggle().click(); await expectProcessHeaderLayout(false)
   })
 
-  test('运行中的最新阶段保留摘要，工具详情默认收起且支持手动与活动定位展开', async ({}, info) => {
+  test('运行中直接显示活动，不占用总过程标题行，最新工具组默认收起', async ({}, info) => {
     await selectTask(live)
-    await expect(toggle()).toHaveAttribute('aria-expanded', 'true')
-    await expectProcessHeaderLayout(true, false)
+    await expectInlineProcess()
+    await expect(message().locator('.work-message__process-bar')).toHaveCount(0)
     await expect(viewport().locator('.work-message__process-note')).toHaveText([0, 13, 33].map(index => `${noteText}（阶段 ${index + 1}）`))
-    await expect(sectionWithCount(5).locator('.work-process-section__toggle')).toHaveAttribute('aria-expanded', 'true')
+    const latestGroup = sectionWithCount(5)
+    const summary = latestGroup.locator('.work-process-section__toggle')
+    await expect(summary).toHaveAttribute('data-running', 'true')
+    await expect(summary).toHaveAttribute('aria-expanded', 'false')
+    await expect(latestGroup.locator('[data-work-tool-id]')).toHaveCount(0)
+    await setSectionOpen(latestGroup, true)
     await expect(receipt(live, 37)).toHaveCount(1)
     const runningTool = receipt(live, 37).locator('button.logline')
     await expect(runningTool).toHaveAttribute('aria-expanded', 'false')
@@ -589,16 +607,14 @@ test.describe.serial('Work 展开过程阅读', () => {
     await previewButton.click(); await expect(preview.locator('img')).toHaveCount(0)
     for (let attempt = 0; attempt < 2; attempt++) {
       await setSectionOpen(sectionWithCount(5), false)
-      await toggle().click(); await expectProcessHeaderLayout(false, false)
-      await expect(message()).not.toContainText('PROCESS_LAYOUT_NOTE')
+      await expectInlineProcess()
+      await expect(message()).toContainText('PROCESS_LAYOUT_NOTE')
       await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toHaveCount(0)
-      await toggle().click(); await expectProcessHeaderLayout(true, false)
       await setSectionOpen(sectionWithCount(5), true)
       await expect(receipt(live, 37)).toBeVisible()
       await expect(runningTool).toHaveAttribute('aria-expanded', 'false')
       await expectContainedReceipt(receipt(live, 37))
     }
-    await toggle().click(); await expectProcessHeaderLayout(false, false)
     for (const payload of [
       { content: 'PROCESS_STREAM_TICK：仍在等待页面状态。' },
       { toolStart: { id: toolId(live, 37), name: 'browser_wait', args: { url: 'https://process-stream-tick.example.test/review', timeout_ms: 1000 } } }
@@ -607,9 +623,7 @@ test.describe.serial('Work 展开过程阅读', () => {
       streams.get(live)!.write(`id: ${ownedRun(live)!.runId}:${projections.length}\ndata: ${JSON.stringify(payload)}\n\n`)
     }
     await expect(conversation().locator('.work-run-status__detail')).toContainText('process-stream-tick.example.test')
-    await expect(toggle()).toHaveAttribute('aria-expanded', 'false')
-    await expect(message().locator('.work-message__body, .work-message__answer, .work-message__process-note')).toHaveCount(0)
-    await toggle().click(); await expectProcessHeaderLayout(true, false)
+    await expectInlineProcess()
     await expect(viewport().locator('.work-message__process-note').last()).toContainText('PROCESS_STREAM_TICK')
     await expect(viewport().getByText('PROCESS_STREAM_TICK：仍在等待页面状态。', { exact: true })).toHaveCount(1)
     await expect(previewButton).toHaveAttribute('aria-expanded', 'false')
@@ -619,7 +633,7 @@ test.describe.serial('Work 展开过程阅读', () => {
 
   test('只自动展开最新思考，后续工具收起旧思考，手动选择持续保留', async ({}, info) => {
     await selectTask(live)
-    if (await toggle().getAttribute('aria-expanded') !== 'true') await toggle().click()
+    await expectInlineProcess()
     const preferences = page.getByRole('dialog', { name: '对话偏好', exact: true })
     await conversation().getByRole('button', { name: '对话偏好', exact: true }).click()
     const visibility = preferences.getByRole('switch', { name: '显示思考', exact: true })
@@ -663,10 +677,42 @@ test.describe.serial('Work 展开过程阅读', () => {
     await page.screenshot({ path, animations: 'disabled' }); await info.attach('最新思考与收起的工具详情', { path, contentType: 'image/png' })
   })
 
+  test('同一阶段第 4 次调用只收起工具组，后续调用尊重手动展开', async () => {
+    await selectTask(live)
+    await expectInlineProcess()
+    await expect.poll(() => streams.has(live)).toBe(true)
+    const publish = (payload: ChatSsePayload): void => {
+      projections.push(payload)
+      streams.get(live)!.write(`id: ${ownedRun(live)!.runId}:${projections.length}\ndata: ${JSON.stringify(payload)}\n\n`)
+    }
+    const start = (index: number): void => publish({ toolStart: { id: toolId(live, index), name: 'read_file', args: { path: `${workspaceRoot}/${index}.txt` } } })
+    const finish = (index: number): void => publish({ toolEnd: { id: toolId(live, index), name: 'read_file', output: '读取完成', success: true } })
+    publish({ content: '检查下一批文件。' })
+    for (const index of [40, 41, 42]) { start(index); finish(index) }
+    const group = viewport().locator('[data-process-section]').last()
+    const summary = group.locator('.work-process-section__toggle')
+    await expect(group).toHaveAttribute('data-tool-count', '3')
+    await expect(summary).toHaveCount(0)
+    await expect(group.locator('[data-work-tool-id]')).toHaveCount(3)
+    start(43)
+    await expect(group).toHaveAttribute('data-tool-count', '4')
+    await expect(summary).toHaveAttribute('aria-expanded', 'false')
+    await expect(group.locator('[data-work-tool-id]')).toHaveCount(0)
+    await expectInlineProcess()
+    finish(43)
+    await expect(summary).toContainText('处理中…')
+    await expect(summary).toHaveAttribute('aria-expanded', 'false')
+    await summary.click()
+    start(44)
+    await expect(group).toHaveAttribute('data-tool-count', '5')
+    await expect(summary).toHaveAttribute('aria-expanded', 'true')
+    await expect(receipt(live, 44)).toBeVisible()
+    finish(44)
+  })
+
   test('单次命令的 150 条文件记录进入工具列表，新正文自动收起并可完整重开', async ({}, info) => {
     await selectTask(bulk)
-    await expect(toggle()).toHaveAttribute('aria-expanded', 'true')
-    await expect(toggle()).toContainText('1 步')
+    await expectInlineProcess()
     const group = viewport().locator(`[data-process-section="tool:${toolId(bulk, 0)}"]`)
     const button = group.locator(':scope > .work-process-section__toggle')
     const files = group.locator('.work-file-change-row')
@@ -675,6 +721,9 @@ test.describe.serial('Work 展开过程阅读', () => {
     // 运行中的阶段只报告正在做什么，结束后才回到调用/变更计数。
     await expect(button).toHaveAttribute('data-running', 'true')
     await expect(button.locator('.work-process-section__running')).toHaveText(/…$/)
+    const changes = group.getByRole('button', { name: '命令附带 150 个文件变更', exact: true })
+    await expect(changes).toHaveAttribute('aria-expanded', 'false')
+    await changes.click()
     await expect(files).toHaveCount(150)
     const naturalFlow = await viewport().evaluate(element => ({ maxHeight: getComputedStyle(element).maxHeight,
       overflowY: getComputedStyle(element).overflowY }))
@@ -694,6 +743,7 @@ test.describe.serial('Work 展开过程阅读', () => {
     await expect(button).toHaveAttribute('aria-expanded', 'false')
 
     await setSectionOpen(group, true)
+    await changes.click()
     await expect(files).toHaveCount(150)
     expect(await files.evaluateAll(elements => elements.map(element => element.getAttribute('data-change-id'))))
       .toEqual(bulkChanges.map(change => change.id))

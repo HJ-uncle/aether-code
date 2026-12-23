@@ -5,6 +5,12 @@ import { mergePending, normalizePending } from './pending'
 import { retainConfirmedContext } from './context-input'
 import { mergeFileChanges } from './tool-file-changes'
 import { applyFinalResult } from './final-result'
+import {
+  clearPendingGuardianReview,
+  guardianReviewToDecisionMeta,
+  normalizeGuardianReviewEvent,
+  toToolGuardianReviewState
+} from './security'
 function newId(): string { return globalThis.crypto.randomUUID() }
 
 function appendTimeline(items: TimelineItem[], kind: 'thinking' | 'content', text: string): void {
@@ -140,6 +146,37 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       modelId: typeof next.modelId === 'string' && next.modelId ? next.modelId : message.modelId }
   }
 
+  // Guardian 实时安全评估帧（started 评估中 / completed 放行或升级人工确认）
+  const guardianReview = normalizeGuardianReviewEvent((payload as { guardianReview?: unknown }).guardianReview)
+  if (guardianReview) {
+    const tools = [...message.tools]
+    const index = tools.findIndex((tool) => tool.id === guardianReview.toolCallId)
+    const nextReview = toToolGuardianReviewState(guardianReview)
+    if (index >= 0) {
+      const current = tools[index]
+      // 工具已结束时绝不重新进入 started 评估态，避免出现幽灵态
+      if (nextReview.phase === 'started' && current.state !== 'running' && current.state !== 'waiting') {
+        return message
+      }
+      tools[index] = { ...current, guardianReview: nextReview }
+      return { ...message, tools }
+    }
+    if (nextReview.phase === 'started') {
+      const items = [...message.items, { kind: 'tool' as const, id: guardianReview.toolCallId }]
+      tools.push({
+        id: guardianReview.toolCallId,
+        name: guardianReview.toolName || '未命名工具',
+        args: '',
+        result: '',
+        state: 'waiting',
+        startedAt: guardianReview.startedAt || (receipt?.now ?? Date.now()),
+        guardianReview: nextReview
+      })
+      return { ...message, tools, items }
+    }
+    return message
+  }
+
   // 交互帧优先于工具帧判断：授权场景会同时携带 toolStart/toolEnd，
   // 若先走工具分支就不会生成待应答项，UI 又会卡住
   const pending = normalizePending(payload)
@@ -147,9 +184,19 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     const existing = message.interactions ?? (message.pending ? [message.pending] : [])
     const existingIndex = existing.findIndex(item => item.toolCallId === pending.toolCallId)
     const previous = existingIndex >= 0 ? existing[existingIndex] : undefined
+    const rawPermissionToolCallId =
+      payload.permissionRequest && typeof payload.permissionRequest === 'object' && typeof (payload.permissionRequest as Record<string, unknown>).toolCallId === 'string'
+        ? (payload.permissionRequest as Record<string, unknown>).toolCallId as string
+        : undefined
+    const matchedToolIds = new Set([pending.toolCallId, rawPermissionToolCallId].filter((id): id is string => Boolean(id)))
+    const matchedTool = message.tools.find(tool => matchedToolIds.has(tool.id))
     const mergedBase = mergePending(previous, pending)
+    const backfilledGuardian = mergedBase.kind === 'permission' && !mergedBase.guardianReview
+      ? guardianReviewToDecisionMeta(matchedTool?.guardianReview)
+      : undefined
     const merged = {
       ...mergedBase,
+      ...(backfilledGuardian ? { guardianReview: backfilledGuardian } : {}),
       status: mergedBase.status ?? previous?.status ?? ('pending' as const),
       ...(previous?.runId && !mergedBase.runId ? { runId: previous.runId } : {}),
       ...(previous?.requestId && !mergedBase.requestId ? { requestId: previous.requestId } : {})
@@ -166,8 +213,31 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       interactions,
       pending: nextPending,
       items,
-      tools: message.tools.map(tool => tool.id === merged.toolCallId
-        ? { ...tool, state: 'waiting' as const, hidden: tool.name === 'ask_user' ? true : tool.hidden } : tool),
+      tools: message.tools.map(tool => {
+        if (!matchedToolIds.has(tool.id)) return tool
+        const nextGuardianReview = merged.kind === 'permission' && merged.guardianReview
+          ? {
+              phase: 'completed' as const,
+              startedAt: tool.guardianReview?.startedAt ?? merged.guardianReview.reviewedAt ?? 0,
+              decision: merged.guardianReview.decision,
+              riskLevel: merged.guardianReview.riskLevel,
+              reason: merged.guardianReview.reason,
+              modelKey: merged.guardianReview.modelKey,
+              durationMs: merged.guardianReview.durationMs,
+              fallback: merged.guardianReview.fallback,
+              fallbackCode: merged.guardianReview.fallbackCode,
+              reviewedAt: merged.guardianReview.reviewedAt
+            }
+          : tool.guardianReview?.phase === 'started'
+            ? undefined
+            : tool.guardianReview
+        return {
+          ...tool,
+          state: 'waiting' as const,
+          hidden: tool.name === 'ask_user' ? true : tool.hidden,
+          guardianReview: nextGuardianReview
+        }
+      }),
       // 换了新的交互时清掉上一次的应答回显
       answered: sameInteraction ? message.answered : undefined
     }
@@ -175,15 +245,21 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
 
   const toolFrame = pickToolFrame(payload)
 
-  // 文件改动帧：把改动记录挂到对应的工具条目上（write_file/delete_file 的 diff 卡片）
+  // 文件改动帧：把改动记录挂到对应的工具条目上（write_file/delete_file 的 diff 卡片），同时汇总到本轮消息
   const fileChange = payload.fileChange
-  if (fileChange?.toolCallId) {
-    const tools = [...message.tools]
-    const index = tools.findIndex((tool) => tool.id === fileChange.toolCallId)
-    if (index >= 0) {
-      tools[index] = { ...tools[index], change: tools[index].change ?? fileChange,
-        changes: mergeFileChanges(tools[index].change, tools[index].changes, fileChange) }
-      return { ...message, tools }
+  if (fileChange) {
+    const fileChanges = mergeFileChanges(message.fileChanges, fileChange)
+    if (fileChange.toolCallId) {
+      const tools = [...message.tools]
+      const index = tools.findIndex((tool) => tool.id === fileChange.toolCallId)
+      if (index >= 0) {
+        tools[index] = { ...tools[index], change: tools[index].change ?? fileChange,
+          changes: mergeFileChanges(tools[index].change, tools[index].changes, fileChange) }
+        return { ...message, tools, fileChanges }
+      }
+    }
+    if (fileChanges.length > (message.fileChanges?.length ?? 0)) {
+      return { ...message, fileChanges }
     }
   }
 
@@ -296,6 +372,14 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       ...(liveOutputPty !== undefined ? { liveOutputPty } : {})
     }
     return { ...message, tools }
+  }
+
+  const terminalPayload = payload as { done?: unknown; error?: unknown }
+  if ((terminalPayload.done || terminalPayload.error) && message.tools.some((tool) => tool.guardianReview?.phase === 'started')) {
+    return {
+      ...message,
+      tools: message.tools.map((tool) => clearPendingGuardianReview(tool))
+    }
   }
 
   return message

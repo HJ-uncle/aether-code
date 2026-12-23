@@ -166,6 +166,7 @@ describe('Pending permission guardianReview & presentation', () => {
       headline: 'Guardian 判定需人工确认 · 高风险',
       riskLabel: '高风险',
       reason: '命令可能覆盖生产配置',
+      durationText: '520ms',
       isFallback: false
     })
 
@@ -175,6 +176,7 @@ describe('Pending permission guardianReview & presentation', () => {
       headline: 'Guardian 审查回退，已转人工确认',
       riskLabel: '未知风险',
       reason: '审查超时',
+      durationText: '8.0s',
       isFallback: true
     })
 
@@ -257,5 +259,200 @@ describe('Chat history & tool activity guardianApproval metadata', () => {
         guardianApproval: { ...approvalMeta, decision: 'escalate' }
       })
     ).toBeUndefined()
+  })
+})
+
+describe('P5-3 Guardian live review lifecycle, override audit label, and fallback compatibility', () => {
+  it('maps guardian_overridden audit label in SECURITY_AUDIT_EVENT_LABELS', async () => {
+    const { SECURITY_AUDIT_EVENT_LABELS, getSecurityAuditEventLabel } = await import('../security')
+    expect(SECURITY_AUDIT_EVENT_LABELS.guardian_overridden).toBe('Guardian 人工覆写放行')
+    expect(getSecurityAuditEventLabel('guardian_overridden')).toBe('Guardian 人工覆写放行')
+  })
+
+  it('transitions tool guardianReview through started -> approved and retains badge after toolResult', async () => {
+    const { reducePayload } = await import('../chat-payload')
+    let message: import('../useChat').ChatMessage = {
+      id: 'm1',
+      role: 'assistant',
+      content: '',
+      thinking: '',
+      tools: [],
+      items: [],
+      status: 'streaming',
+      createdAt: 1000
+    }
+
+    message = reducePayload(message, {
+      toolStart: { id: 'tc-approve', name: 'execute_cmd', args: { command: 'git status' } }
+    })
+    message = reducePayload(message, {
+      guardianReview: {
+        phase: 'started',
+        toolCallId: 'tc-approve',
+        toolName: 'execute_cmd',
+        startedAt: 2000
+      }
+    } as unknown as import('@shared/ipc').ChatSsePayload)
+
+    expect(message.tools[0].guardianReview).toEqual({ phase: 'started', startedAt: 2000 })
+
+    message = reducePayload(message, {
+      guardianReview: {
+        phase: 'completed',
+        toolCallId: 'tc-approve',
+        toolName: 'execute_cmd',
+        startedAt: 2000,
+        decision: 'approve',
+        riskLevel: 'low',
+        reason: '只读命令',
+        durationMs: 350,
+        fallback: false,
+        reviewedAt: 2350
+      }
+    } as unknown as import('@shared/ipc').ChatSsePayload)
+
+    expect(message.tools[0].guardianReview?.phase).toBe('completed')
+    expect(message.tools[0].guardianReview?.decision).toBe('approve')
+
+    message = reducePayload(message, {
+      toolResult: { id: 'tc-approve', name: 'execute_cmd', output: 'clean', success: true }
+    })
+    expect(message.tools[0].state).toBe('done')
+    expect(message.tools[0].guardianReview?.phase).toBe('completed')
+    expect(message.tools[0].guardianReview?.decision).toBe('approve')
+  })
+
+  it('transitions started -> escalated/fallback and populates PermissionCard override label + duration', async () => {
+    const { reducePayload } = await import('../chat-payload')
+    let message: import('../useChat').ChatMessage = {
+      id: 'm2',
+      role: 'assistant',
+      content: '',
+      thinking: '',
+      tools: [],
+      items: [],
+      status: 'streaming',
+      createdAt: 1000
+    }
+
+    message = reducePayload(message, {
+      toolStart: { id: 'tc-esc', name: 'execute_cmd', args: { command: 'rm -rf dist' } }
+    })
+    message = reducePayload(message, {
+      guardianReview: {
+        phase: 'started',
+        toolCallId: 'tc-esc',
+        toolName: 'execute_cmd',
+        startedAt: 3000
+      }
+    } as unknown as import('@shared/ipc').ChatSsePayload)
+    message = reducePayload(message, {
+      guardianReview: {
+        phase: 'completed',
+        toolCallId: 'tc-esc',
+        toolName: 'execute_cmd',
+        startedAt: 3000,
+        decision: 'escalate',
+        riskLevel: 'high',
+        reason: '批量删除构建产物需人工确认',
+        durationMs: 2400,
+        reviewedAt: 5400
+      }
+    } as unknown as import('@shared/ipc').ChatSsePayload)
+
+    // Even if permissionRequest omits inline guardianReview, it is backfilled from the tool's completed review
+    message = reducePayload(message, {
+      permissionRequest: {
+        requestId: 'req-1',
+        toolCallId: 'tc-esc',
+        toolName: 'execute_cmd',
+        args: { command: 'rm -rf dist' },
+        question: '是否允许执行命令？'
+      }
+    })
+
+    expect(message.tools[0].guardianReview?.phase).toBe('completed')
+    expect(message.pending?.guardianReview?.decision).toBe('escalate')
+    const presentation = permissionPresentation(message.pending!)
+    expect(presentation.confirmLabel).toBe('仍然允许')
+    expect(presentation.guardianNotice?.tone).toBe('danger')
+    expect(presentation.guardianNotice?.durationText).toBe('2.4s')
+    expect(presentation.guardianNotice?.reason).toContain('批量删除')
+
+    // Fallback case uses 允许本次
+    const fallbackPres = permissionPresentation({
+      ...message.pending!,
+      guardianReview: {
+        decision: 'escalate',
+        riskLevel: 'unknown',
+        reason: '',
+        durationMs: 8000,
+        fallback: true,
+        fallbackCode: 'timeout',
+        reviewedAt: 11000
+      }
+    })
+    expect(fallbackPres.confirmLabel).toBe('允许本次')
+    expect(fallbackPres.guardianNotice?.isFallback).toBe(true)
+    expect(fallbackPres.guardianNotice?.durationText).toBe('8.0s')
+  })
+
+  it('clears residual started guardianReview when tool finishes, turn ends, or transport interrupts', async () => {
+    const { reducePayload } = await import('../chat-payload')
+    const { settleOrphanRunningTools } = await import('../chat-timeline')
+    const { finishTransport } = await import('../root-run-state')
+
+    let msg: import('../useChat').ChatMessage = {
+      id: 'm3',
+      role: 'assistant',
+      content: '',
+      thinking: '',
+      tools: [],
+      items: [],
+      status: 'streaming',
+      createdAt: 1000
+    }
+    msg = reducePayload(msg, { toolStart: { id: 'tc-ghost-1', name: 'execute_cmd', args: {} } })
+    msg = reducePayload(msg, {
+      guardianReview: { phase: 'started', toolCallId: 'tc-ghost-1', toolName: 'execute_cmd', startedAt: 1000 }
+    } as unknown as import('@shared/ipc').ChatSsePayload)
+
+    // Tool finishes without guardianReview completed -> started state MUST be cleared
+    const afterResult = reducePayload(msg, {
+      toolResult: { id: 'tc-ghost-1', name: 'execute_cmd', output: 'done', success: true }
+    })
+    expect(afterResult.tools[0].guardianReview).toBeUndefined()
+
+    // Stale started event after tool already finished is ignored
+    const afterLateStart = reducePayload(afterResult, {
+      guardianReview: { phase: 'started', toolCallId: 'tc-ghost-1', toolName: 'execute_cmd', startedAt: 2000 }
+    } as unknown as import('@shared/ipc').ChatSsePayload)
+    expect(afterLateStart.tools[0].guardianReview).toBeUndefined()
+
+    // Turn done clears residual started state
+    const afterDone = reducePayload(msg, { done: true } as unknown as import('@shared/ipc').ChatSsePayload)
+    expect(afterDone.tools[0].guardianReview).toBeUndefined()
+
+    // Orphan settle & transport finish clear residual started state
+    expect(settleOrphanRunningTools(msg.tools, 'interrupted')[0].guardianReview).toBeUndefined()
+    expect(finishTransport(msg, 'network closed').tools[0].guardianReview).toBeUndefined()
+  })
+
+  it('stays 100% compatible with legacy engines that never emit guardianReview', async () => {
+    const { reducePayload } = await import('../chat-payload')
+    let msg: import('../useChat').ChatMessage = {
+      id: 'm4',
+      role: 'assistant',
+      content: '',
+      thinking: '',
+      tools: [],
+      items: [],
+      status: 'streaming',
+      createdAt: 1000
+    }
+    msg = reducePayload(msg, { toolStart: { id: 'tc-legacy', name: 'read_file', args: { path: 'a.ts' } } })
+    msg = reducePayload(msg, { toolResult: { id: 'tc-legacy', name: 'read_file', output: 'ok', success: true } })
+    expect(msg.tools[0].state).toBe('done')
+    expect(msg.tools[0].guardianReview).toBeUndefined()
   })
 })

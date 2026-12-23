@@ -3,7 +3,8 @@ import { Icon, type IconName } from '@renderer/ui/icons'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource } from '@renderer/core/engine/source'
-import { userMessageText } from '../conversation/shared/mention-context'
+import type { ChatAttachment } from '@renderer/core/engine/useChat'
+import { copyUserMessage } from '../conversation/shared/user-message-clipboard'
 import type { useSessionController, SessionUserMessageAction } from './runtime'
 
 type SessionController = ReturnType<typeof useSessionController>
@@ -69,7 +70,18 @@ export function SessionRegenerateReplyButton(props: MessageActionProps): JSX.Ele
   </button>
 }
 
-export function UserMessageActions({ content, readOnly = false, ...props }: MessageActionProps & { content: string; readOnly?: boolean }): JSX.Element {
+export function UserMessageActions({
+  content,
+  workspaceRoot,
+  attachments,
+  readOnly = false,
+  ...props
+}: MessageActionProps & {
+  content: string
+  workspaceRoot?: string | null
+  attachments?: readonly ChatAttachment[]
+  readOnly?: boolean
+}): JSX.Element {
   const { working, run } = useMessageAction(props)
   const { busy, canMutate } = props
   const [copied, setCopied] = useState(false)
@@ -77,7 +89,7 @@ export function UserMessageActions({ content, readOnly = false, ...props }: Mess
   useEffect(() => () => clearTimeout(copyTimer.current), [])
   const copy = async (): Promise<void> => {
     try {
-      await navigator.clipboard.writeText(userMessageText(content))
+      await copyUserMessage(content, { sessionId: props.taskId, workspaceRoot, attachments })
       setCopied(true)
       clearTimeout(copyTimer.current)
       copyTimer.current = setTimeout(() => setCopied(false), 1800)

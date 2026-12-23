@@ -22,3 +22,126 @@ export function mergeFileChanges(...values: unknown[]): EngineFileChange[] {
   for (const value of values) visit(value)
   return [...changes.values()]
 }
+
+export type TurnFileChangeKind = 'created' | 'modified' | 'deleted'
+
+export interface TurnFileChangeEntry {
+  path: string
+  kind: TurnFileChangeKind
+  count: number
+}
+
+export interface TurnFileChangeSummary {
+  files: TurnFileChangeEntry[]
+  totalFiles: number
+  createdCount: number
+  modifiedCount: number
+  deletedCount: number
+}
+
+interface TurnToolFileSource {
+  name?: string
+  args?: string
+  state?: string
+  change?: EngineFileChange
+  changes?: EngineFileChange[]
+}
+
+const FILE_MUTATION_TOOLS = new Set(['write_file', 'edit_file', 'delete_file'])
+
+function normalizeFilePathKey(filePath: string): string {
+  return filePath.trim().replace(/\\/g, '/')
+}
+
+function classifyEngineFileChange(change: EngineFileChange): TurnFileChangeKind {
+  if (change.kind === 'delete') return 'deleted'
+  if (change.oldContent === null) return 'created'
+  return 'modified'
+}
+
+function inferToolPaths(tool: TurnToolFileSource): Array<{ path: string; kind: TurnFileChangeKind }> {
+  if (!tool.name || !FILE_MUTATION_TOOLS.has(tool.name) || tool.state !== 'done' || !tool.args) return []
+  const kind: TurnFileChangeKind = tool.name === 'delete_file' ? 'deleted' : 'modified'
+  try {
+    const parsed = JSON.parse(tool.args) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object') return []
+    const out: Array<{ path: string; kind: TurnFileChangeKind }> = []
+    if (typeof parsed.path === 'string' && parsed.path.trim()) {
+      out.push({ path: parsed.path.trim(), kind })
+    }
+    if (Array.isArray(parsed.files)) {
+      for (const item of parsed.files) {
+        if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).path === 'string') {
+          const p = ((item as Record<string, unknown>).path as string).trim()
+          if (p) out.push({ path: p, kind })
+        }
+      }
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 汇总本轮对话消息的文件变更列表（供过程区轻量实时摘要使用）。
+ * 优先消费引擎下发的 fileChange 事件（挂在 message.fileChanges / tool.changes / tool.change），
+ * 并对历史/旧引擎已完成的 write_file / edit_file / delete_file 工具调用做只读回退解析。
+ */
+export function collectTurnFileChanges(source: {
+  fileChanges?: EngineFileChange[]
+  tools?: TurnToolFileSource[]
+}): TurnFileChangeSummary {
+  const byPath = new Map<string, TurnFileChangeEntry>()
+  const seenIds = new Set<string>()
+
+  const recordChange = (change: EngineFileChange): void => {
+    if (!change || typeof change.path !== 'string' || !change.path.trim()) return
+    const dedupeKey = change.id ? `id:${change.id}` : `${change.toolCallId ?? ''}\0${change.kind}\0${normalizeFilePathKey(change.path)}`
+    if (seenIds.has(dedupeKey)) return
+    seenIds.add(dedupeKey)
+    const normalizedKey = normalizeFilePathKey(change.path)
+    const kind = classifyEngineFileChange(change)
+    const existing = byPath.get(normalizedKey)
+    if (!existing) {
+      byPath.set(normalizedKey, { path: change.path.trim(), kind, count: 1 })
+      return
+    }
+    existing.kind = existing.kind === 'created' && kind === 'modified' ? 'created' : kind
+    existing.count += 1
+  }
+
+  for (const change of source.fileChanges ?? []) {
+    recordChange(change)
+  }
+
+  for (const tool of source.tools ?? []) {
+    const toolChanges = mergeFileChanges(tool.change, tool.changes)
+    if (toolChanges.length > 0) {
+      for (const change of toolChanges) recordChange(change)
+      continue
+    }
+    for (const inferred of inferToolPaths(tool)) {
+      const normalizedKey = normalizeFilePathKey(inferred.path)
+      if (byPath.has(normalizedKey)) continue
+      byPath.set(normalizedKey, { path: inferred.path, kind: inferred.kind, count: 1 })
+    }
+  }
+
+  const files = [...byPath.values()]
+  let createdCount = 0
+  let modifiedCount = 0
+  let deletedCount = 0
+  for (const file of files) {
+    if (file.kind === 'created') createdCount += 1
+    else if (file.kind === 'deleted') deletedCount += 1
+    else modifiedCount += 1
+  }
+  return {
+    files,
+    totalFiles: files.length,
+    createdCount,
+    modifiedCount,
+    deletedCount
+  }
+}

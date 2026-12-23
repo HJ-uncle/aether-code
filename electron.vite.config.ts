@@ -123,6 +123,39 @@ export default defineConfig({
         '@shared': resolve('src/shared')
       }
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            const normalized = id.replace(/\\/g, '/')
+            // 防止 Rollup 把 Vite 的 __vitePreload 虚拟辅助模块放进按需 chunk（如 vendor-monaco），
+            // 导致首屏入口为了复用 1 KB 辅助函数而静态预加载整个 8.5 MB Monaco chunk。
+            if (normalized.includes('vite/preload-helper') || normalized.includes('commonjsHelpers')) {
+              return 'vendor-react'
+            }
+            if (!normalized.includes('/node_modules/')) return undefined
+            // 保持 ?worker / ?url 等资源入口由 Vite 原生处理，避免破坏 Worker 路径
+            if (normalized.includes('?worker') || normalized.includes('?url')) return undefined
+            if (normalized.includes('/node_modules/monaco-editor/')) return 'vendor-monaco'
+            if (normalized.includes('/node_modules/@xterm/')) return 'vendor-xterm'
+            if (normalized.includes('/node_modules/highlight.js/')) return 'vendor-highlight'
+            if (normalized.includes('/node_modules/exceljs/') || normalized.includes('/node_modules/@xmldom/')) return 'vendor-excel'
+            if (normalized.includes('/node_modules/pdfjs-dist/')) return 'vendor-pdf'
+            if (
+              normalized.includes('/node_modules/docx-preview/') ||
+              normalized.includes('/node_modules/@jvmr/pptx-to-html/') ||
+              normalized.includes('/node_modules/jszip/')
+            ) return 'vendor-office'
+            if (
+              normalized.includes('/node_modules/react/') ||
+              normalized.includes('/node_modules/react-dom/') ||
+              normalized.includes('/node_modules/scheduler/')
+            ) return 'vendor-react'
+            return undefined
+          }
+        }
+      }
+    },
     plugins: [react(), pptxPreviewPatch()]
   }
 })

@@ -30,6 +30,7 @@ export interface ChangeReviewActionsProps {
   iconOnly?: boolean
   /** A surrounding toolbar may already explain why all its actions are unavailable. */
   showBlockedHint?: boolean
+  revertActionLabel?: string
 }
 
 // Row actions and the batch toolbar operate on the same files. A session lock
@@ -44,7 +45,7 @@ export function ChangeReviewActions(props: ChangeReviewActionsProps): JSX.Elemen
   return <ScopedSessionChangeReviewActions key={`${source}:${props.sessionId}`} {...props} source={source} />
 }
 
-function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, streaming, disabled = false, refreshing = false, onChanged, mode = 'batch', presentation = 'buttons', compact = false, iconOnly = false, showBlockedHint = true, source }: ChangeReviewActionsProps & { source: number }): JSX.Element | null {
+function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, streaming, disabled = false, refreshing = false, onChanged, mode = 'batch', presentation = 'buttons', compact = false, iconOnly = false, showBlockedHint = true, revertActionLabel, source }: ChangeReviewActionsProps & { source: number }): JSX.Element | null {
   const { ready } = useApp()
   const scope = `${source}:${sessionId}`
   const locked = useSyncExternalStore(subscribeLocks, () => locks.has(scope))
@@ -136,7 +137,7 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
   }
   if (!keepTargets.length && !revertTargets.length && !error) return null
   const keepLabel = mode === 'single' ? '保留此改动' : '保留待确认改动'
-  const revertLabel = mode === 'turn' ? '撤回本轮成果' : mode === 'single' ? '撤回此改动' : '撤回待确认改动'
+  const revertLabel = revertActionLabel ?? (mode === 'turn' ? '撤回本轮成果' : mode === 'single' ? '撤回此改动' : '撤回待确认改动')
   return <div className={`work-change-review work-change-review--${mode}`}>
     <div className={`work-change-review__actions${refreshingOnly ? ' is-refreshing' : ''}`} role="group" aria-label={mode === 'turn' ? '本轮成果操作' : mode === 'single' ? '此文件改动操作' : '待确认改动操作'} aria-busy={working !== null || refreshing} aria-description={blockedReason} title={blockedReason}>
       {mode === 'batch' && pendingCount > 0 ? <span className="work-change-review__count" title={`${pendingCount} 条修改待确认`} aria-label={`${pendingCount} 条修改待确认`}>{compact ? `${pendingCount} 待确认` : `${pendingCount} 条修改待确认`}</span> : null}

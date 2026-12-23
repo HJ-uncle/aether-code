@@ -8,6 +8,8 @@ import type { ProcessSection as Section } from './process-sections'
 import { sessionActivityState } from './inline-activity-state'
 import { sessionToolTarget } from './message-timeline'
 
+const INLINE_ACTIVITY_LIMIT = 3
+
 export function ProcessSection({ section, memoryKey, running, showThinking, isLatest = false, workspacePath, revealTool, children }: {
   section: Section; memoryKey: string; running: boolean; showThinking: boolean
   isLatest?: boolean; workspacePath?: string | null
@@ -16,7 +18,7 @@ export function ProcessSection({ section, memoryKey, running, showThinking, isLa
   const root = useRef<HTMLDivElement>(null)
   const id = useId()
   const [manual, setOpen] = useCollapseMemory(`work-process-section:${memoryKey}`)
-  const collapsible = section.activityCount > 3
+  const collapsible = section.activityCount > INLINE_ACTIVITY_LIMIT
   const sectionTools = section.segments.flatMap(item =>
     item.kind === 'tool' ? [item.tool] : item.kind === 'tools' || item.kind === 'collaboration' ? item.tools : []
   )
@@ -35,9 +37,10 @@ export function ProcessSection({ section, memoryKey, running, showThinking, isLa
     if (showThinking && lastSegment?.kind === 'thinking' && lastSegment.text.trim()) return '思考中…'
     return '处理中…'
   })() : ''
-  // Keep only the latest stage visible while a run advances. Earlier stages
-  // stay compact, and a manual choice always wins in either phase.
-  const open = manual ?? (isLatest || inProgress || !collapsible)
+  // The fourth call folds even a live group. A short group with many file
+  // changes still follows the latest stage unless the reader chose otherwise.
+  const autoExpandChanges = section.toolCount <= INLINE_ACTIVITY_LIMIT && (isLatest || inProgress)
+  const open = manual ?? (!collapsible || autoExpandChanges)
   const visible = section.toolCount > 0 || showThinking && section.thinkingCount > 0
   const consumedReveal = useRef<number | undefined>(undefined)
   const pendingJump = useRef<'first' | 'latest' | null>(null)

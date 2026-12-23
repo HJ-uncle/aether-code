@@ -11,10 +11,24 @@
 import { requestOrThrow } from '../engine/client'
 import { isRemoteEngine } from '../engine/source'
 import { remoteWorkspaceContext, remoteWorkspaceRelativePath } from '../workspace/fs-client'
-import { acquireModel, languageForPath, monaco, peekModel } from '../editor/monaco-setup'
 import { clearFileProblems, diagnosticFileKey, setFileProblems, setFileDiagnosis, type DiagnosisStatus, type ProblemItem } from './problems-store'
-import { isTsLspRunning } from './ts-client'
 import { selectEngineDiagnostics } from './diagnostic-policy'
+
+type MonacoSetupModule = typeof import('../editor/monaco-setup')
+type TsClientModule = typeof import('./ts-client')
+
+let monacoSetupCache: MonacoSetupModule | null = null
+let tsClientCache: TsClientModule | null = null
+
+async function loadMonacoSetup(): Promise<MonacoSetupModule> {
+  if (!monacoSetupCache) monacoSetupCache = await import('../editor/monaco-setup')
+  return monacoSetupCache
+}
+
+async function loadTsClient(): Promise<TsClientModule> {
+  if (!tsClientCache) tsClientCache = await import('./ts-client')
+  return tsClientCache
+}
 
 /** 引擎 POST /lsp/diagnose 的 data 字段（见引擎 src/lsp/types.ts） */
 interface DiagnoseResult {
@@ -29,13 +43,6 @@ interface DiagnoseResult {
 }
 
 const MARKER_OWNER = 'aether-engine-lsp'
-
-const SEVERITY: Record<ProblemItem['severity'], monaco.MarkerSeverity> = {
-  error: monaco.MarkerSeverity.Error,
-  warning: monaco.MarkerSeverity.Warning,
-  info: monaco.MarkerSeverity.Info,
-  hint: monaco.MarkerSeverity.Hint
-}
 
 /** 每文件一个序号：连续保存时只认最新一次请求，慢响应直接丢弃 */
 const seqByFile = new Map<string, number>()
@@ -61,8 +68,10 @@ export async function diagnoseDocument(filePath: string, content: string): Promi
   const fileKey = diagnosticFileKey(filePath)
   seqByFile.set(fileKey, seq)
   setFileDiagnosis(filePath, 'running')
-  const model = peekModel(filePath)
-  if (model) monaco.editor.setModelMarkers(model, MARKER_OWNER, [])
+  if (monacoSetupCache) {
+    const model = monacoSetupCache.peekModel(filePath)
+    if (model) monacoSetupCache.monaco.editor.setModelMarkers(model, MARKER_OWNER, [])
+  }
 
   let result: DiagnoseResult
   try {
@@ -95,9 +104,11 @@ export async function diagnoseDocument(filePath: string, content: string): Promi
     setFileDiagnosis(filePath, result.status ?? 'error', result.error ?? '引擎没有返回有效诊断结果')
     return false
   }
-  const items = selectEngineDiagnostics(result.diagnostics ?? [], isTsLspRunning())
+  const [monacoSetup, tsClient] = await Promise.all([loadMonacoSetup(), loadTsClient()])
+  if (seqByFile.get(fileKey) !== seq) return true
+  const items = selectEngineDiagnostics(result.diagnostics ?? [], tsClient.isTsLspRunning())
   setFileProblems(filePath, items)
-  applyMarkers(filePath, items)
+  applyMarkers(monacoSetup, tsClient.isTsLspRunning(), filePath, items)
   return true
 }
 
@@ -105,18 +116,31 @@ export async function diagnoseDocument(filePath: string, content: string): Promi
 export function clearDocumentDiagnostics(filePath: string): void {
   seqByFile.delete(diagnosticFileKey(filePath))
   clearFileProblems(filePath)
-  const model = peekModel(filePath)
-  if (model) monaco.editor.setModelMarkers(model, MARKER_OWNER, [])
+  if (!monacoSetupCache) return
+  const model = monacoSetupCache.peekModel(filePath)
+  if (model) monacoSetupCache.monaco.editor.setModelMarkers(model, MARKER_OWNER, [])
 }
 
-function applyMarkers(filePath: string, items: ProblemItem[]): void {
+function applyMarkers(
+  monacoSetup: MonacoSetupModule,
+  tsLspRunning: boolean,
+  filePath: string,
+  items: ProblemItem[]
+): void {
+  const { monaco, peekModel, acquireModel, languageForPath } = monacoSetup
+  const severityMap: Record<ProblemItem['severity'], typeof monaco.MarkerSeverity[keyof typeof monaco.MarkerSeverity]> = {
+    error: monaco.MarkerSeverity.Error,
+    warning: monaco.MarkerSeverity.Warning,
+    info: monaco.MarkerSeverity.Info,
+    hint: monaco.MarkerSeverity.Hint
+  }
   // 已打开用现成 model；未打开（理论上只在点击面板条目前的间隙出现）
   // 才新建，语言按路径推断，避免把 typescript 改成 plaintext
   const model = peekModel(filePath) ?? acquireModel(filePath, languageForPath(filePath))
-  const tsMarkers = isTsLspRunning() ? monaco.editor.getModelMarkers({ resource: model.uri, owner: 'tsserver' }) : []
+  const tsMarkers = tsLspRunning ? monaco.editor.getModelMarkers({ resource: model.uri, owner: 'tsserver' }) : []
   const visibleItems = items.filter((item) => !tsMarkers.some((marker) => marker.startLineNumber === item.line && marker.startColumn === item.column && marker.message === item.message))
-  const markers: monaco.editor.IMarkerData[] = visibleItems.map((item) => ({
-    severity: SEVERITY[item.severity] ?? monaco.MarkerSeverity.Info,
+  const markers = visibleItems.map((item) => ({
+    severity: severityMap[item.severity] ?? monaco.MarkerSeverity.Info,
     // 引擎与 Monaco 均为 1-based；缺省范围时标记起始处一个字符
     startLineNumber: item.line,
     startColumn: item.column,

@@ -40,6 +40,7 @@ export interface GuardianNoticePresentation {
   headline: string
   riskLabel: string
   reason?: string
+  durationText?: string
   isFallback: boolean
 }
 
@@ -71,10 +72,16 @@ const GUARDIAN_FALLBACK_LABELS: Record<GuardianFallbackCode, string> = {
   risk_threshold_exceeded: '超出低风险自动放行阈值'
 }
 
+function formatGuardianDuration(durationMs?: number): string | undefined {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) return undefined
+  return durationMs >= 1000 ? `${(durationMs / 1000).toFixed(1)}s` : `${Math.round(durationMs)}ms`
+}
+
 export function describeGuardianReview(review?: GuardianDecisionMeta): GuardianNoticePresentation | undefined {
   if (!review) return undefined
   const riskLabel = GUARDIAN_RISK_LABELS[review.riskLevel] ?? GUARDIAN_RISK_LABELS.unknown
   const trimmedReason = review.reason.trim()
+  const durationText = formatGuardianDuration(review.durationMs)
   if (review.fallback) {
     const fallbackLabel = review.fallbackCode ? GUARDIAN_FALLBACK_LABELS[review.fallbackCode] : undefined
     return {
@@ -82,6 +89,7 @@ export function describeGuardianReview(review?: GuardianDecisionMeta): GuardianN
       headline: 'Guardian 审查回退，已转人工确认',
       riskLabel,
       reason: trimmedReason || fallbackLabel,
+      ...(durationText ? { durationText } : {}),
       isFallback: true
     }
   }
@@ -90,6 +98,7 @@ export function describeGuardianReview(review?: GuardianDecisionMeta): GuardianN
     headline: `Guardian 判定需人工确认 · ${riskLabel}`,
     riskLabel,
     reason: trimmedReason || undefined,
+    ...(durationText ? { durationText } : {}),
     isFallback: false
   }
 }
@@ -283,7 +292,9 @@ export function permissionPresentation(pending: PendingInteraction): PermissionP
   const guardianNotice = describeGuardianReview(pending.guardianReview)
   const presentation: PermissionPresentation = {
     title: toolDisplayName(pending.toolName),
-    confirmLabel: '允许执行',
+    confirmLabel: guardianNotice
+      ? (guardianNotice.isFallback ? '允许本次' : '仍然允许')
+      : '允许执行',
     destructive: false,
     fields: [],
     sections: [],

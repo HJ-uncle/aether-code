@@ -3,8 +3,6 @@ import { documentBytes } from '../../features/documents/document-kind'
 import { passiveDocumentHtml } from '../../features/documents/document-html'
 import { prepareOfficeArchiveOffThread } from '../../features/documents/office-archive-client'
 import type { WorkbenchCommand } from './client'
-import { renderDocxPages } from './docx-render'
-import { renderXlsxDocument } from './render-xlsx'
 import type { XlsxPreviewNavigation, XlsxPreviewRegion } from '../../../../shared/office-render'
 
 type OfficeRenderFormat = 'pptx' | 'docx' | 'xlsx' | 'pdf'
@@ -68,8 +66,14 @@ async function renderPages(format: OfficeRenderFormat, data: ArrayBuffer, signal
     if (!pages.length || pages.length > MAX_PAGES) throw new Error(`PPTX 页数超出 Aether 画面检查范围（最多 ${MAX_PAGES} 页）。`)
     return { pages: pages.map(passiveDocumentHtml) }
   }
-  if (format === 'docx') return { pages: await renderDocxPages(data, signal) }
-  if (format === 'xlsx') return renderXlsxDocument(data, signal)
+  if (format === 'docx') {
+    const { renderDocxPages } = await import('./docx-render')
+    return { pages: await renderDocxPages(data, signal) }
+  }
+  if (format === 'xlsx') {
+    const { renderXlsxDocument } = await import('./render-xlsx')
+    return renderXlsxDocument(data, signal)
+  }
   return { pages: await renderPdfPages(data, signal) }
 }
 

@@ -228,11 +228,14 @@ export function finishTransport(message: ChatMessage, error?: string, receivedAt
   const terminalToolState: ChatMessage['tools'][number]['state'] = error ? 'error' : 'interrupted'
   const fallbackToolError = error ?? '连接已结束，工具未报告最终结果'
   const tools = message.tools.map(tool => {
-    if (tool.subagent || tool.commandJob) return tool
-    if (tool.state === 'running' || tool.state === 'waiting') {
-      return { ...tool, state: terminalToolState, error: tool.error ?? fallbackToolError }
+    const clearedGuardian = tool.guardianReview?.phase === 'started' ? undefined : tool.guardianReview
+    if (tool.subagent || tool.commandJob) {
+      return clearedGuardian === tool.guardianReview ? tool : { ...tool, guardianReview: clearedGuardian }
     }
-    return tool
+    if (tool.state === 'running' || tool.state === 'waiting') {
+      return { ...tool, guardianReview: clearedGuardian, state: terminalToolState, error: tool.error ?? fallbackToolError }
+    }
+    return clearedGuardian === tool.guardianReview ? tool : { ...tool, guardianReview: clearedGuardian }
   })
   return {
     ...message,

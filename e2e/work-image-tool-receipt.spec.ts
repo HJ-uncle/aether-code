@@ -111,7 +111,8 @@ const receipt = (p: Page): Locator => p.locator('.compact-tool-row[data-tool-id=
 test('出图成功：未操作过程自动折叠，历史回执包含工具、终态，仍能打开实际文件变更', async () =>
   mounted(async (page) => {
     await render(page, 'running')
-    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'true', wait)
+    await expect(receipt(page)).toBeVisible(wait)
+    await expect(toggle(page)).toHaveCount(0, wait)
     await render(page, 'done')
     await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false', wait)
     await expect(toggle(page)).toContainText('已生成图片', wait)
@@ -126,15 +127,16 @@ test('出图成功：未操作过程自动折叠，历史回执包含工具、�
       await page.evaluate(() => (window as unknown as { openedImagePath: string }).openedImagePath)
     ).toBe('生成图片/cat.png')
   }))
-test('运行时主动展开保留，失败或中断的图片不显示成功回执', async () =>
+test('运行时直接显示图片活动，失败或中断后可展开回看且不显示成功回执', async () =>
   mounted(async (page) => {
     await render(page, 'running')
     const bar = toggle(page)
     await expect(receipt(page).locator('.logline__name')).toHaveText('生成图片', wait)
     await expect(receipt(page).locator('.logline__status')).toHaveText('运行中', wait)
-    await bar.click()
-    await bar.click()
+    await expect(bar).toHaveCount(0, wait)
     await render(page, 'failed')
+    await expect(bar).toHaveAttribute('aria-expanded', 'false', wait)
+    await bar.click()
     await expect(bar).toHaveAttribute('aria-expanded', 'true', wait)
     await expect(receipt(page)).toHaveAttribute('data-tool-state', 'error', wait)
     await bar.click()
