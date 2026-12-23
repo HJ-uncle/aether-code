@@ -21,6 +21,7 @@ import { toolDisplayName, toolParamSummary, toolPathArg } from './tool-names'
 import { toolPresentation } from './tool-presentation'
 import { subagentWaitSummary } from './subagent-wait-summary'
 import { ToolResult } from './ToolResult'
+import { DeliveryReceipt } from './DeliveryReceipt'
 import { useCollapseMemory } from './useCollapseMemory'
 import { ToolOutcome } from '../ToolOutcome'
 import { presentClientIssue } from '@renderer/core/errors/client-issue'
@@ -207,6 +208,8 @@ export const CompactToolRow = memo(function CompactToolRow({
     revealed.current = { sessionId: fileContext?.sessionId, toolId: tool.id, revision: revealRevision }
     setMemory(true)
   }, [fileContext?.sessionId, tool.id, revealRevision, setMemory])
+  const delivery = quiet && tool.name === 'deliver_files' && state === 'done' && !feedback && !tool.error &&
+    !tool.deferredBody && !deferredStatus && !tool.metadata?.code && tool.metadata?.success !== false
   const label = toolDisplayName(tool.name)
   const visibleFiles = !summaryOnly && quiet && readFiles?.length ? readFiles : undefined
   const fileStateLabel = (file: ReadActivityFileSummary): string => file.state === 'error' ? '失败' : file.state === 'cancelled' ? '已取消' : file.state === 'pending' ? '未读取' : ''
@@ -232,7 +235,7 @@ export const CompactToolRow = memo(function CompactToolRow({
   const statusLabel = feedback?.label ?? toolStatusLabel(quiet && state !== tool.state ? { ...tool, state } : tool)
   const visibleReadRange = !summaryOnly && quiet && state === 'done' && !visibleFiles ? readRange : undefined
   const { triggerProps, tooltip } = useHoverDetail({
-    enabled: !feedback?.summaryOnly && feedback?.kind !== 'denied' && !collaboration && quiet && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
+    enabled: !delivery && !feedback?.summaryOnly && feedback?.kind !== 'denied' && !collaboration && quiet && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
     content: <>
       <div className="logline-hover__heading"><strong>{label}</strong>{visibleFiles ? <span>{visibleFiles.length} 个文件</span> : null}</div>
       {visibleFiles ? <ul className="logline-hover__files">{visibleFiles.map((file, index) => <li key={`${index}:${file.path}`}>
@@ -255,6 +258,7 @@ export const CompactToolRow = memo(function CompactToolRow({
     }
   }
 
+  if (delivery) return <DeliveryReceipt id={tool.id} result={tool.result} />
   return (
     <div className={`logline-wrap compact-tool-row${quiet ? ' compact-tool-row--quiet' : ''}${visibleFiles ? ' compact-tool-row--files' : ''}`} data-tool-id={tool.id} data-tool-state={partialSuccess ? 'partial' : state}>
       <button

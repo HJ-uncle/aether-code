@@ -10,6 +10,7 @@ export function quietToolIcon(name: string): IconName {
     case 'write_file': return 'file-plus-outline'
     case 'edit_file': return 'file-edit-outline'
     case 'delete_file': return 'file-remove-outline'
+    case 'deliver_files': return 'file-check'
     case 'office_document': return 'file-edit-outline'
     case 'office_inspect': return 'eye-outline'
     case 'office_environment': return 'settings'

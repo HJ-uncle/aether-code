@@ -96,7 +96,7 @@ export function toolDenial(tool: ToolActivity): { summary: string; diagnostic: s
 }
 
 /** Copy/export must carry diagnostics, not just the machine-readable failure code. */
-export function exportToolDiagnostics(tool: ToolActivity): string {
+export function exportToolDiagnostics(tool: ToolActivity, { includeDeliveryReceipts = false } = {}): string {
   const denied = toolDenial(tool)
   if (denied) return denied.diagnostic
   const sections: string[] = []
@@ -111,6 +111,9 @@ export function exportToolDiagnostics(tool: ToolActivity): string {
   }
   const error = toolFailureMessage(tool)
   if (error) sections.push(`原因：${error}`)
+  if (includeDeliveryReceipts && tool.name === 'deliver_files' && tool.state === 'done' && tool.result) {
+    sections.push(`交付回执：\n${outputBlock(tool.result)}`)
+  }
   // Successful source reads can be huge; failed tools and command evidence matter in a report.
   if (tool.result && (isCommandTool(tool.name) || tool.state === 'error' || tool.state === 'cancelled' || tool.state === 'interrupted')) {
     const receipts = parseCommandReceipts(tool.result, tool.name)

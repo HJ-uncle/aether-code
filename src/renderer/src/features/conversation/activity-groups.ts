@@ -11,7 +11,7 @@ export function sessionActivityGroups(tools: readonly ToolActivity[]): ToolActiv
   for (const tool of tools) {
     const kind = sessionToolKind(tool)
     const target = sessionToolTarget(tool, undefined, true)
-    const key = (kind === 'compact' || kind === 'visual') && sessionActivityState(tool) === 'done' && !tool.error &&
+    const key = tool.name !== 'deliver_files' && (kind === 'compact' || kind === 'visual') && sessionActivityState(tool) === 'done' && !tool.error &&
       !tool.metadata?.archiveOutputOnly && target ? JSON.stringify([tool.name, target, tool.args]) : null
     if (key && key === previousKey) groups[groups.length - 1].push(tool)
     else groups.push([tool])

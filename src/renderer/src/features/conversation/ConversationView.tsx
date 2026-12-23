@@ -31,6 +31,7 @@ import { sessionGroupedDisplayTurns, sessionConversationCatalog, selectedConvers
 import { useSessionConversationDate, formatSessionConversationTime, sessionConversationStartedAt } from './conversation-time'
 import { FinalDeliverables } from '../artifacts/FinalDeliverables'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
+import { OpenTurnDeliverables } from './shared/DeliveryReceipt'
 import { getMessageFinalResult, getPublishedImageFrames } from '@renderer/core/engine/final-result'
 import { ImageBatchProgress } from '../artifacts/ImageBatchProgress'
 import { TurnUsage, type TurnUsageInfo } from './shared/ConversationUsage'
@@ -1075,7 +1076,7 @@ export function Conversation({
   }, [allSelected])
   const [exportPreparing, setExportPreparing] = useState(false)
   const exportPreparingRef = useRef(false)
-  const prepareExportText = useCallback(async (): Promise<{ text: string; count: number } | null> => {
+  const prepareExportText = useCallback(async (target: 'copy' | 'download'): Promise<{ text: string; count: number } | null> => {
     const selectedSnapshot = new Set(selectedIds)
     if (!selectedSnapshot.size || exportPreparingRef.current) return null
     exportPreparingRef.current = true
@@ -1104,7 +1105,7 @@ export function Conversation({
       if (unresolved.size || selected.some(group => !sessionConversationComplete(group, complete))) {
         throw new Error('部分所选轮次尚未取得完整正文')
       }
-      const body = serializeMessages(selected.flatMap(group => group.messages))
+      const body = serializeMessages(selected.flatMap(group => group.messages), { includeDeliveryReceipts: target === 'download' })
       const text = buildMessageExportDocument(body, { title: task.title, workspace: task.workspacePath, turnCount: selected.length })
       return { text, count: selected.length }
     } catch (cause) {
@@ -1117,7 +1118,7 @@ export function Conversation({
     }
   }, [selectedIds, task.title, task.workspacePath])
   const copySelected = useCallback(() => {
-    void prepareExportText().then(result => {
+    void prepareExportText('copy').then(result => {
       if (!result) return
       return navigator.clipboard.writeText(result.text).then(() => {
         setSelectionNotice(`已复制 ${result.count} 轮对话`)
@@ -1127,7 +1128,7 @@ export function Conversation({
     })
   }, [prepareExportText])
   const exportSelected = useCallback(() => {
-    void prepareExportText().then(result => {
+    void prepareExportText('download').then(result => {
       if (!result) return
       const blob = new Blob([result.text], { type: 'text/markdown;charset=utf-8' })
       const url = URL.createObjectURL(blob)
@@ -1742,6 +1743,10 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const finalResult = finalMessage ? getMessageFinalResult(finalMessage, taskId) : undefined
   const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, taskId))
   const imageBatch = finalMessage?.run?.sessionId === taskId && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
+  const openTurnDeliverables = useCallback(() => {
+    if (finalResult?.items.length) onOpenFinalItem(finalResult, finalResult.items[0])
+    else openArtifacts({ sessionId: taskId })
+  }, [finalResult, onOpenFinalItem, openArtifacts, taskId])
   const time = formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
   const canSelectTurn = selectMode && complete
   return (
@@ -1768,6 +1773,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
             </label>
           </header>
         </MotionPresence>
+        <OpenTurnDeliverables.Provider value={openTurnDeliverables}>
         {entries.map(({ key, message, segments, processKey }) => {
           const final = message === finalMessage
           const recommendation = !selectMode && final && message.id === recommendationMessageId && nextStepSnapshot && onRetryRecommendation ? (
@@ -1824,6 +1830,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
             />
           )
         })}
+        </OpenTurnDeliverables.Provider>
         {followupReceipts?.map(item =>
           <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
         {imageBatch && <ImageBatchProgress batch={imageBatch} />}

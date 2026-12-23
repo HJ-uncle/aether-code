@@ -69,7 +69,7 @@ function exportedUserText(content: string): string {
  * a transcript copied from either surface has the same headings, tool status,
  * and diagnostic details.
  */
-export function serializeMessages(selected: readonly ChatMessage[]): string {
+export function serializeMessages(selected: readonly ChatMessage[], { includeDeliveryReceipts = false } = {}): string {
   return selected
     .map((message) => {
       const peer = message.collaborationOrigin
@@ -84,7 +84,8 @@ export function serializeMessages(selected: readonly ChatMessage[]): string {
       }
 
       if (message.role !== 'user') {
-        const exportedTools = message.tools.filter((tool) => !tool.hidden)
+        const exportedTools = message.tools.filter(tool => !tool.hidden &&
+          (includeDeliveryReceipts || tool.name !== 'deliver_files' || tool.state !== 'done' || tool.error))
         if (exportedTools.length > 0) {
           const toolLines = exportedTools.map((tool) => {
             const state = toolStatusLabel(tool)
@@ -93,7 +94,7 @@ export function serializeMessages(selected: readonly ChatMessage[]): string {
               ? exportCommandJob(tool.commandJob)
               : tool.name === 'subagent' || tool.name === 'subagent_start' || (tool.name === 'subagent_followup' && Boolean(tool.subagent))
                 ? exportSubagentDetails(tool)
-                : exportToolDiagnostics(tool)
+                : exportToolDiagnostics(tool, { includeDeliveryReceipts })
             return `- ${toolDisplayName(tool.name)}${summary ? `：${summary}` : ''}（${state}）${details ? `\n\n${details}\n` : ''}`
           })
           parts.push(`\n**工具调用**\n\n${toolLines.join('\n')}`)

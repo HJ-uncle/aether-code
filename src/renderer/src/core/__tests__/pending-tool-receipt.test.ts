@@ -3,6 +3,10 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { finishTool } from '../engine/chat-history'
 import { isVisibleToolActivity, taskPlanTranscriptRows } from '../engine/task-plan'
+import { sessionMessageTimeline } from '../../features/conversation/message-timeline'
+import { serializeMessages } from '../../features/conversation/shared/message-export'
+import type { ChatMessage } from '../engine/useChat'
+import { OpenTurnDeliverables } from '../../features/conversation/shared/DeliveryReceipt'
 import { CompactToolRow } from '../../features/conversation/shared/CompactToolRow'
 import { sessionToolFeedback } from '../../features/conversation/tool-feedback'
 
@@ -64,6 +68,32 @@ it('does not infer a normal yield over other statuses or failure evidence', () =
   expect(isVisibleToolActivity({ ...plan, hidden: true, state: 'error' })).toBe(true)
   expect(isVisibleToolActivity({ ...plan, hidden: true, state: 'done', metadata: { success: false } })).toBe(true)
   expect(isVisibleToolActivity({ ...plan, hidden: true, state: 'done' })).toBe(false)
+})
+
+it('shows the delivery title and a results link without expanding the raw receipt outside downloads', () => {
+  const result = JSON.stringify({ status: 'staged', items: [{ name: '报告.pdf' }], note: 'internal note' })
+  const tool = { ...plan, name: 'deliver_files', state: 'done' as const, result }
+  const message: ChatMessage = { id: 'a', role: 'assistant', content: '已完成', thinking: '', createdAt: 1, status: 'done',
+    tools: [tool], items: [{ kind: 'tool', id: tool.id }, { kind: 'content', text: '已完成' }] }
+  expect(sessionMessageTimeline(message).map(item => item.kind)).toEqual(['tools', 'content'])
+  const render = (result: string) => renderToStaticMarkup(createElement(CompactToolRow, { tool: { ...tool, result }, quiet: true }))
+  const html = render(result)
+  expect(html).toContain('已登记 1 个文件，在「成果」中查看')
+  expect(html).toContain('登记交付文件')
+  expect(html).not.toMatch(/<button|aria-expanded|技术详情|internal note|报告.pdf/)
+  const linked = renderToStaticMarkup(createElement(OpenTurnDeliverables.Provider, { value: vi.fn() },
+    createElement(CompactToolRow, { tool, quiet: true })))
+  expect(linked).toMatch(/已登记 1 个文件，在「<button[^>]*>成果<\/button>」中查看/)
+  expect(linked).not.toMatch(/aria-expanded|技术详情|internal note|报告.pdf/)
+  expect(render(JSON.stringify({ status: 'staged', items: [{ name: 'a' }, { name: 'b' }] }))).toContain('已登记 2 个文件')
+  expect(render('{"status":"staged","items":[]}')).toContain('已清空交付清单')
+  expect(render('malformed')).toContain('未能确认登记结果')
+  expect(serializeMessages([message])).not.toMatch(/登记交付文件|internal note|工具调用/)
+  expect(serializeMessages([message], { includeDeliveryReceipts: true })).toContain(result)
+  expect(serializeMessages([{ ...message, tools: [{ ...tool, hidden: true }] }], { includeDeliveryReceipts: true })).not.toContain(result)
+  for (const state of ['error', 'interrupted', 'cancelled', 'waiting']) expect(isVisibleToolActivity({ ...tool, state })).toBe(true)
+  expect(isVisibleToolActivity({ ...tool, metadata: { success: false } })).toBe(true)
+  expect(isVisibleToolActivity({ ...tool, name: 'read_file' })).toBe(true)
 })
 
 it('keeps real plan failures, cancellations and denials visible', () => {

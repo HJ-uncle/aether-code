@@ -1,5 +1,5 @@
-.work-file-change-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); font: 12px/1.5 var(--font-ui); text-align: left; cursor: pointer; transition: background var(--duration-fast) var(--ease-out); }
-.work-file-change-row:hover:not(:disabled) { background: var(--bg-hover); }
+.work-file-change-row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); font: 12px/1.5 var(--font-ui); text-align: left; cursor: pointer; }
+.work-file-change-row:hover:not(:disabled) :is(.work-file-change-row__icon, .work-file-change-row__action, .work-file-change-row__name, .work-file-change-row__chevron) { color: var(--fg); }
 .work-file-change-row:disabled { cursor: default; }
 .work-file-change-row__icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 16px; color: var(--fg-muted); }
 .work-file-change-row__action { flex: 0 0 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-size: 12px; }

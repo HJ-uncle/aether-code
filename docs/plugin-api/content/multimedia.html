@@ -185,7 +185,10 @@
   <li><strong>语音与音乐</strong>：支持文本配音（TTS）、音频转写（语音转文字）与文生音乐，覆盖旁白、记录整理与配乐需求。</li>
 </ul>
 <p>请注意两类文件上限的区别：右侧<strong>「成果」</strong>页签的普通文件交付（<code>deliver_files</code>：文档、报告、单件导出）单文件上限 <strong>32 MiB</strong>、单轮最多 <strong>16 个</strong>文件且合计不超过 <strong>128 MiB</strong>；而媒体资产库单文件上限为图像 <strong>32 MiB</strong>、音频 <strong>128 MiB</strong>、视频 <strong>512 MiB</strong>。</p>
-<p>音频与视频可在右侧「成果」页签的<strong>「音视频成果」</strong>视图集中播放，并可点<strong>「在画布中查看」</strong>定位当前会话 AI 画布中的对应卡片。</p>
+<ul>
+  <li><strong>普通文件</strong>：会话「过程」的「登记交付文件」一行会显示已登记的文件数。点击该行的<strong>「成果」</strong>可打开右侧成果面板；本轮文件已发布时，会定位到第一个文件。登记失败仍会提示。需要核对登记记录时，选中对应轮次并导出 Markdown，查看「工具调用」下的交付回执。</li>
+  <li><strong>音频与视频</strong>：可在右侧「成果」页签的<strong>「音视频成果」</strong>视图集中播放，并可点<strong>「在画布中查看」</strong>定位当前会话 AI 画布中的对应卡片。</li>
+</ul>
 
 <h3 id="delivery-original-fallback">交付超限时取用原件</h3>
 <p>普通文件因单件大小或本轮总容量超限而未能登记时，经复核仍可访问的原件会出现在对话的<strong>「交付登记超限」</strong>提示下，折叠「过程」也能看到。入口指向当前工作区，不生成成果卡片或发布快照；已经登记的文件仍从成果卡片获取。</p>

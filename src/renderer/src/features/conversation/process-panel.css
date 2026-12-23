@@ -131,16 +131,13 @@
 .work-process-section__viewport > .work-message__process-content { padding: 2px 8px 20px 0; }
 /* Pin expanded tool headers at the top of the stage viewport so scrolling a
  * detail pane never pushes the collapse trigger out of reach. */
-.work-process-section__viewport .compact-tool-row > .logline[aria-expanded='true'],
+.work-process-section__viewport .compact-tool-row > button.logline[aria-expanded='true'],
 .work-process-section__viewport .command-job-card__head:has(> .command-job-card__toggle[aria-expanded='true']) {
   position: sticky;
   top: 0;
   z-index: 2;
   background-color: var(--bg-surface);
   border-radius: 0;
-}
-.work-process-section__viewport .compact-tool-row > .logline[aria-expanded='true']:hover {
-  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-surface);
 }
 .work-process-section__content { min-width: 0; }
 .work-message__process .work-subagent-card__name,
@@ -186,9 +183,9 @@
   text-align: left;
   cursor: pointer;
 }
-.work-activity-group__toggle:hover { background: var(--bg-hover); }
+.work-activity-group__toggle:hover { color: var(--fg); }
 .work-activity-group__label { flex: 0 0 9em; }
-.work-activity-group__target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); }
+.work-activity-group__target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }
 .work-activity-group__count { flex: 0 0 auto; font-size: 11px; font-variant-numeric: tabular-nums; }
 .work-activity-group__toggle > svg { flex: 0 0 auto; }
 .work-activity-group__chevron { transition: transform var(--motion-exit) var(--motion-ease); }
