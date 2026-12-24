@@ -3113,23 +3113,27 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           items={[
             {
               id: 'view-list',
-              label: viewMode === 'list' ? '✓ 以列表形式查看' : '以列表形式查看',
+              label: '以列表形式查看',
+              checked: viewMode === 'list',
               onSelect: () => setViewMode('list')
             },
             {
               id: 'view-tree',
-              label: viewMode === 'tree' ? '✓ 以树形式查看' : '以树形式查看',
+              label: '以树形式查看',
+              checked: viewMode === 'tree',
               onSelect: () => setViewMode('tree')
             },
             {
               id: 'sort-path',
-              label: sortBy === 'path' ? '✓ 按路径排序' : '按路径排序',
+              label: '按路径排序',
+              checked: sortBy === 'path',
               separatorBefore: true,
               onSelect: () => setSortBy('path')
             },
             {
               id: 'sort-status',
-              label: sortBy === 'status' ? '✓ 按状态排序' : '按状态排序',
+              label: '按状态排序',
+              checked: sortBy === 'status',
               onSelect: () => setSortBy('status')
             }
           ]}

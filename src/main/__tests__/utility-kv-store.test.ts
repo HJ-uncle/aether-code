@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { MessageChannel as NodeMessageChannel } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,11 +25,13 @@ class FakeParentPort extends EventEmitter implements UtilityParentPort {
   }
 }
 
+const fixtureBase = resolve('.e2e-tmp', 'utility-kv-store')
 const tempDirs: string[] = []
 const cleanupFns: Array<() => Promise<void> | void> = []
 
 async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'aether-kv-test-'))
+  await mkdir(fixtureBase, { recursive: true })
+  const dir = await mkdtemp(join(fixtureBase, 'profile-'))
   tempDirs.push(dir)
   return dir
 }
@@ -41,7 +42,8 @@ afterEach(async () => {
   }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
-    await rm(dir, { recursive: true, force: true }).catch(() => {})
+    if (dirname(dir) !== fixtureBase) throw new Error('Invalid KV fixture directory')
+    await rm(dir, { recursive: true, force: true })
   }
 })
 
@@ -82,6 +84,28 @@ describe('P1 Stage 3: UtilityKvStore off-thread persistence', () => {
     const afterDelete = await new UtilityKvStore({ baseDir: dir }).getAll()
     expect(afterDelete['aether:chatDrafts:local']).toBeUndefined()
     expect(afterDelete['aether:work:sessions:local']).toBeDefined()
+  })
+
+  it('commits a pending session list before acknowledging shutdown without a separate flush', async () => {
+    const dir = await createTempDir()
+    const parent = new FakeParentPort()
+    const onShutdown = vi.fn()
+    const runtime = attachBackgroundUtilityRuntime(parent, { kvDebounceMs: 60_000, onShutdown })
+    const channel = new NodeMessageChannel()
+    cleanupFns.push(() => { channel.port1.close(); channel.port2.close(); runtime.dispose() })
+    parent.sendFromMain({ type: 'kv-init', baseDir: dir })
+    parent.sendFromMain({ type: 'attach-client', clientId: 301 }, [channel.port2])
+    const key = 'aether.work.state.v1:fixture', value = { tasks: [{ id: 'recent' }] }
+    channel.port1.postMessage({ type: 'kv-set', key, value })
+    // loadAll reads the in-memory overlay. It must not be mistaken for a durable write.
+    await vi.waitFor(() => {
+      parent.sendFromMain({ type: 'kv-get-all', requestId: 'adopt' })
+      expect(parent.sentToMain).toContainEqual({ type: 'kv-get-all-result', requestId: 'adopt', entries: { [key]: value } })
+    })
+    expect(await readdir(dir)).toEqual([])
+    parent.sendFromMain({ type: 'shutdown' })
+    await vi.waitFor(() => expect(onShutdown).toHaveBeenCalledOnce())
+    expect(await new UtilityKvStore({ baseDir: dir }).getAll()).toEqual({ [key]: value })
   })
 
   it('accepts kv-set/kv-delete/kv-flush directly over renderer MessagePort and serves kv-get-all to main', async () => {

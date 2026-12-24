@@ -3,7 +3,7 @@ import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { horizontalWheelTarget } from '@renderer/core/platform/horizontal-scroll'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
-import { resolveOrderedNavIndex, resolveScrubNavIndex } from './message-nav'
+import { NAV_WAVE_HEIGHT, navWaveWindow, resolveOrderedNavIndex, resolveScrubNavIndex } from './message-nav'
 import './message-nav.css'
 
 /** 可选的标记颜色（存 localStorage 的是色值本身，换主题也不失真） */
@@ -75,7 +75,7 @@ export function MessageNavRail({
   const [focusedIndex, setFocusedIndex] = useState(0)
   const navRef = useRef<HTMLElement | null>(null)
   const wavesRef = useRef<HTMLDivElement | null>(null)
-  const [wavesFade, setWavesFade] = useState<{ top: boolean; bottom: boolean }>({ top: false, bottom: false })
+  const [waves, setWaves] = useState({ top: false, bottom: false, first: 0, end: 0 })
   const previewRef = useRef<HTMLDivElement | null>(null)
   const [preview, setPreview] = useState<{ id: string; left: number; top: number; width: number } | null>(null)
   const pointerInside = useRef(false)
@@ -84,15 +84,19 @@ export function MessageNavRail({
   const [scrubbing, setScrubbing] = useState(false)
   const scrubbingRef = useRef(false)
   const lastScrubbedId = useRef<string | null>(null)
-  const suppressNextClick = useRef(false)
   const scrubCleanup = useRef<(() => void) | null>(null)
   const wheelCarry = useRef<{ delta: number; time: number }>({ delta: 0, time: 0 })
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const focusFrame = useRef(0)
   const previewId = useId()
-  const activeId = turns.find(turn => turn.message.id === selectedMessageId)?.id ?? scrollActiveId
-  const activeIndex = turns.findIndex(turn => turn.id === activeId)
-  const previewIndex = turns.findIndex(turn => turn.id === preview?.id)
+  const activeId = (selectedMessageId ? turns.find(turn => turn.message.id === selectedMessageId)?.id : null) ?? scrollActiveId
+  const activeIndex = activeId ? turns.findIndex(turn => turn.id === activeId) : -1
+  const previewIndex = preview ? turns.findIndex(turn => turn.id === preview.id) : -1
+  const range = navWaveWindow(turns.length, waves.first * NAV_WAVE_HEIGHT)
+  // The buffer is mounted, but tabbing into it would scroll the rail away from the reading position.
+  const inView = (index: number): boolean => index >= waves.first && index < waves.end && index < turns.length
+  const tabStop = inView(focusedIndex) ? focusedIndex : inView(activeIndex) ? activeIndex : Math.min(waves.first, turns.length - 1)
+  const clearPreview = useCallback(() => setPreview(null), [])
   const lastTurnId = turns.at(-1)?.id
 
   // 会话切换时换一份标记（storageKey 随 sessionId 变）
@@ -405,30 +409,29 @@ export function MessageNavRail({
     }, 160)
   }, [cancelClose])
 
-  const syncWavesFade = useCallback(() => {
+  const syncWaves = useCallback(() => {
     const el = wavesRef.current
-    if (!el) {
-      setWavesFade(prev => prev.top || prev.bottom ? { top: false, bottom: false } : prev)
-      return
-    }
-    const overflow = el.scrollHeight - el.clientHeight > 1
-    const top = overflow && el.scrollTop > 1
-    const bottom = overflow && el.scrollTop + el.clientHeight < el.scrollHeight - 1
-    setWavesFade(prev => prev.top === top && prev.bottom === bottom ? prev : { top, bottom })
+    if (!el) return
+    const { scrollHeight, clientHeight, scrollTop } = el
+    const overflow = scrollHeight - clientHeight > 1
+    const top = overflow && scrollTop > 1
+    const bottom = overflow && scrollTop + clientHeight < scrollHeight - 1
+    const first = Math.max(0, Math.ceil((scrollTop - 1) / NAV_WAVE_HEIGHT))
+    const end = Math.floor((scrollTop + clientHeight + 1) / NAV_WAVE_HEIGHT)
+    setWaves(prev => prev.top === top && prev.bottom === bottom && prev.first === first && prev.end === end
+      ? prev : { top, bottom, first, end })
   }, [])
 
   const onWavesScroll = useCallback(() => {
-    syncWavesFade()
-    if (!scrubbingRef.current) setPreview(null)
-  }, [syncWavesFade])
+    syncWaves()
+    if (!scrubbingRef.current && !keyboardFocus.current) setPreview(null)
+  }, [syncWaves])
 
   const scrubToClientY = useCallback((clientY: number) => {
     const el = wavesRef.current
     const list = currentTurns.current
     if (!el || list.length === 0) return
-    const firstRow = el.querySelector<HTMLElement>('.chat__nav-wave')
-    const itemHeight = firstRow?.offsetHeight || (el.scrollHeight / list.length)
-    const index = resolveScrubNavIndex(clientY, el.getBoundingClientRect().top, el.scrollTop, itemHeight, list.length)
+    const index = resolveScrubNavIndex(clientY, el.getBoundingClientRect().top, el.scrollTop, NAV_WAVE_HEIGHT, list.length)
     const turn = list[index]
     if (!turn || turn.id === lastScrubbedId.current) return
     lastScrubbedId.current = turn.id
@@ -445,7 +448,6 @@ export function MessageNavRail({
     scrubbingRef.current = true
     setScrubbing(true)
     lastScrubbedId.current = null
-    suppressNextClick.current = true
     cancelClose()
     scrubToClientY(event.clientY)
 
@@ -472,25 +474,18 @@ export function MessageNavRail({
     scrubCleanup.current = stopScrub
   }, [cancelClose, scheduleClose, scrubToClientY])
 
-  const handleWaveClick = useCallback((turn: NavTurn) => {
-    if (suppressNextClick.current) {
-      suppressNextClick.current = false
-      return
-    }
-    jumpTo(turn)
-  }, [jumpTo])
-
   const focusTurn = useCallback((index: number) => {
     const next = Math.max(0, Math.min(turns.length - 1, index))
+    // Home/End can target an unmounted row. Move the logical window first.
+    revealNavRow(wavesRef.current, next)
+    syncWaves()
     setFocusedIndex(next)
     cancelAnimationFrame(focusFrame.current)
     focusFrame.current = requestAnimationFrame(() => {
       const row = wavesRef.current?.querySelector<HTMLButtonElement>(`[data-nav-index="${next}"]`)
       row?.focus({ preventScroll: true })
-      revealNavRow(wavesRef.current, row)
-      syncWavesFade()
     })
-  }, [turns.length, syncWavesFade])
+  }, [turns.length, syncWaves])
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
     keyboardFocus.current = true
@@ -520,18 +515,16 @@ export function MessageNavRail({
   useLayoutEffect(() => {
     const el = wavesRef.current
     if (!el) return
-    syncWavesFade()
-    const resize = new ResizeObserver(syncWavesFade)
+    syncWaves()
+    const resize = new ResizeObserver(syncWaves)
     resize.observe(el)
     return () => resize.disconnect()
-  }, [turns.length, syncWavesFade])
+  }, [turns.length, syncWaves])
 
   useLayoutEffect(() => {
-    const el = wavesRef.current
-    if (!el) return
-    revealNavRow(el, el.querySelector<HTMLElement>('[aria-current="true"]'))
-    syncWavesFade()
-  }, [activeId, syncWavesFade])
+    revealNavRow(wavesRef.current, activeIndex)
+    syncWaves()
+  }, [activeIndex, activeId, syncWaves])
 
   useEffect(() => {
     selection.current = null
@@ -548,7 +541,6 @@ export function MessageNavRail({
     pointerInside.current = false
     keyboardFocus.current = false
     menuOpen.current = false
-    suppressNextClick.current = false
     setMenu(null)
   }, [sessionId, visible, cancelClose])
 
@@ -580,15 +572,20 @@ export function MessageNavRail({
         disabled={activeIndex === 0} onMouseEnter={() => setPreview(null)} onClick={() => stepTurn(-1)}>
         <Icon name="chevron-up" size={16} />
       </button>
-      <div className={`chat__nav-waves-wrap${wavesFade.top ? ' has-fade-top' : ''}${wavesFade.bottom ? ' has-fade-bottom' : ''}`}>
-        <div className="chat__nav-waves" ref={wavesRef} onScroll={onWavesScroll} onPointerDown={onWavesPointerDown}>
-          {turns.map((turn, index) => <MessageNavWave key={turn.id} turn={turn} index={index}
-            active={turn.id === activeId} previewing={turn.id === preview?.id}
-            near={Math.abs(index - (previewIndex >= 0 ? previewIndex : activeIndex)) === 1}
-            tabIndex={index === Math.min(focusedIndex, turns.length - 1) ? 0 : -1}
-            previewId={previewId} mark={marks[turn.id]}
-            onFocusIndex={setFocusedIndex} onPreview={showPreview} onClearPreview={() => setPreview(null)}
-            onJump={handleWaveClick} onMenu={openMenu} />)}
+      <div className={`chat__nav-waves-wrap${waves.top ? ' has-fade-top' : ''}${waves.bottom ? ' has-fade-bottom' : ''}`}>
+        <div className="chat__nav-waves" ref={wavesRef} data-nav-count={turns.length} onScroll={onWavesScroll} onPointerDown={onWavesPointerDown}>
+          {range.before > 0 && <div aria-hidden="true" style={{ flex: '0 0 ' + range.before + 'px' }} />}
+          {turns.slice(range.start, range.end).map((turn, offset) => {
+            const index = range.start + offset
+            return <MessageNavWave key={turn.id} turn={turn} index={index}
+              active={turn.id === activeId} previewing={turn.id === preview?.id}
+              near={Math.abs(index - (previewIndex >= 0 ? previewIndex : activeIndex)) === 1}
+              tabIndex={index === tabStop ? 0 : -1}
+              previewId={previewId} mark={marks[turn.id]}
+              onFocusIndex={setFocusedIndex} onPreview={showPreview} onClearPreview={clearPreview}
+              onJump={jumpTo} onMenu={openMenu} />
+          })}
+          {range.after > 0 && <div aria-hidden="true" style={{ flex: '0 0 ' + range.after + 'px' }} />}
         </div>
       </div>
       <button type="button" className="chat__nav-btn chat__nav-step" title="下一条" aria-label="下一条"
@@ -642,18 +639,19 @@ const MessageNavWave = memo(function MessageNavWave({
     onMouseEnter={event => onPreview(turn, event.currentTarget)}
     onFocus={event => { onFocusIndex(index); onPreview(turn, event.currentTarget) }}
     onBlur={onClearPreview}
-    onClick={() => onJump(turn)} onContextMenu={event => onMenu(turn, event)}>
+    // Pointer activation already navigates on pointerdown, including when a drag cancels the click.
+    onClick={event => { if (event.detail === 0) onJump(turn) }} onContextMenu={event => onMenu(turn, event)}>
     <span className="chat__nav-wave-line" aria-hidden="true" style={mark ? { background: mark } : undefined} />
   </button>
 })
 
 /** Only the preview list should scroll; scrollIntoView also moves pane ancestors. */
-function revealNavRow(list: HTMLElement | null, row: HTMLElement | null | undefined): void {
-  if (!list || !row) return
-  const top = row.offsetTop
+function revealNavRow(list: HTMLElement | null, index: number): void {
+  if (!list || index < 0) return
+  const top = index * NAV_WAVE_HEIGHT
   if (top < list.scrollTop) list.scrollTop = top
-  else if (top + row.offsetHeight > list.scrollTop + list.clientHeight)
-    list.scrollTop = top + row.offsetHeight - list.clientHeight
+  else if (top + NAV_WAVE_HEIGHT > list.scrollTop + list.clientHeight)
+    list.scrollTop = top + NAV_WAVE_HEIGHT - list.clientHeight
 }
 
 function readMarks(key: string): Record<string, string> {

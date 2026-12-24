@@ -996,16 +996,16 @@ textarea.material-input {
   min-height: var(--menu-row-height);
   padding: var(--menu-row-padding);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--menu-row-radius);
   background: transparent;
   color: var(--fg-strong);
-  font-size: 12px;
+  font-size: var(--menu-title-size);
   text-align: left;
   cursor: pointer;
 }
 
 .material-add-menu__item:hover {
-  background: var(--bg-hover);
+  background: var(--menu-hover-bg);
 }
 
 /* Hover preview popover for alternate subject images */

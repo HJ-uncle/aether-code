@@ -7838,7 +7838,7 @@ select.field__input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--menu-icon-gap);
   min-height: var(--menu-row-height);
   flex-shrink: 0;
   padding: var(--menu-row-padding);
@@ -7862,6 +7862,7 @@ select.field__input {
 }
 
 .context-menu__hint {
+  margin-left: var(--space-1);
   color: var(--fg-faint);
   font-size: 11px;
 }
@@ -7891,6 +7892,18 @@ select.field__input {
   width: 10px;
   height: 10px;
   border-radius: var(--radius-round);
+}
+
+.context-menu__submenu-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.context-menu__submenu-meta .context-menu__hint {
+  margin-left: 0;
 }
 
 /* 二级菜单：分组入口右侧的展开箭头 */

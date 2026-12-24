@@ -22,6 +22,7 @@ import {
   type StreamEvent
 } from '../../shared/ipc'
 import { CanvasBoardValidationError } from '../canvas-board-store'
+import { recordNativeDiagnostic } from '../native-diagnostics'
 import type {
   BackgroundUtilityBundleDescriptor,
   MainToUtilityMessage,
@@ -29,6 +30,7 @@ import type {
   StreamHttpRejectedDiagnostic,
   StreamRejectionSummary,
   UtilityStreamBridgeStats,
+  UtilityStreamEndDiagnostic,
   UtilityStreamStartMessage,
   UtilityToMainMessage
 } from './protocol'
@@ -143,6 +145,7 @@ export class BackgroundUtilitySupervisor {
 
   private child: UtilityProcessLike | null = null
   private disposed = false
+  private closing?: Promise<void>
   private intentionalExit = false
   private verificationFailed = false
   private crashTimestamps: number[] = []
@@ -477,12 +480,21 @@ export class BackgroundUtilitySupervisor {
       spawned = this.forkFn(entryPath)
     } catch (error) {
       this.logger.warn('[utility] Failed to fork background utility, falling back to main process:', error)
+      recordNativeDiagnostic('background-utility-fork-failed', {
+        reason: error instanceof Error ? error.message : String(error)
+      })
       this.recordFailureAndScheduleRestart()
       return null
     }
 
     this.child = spawned
     this.intentionalExit = false
+    if (this.crashTimestamps.length > 0) {
+      recordNativeDiagnostic('background-utility-restarted', {
+        recentCrashes: this.crashTimestamps.length,
+        boundClients: this.clients.size
+      })
+    }
     spawned.on('message', (message) => {
       if (this.child !== spawned) return
       this.handleUtilityMessage(message)
@@ -784,7 +796,8 @@ export class BackgroundUtilitySupervisor {
     })
   }
 
-  dispose(): void {
+  dispose(): Promise<void> {
+    if (this.closing) return this.closing
     this.disposed = true
     this.intentionalExit = true
     if (this.restartTimer) {
@@ -798,18 +811,28 @@ export class BackgroundUtilitySupervisor {
     this.clients.clear()
     const proc = this.child
     this.child = null
-    if (proc) {
+    if (!proc) return Promise.resolve()
+    // The child exits only after kvStore.dispose() commits debounced writes.
+    // Killing it immediately after posting shutdown can lose the last session list.
+    this.closing = new Promise<void>((resolve, reject) => {
+      const abort = (error: unknown): void => {
+        clearTimeout(timer)
+        reject(error)
+        try { proc.kill() } catch { /* Already exited. */ }
+      }
+      const timer = setTimeout(() => abort(new Error('Background utility shutdown timed out')), 3000)
+      proc.on('exit', code => {
+        clearTimeout(timer)
+        if (code === 0) resolve()
+        else reject(new Error('Background utility exited during shutdown: ' + code))
+      })
       try {
         proc.postMessage({ type: 'shutdown' })
-      } catch {
-        // Ignore shutdown send failure.
+      } catch (error) {
+        abort(error)
       }
-      try {
-        proc.kill()
-      } catch {
-        // Ignore kill failure.
-      }
-    }
+    })
+    return this.closing
   }
 
   private bindClientPort(tracked: TrackedClient, proc: UtilityProcessLike): boolean {
@@ -857,6 +880,9 @@ export class BackgroundUtilitySupervisor {
           this.directPortMessages += message.metrics.directPortMessages
           this.directPortEvents += message.metrics.directPortEvents
           this.batchMessages += message.metrics.batchMessages
+        }
+        if (message.diagnostic) {
+          this.recordStreamEndDiagnostic(message.diagnostic)
         }
         const tracked = this.activeStreams.get(message.routeId)
         if (!tracked) return
@@ -964,6 +990,41 @@ export class BackgroundUtilitySupervisor {
     }
   }
 
+  private recordStreamEndDiagnostic(diagnostic: UtilityStreamEndDiagnostic): void {
+    const base = {
+      mode: diagnostic.mode,
+      method: diagnostic.method,
+      path: diagnostic.path,
+      durationMs: diagnostic.durationMs,
+      eventCount: diagnostic.eventCount,
+      ...(diagnostic.status !== undefined ? { status: diagnostic.status } : {}),
+      ...(diagnostic.code !== undefined ? { code: diagnostic.code } : {}),
+      ...(diagnostic.reason ? { reason: diagnostic.reason } : {}),
+      ...(diagnostic.requestId ? { requestId: diagnostic.requestId } : {}),
+      ...(diagnostic.errorMessage ? { errorMessage: diagnostic.errorMessage } : {})
+    }
+    switch (diagnostic.outcome) {
+      case 'snapshot-required-http':
+        recordNativeDiagnostic('engine-stream-snapshot-required', { source: 'http', ...base })
+        return
+      case 'snapshot-required-sse':
+        recordNativeDiagnostic('engine-stream-snapshot-required', { source: 'sse', ...base })
+        return
+      case 'premature-eof':
+        recordNativeDiagnostic('engine-stream-premature-eof', base)
+        return
+      case 'error':
+        recordNativeDiagnostic('engine-stream-error', base)
+        return
+      case 'non-sse':
+        recordNativeDiagnostic('engine-stream-non-sse', base)
+        return
+      case 'http-rejected':
+        // `engine-stream-http-rejected` is already recorded by ipc.ts via `onEnd`.
+        return
+    }
+  }
+
   private handleUtilityExit(exited: UtilityProcessLike, code: number): void {
     if (this.child === exited) {
       this.child = null
@@ -978,6 +1039,14 @@ export class BackgroundUtilitySupervisor {
       return
     }
 
+    recordNativeDiagnostic('background-utility-exit', {
+      code,
+      activeStreams: this.activeStreams.size,
+      pendingSearches: this.pendingSearches.size,
+      pendingReplacePreviews: this.pendingReplacePreviews.size,
+      pendingGitExecs: this.pendingGitExecs.size,
+      pendingCanvasWrites: this.pendingCanvasWrites.size
+    })
     this.failInFlightRequests(`后台工作进程意外退出（退出码 ${code}）`)
     this.recordFailureAndScheduleRestart(code)
   }
@@ -1036,6 +1105,12 @@ export class BackgroundUtilitySupervisor {
     const crashCount = this.crashTimestamps.length
     if (crashCount > MAX_CRASHES_IN_WINDOW) {
       this.cooldownUntil = now + this.cooldownMs
+      recordNativeDiagnostic('background-utility-cooldown', {
+        crashCount,
+        windowMs: CRASH_WINDOW_MS,
+        cooldownMs: this.cooldownMs,
+        ...(code !== undefined ? { lastCode: code } : {})
+      })
       this.logger.warn(
         `[utility] Background utility exited ${crashCount} times within ${CRASH_WINDOW_MS / 1000}s` +
           `${code !== undefined ? ` (last code ${code})` : ''}; entering ${this.cooldownMs / 1000}s cooldown and falling back to main process.`
@@ -1044,6 +1119,11 @@ export class BackgroundUtilitySupervisor {
     }
 
     const delayMs = this.baseRestartDelayMs * Math.pow(3, crashCount - 1)
+    recordNativeDiagnostic('background-utility-restart-scheduled', {
+      crashCount,
+      delayMs,
+      ...(code !== undefined ? { lastCode: code } : {})
+    })
     this.logger.warn(
       `[utility] Background utility exited unexpectedly${code !== undefined ? ` (code ${code})` : ''}; scheduling restart #${crashCount} in ${delayMs}ms.`
     )
@@ -1074,8 +1154,8 @@ export function attachUtilityClient(webContents: WebContents): boolean {
   return backgroundUtilitySupervisor.attachClient(webContents)
 }
 
-export function disposeBackgroundUtility(): void {
-  backgroundUtilitySupervisor.dispose()
+export function disposeBackgroundUtility(): Promise<void> {
+  return backgroundUtilitySupervisor.dispose()
 }
 
 export function configureBackgroundUtilityKvDir(baseDir: string): void {

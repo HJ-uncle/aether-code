@@ -1,4 +1,4 @@
-import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { computePrefetchRange, type PrefetchDirection, type PrefetchViewportRange } from './conversation-history-prefetch'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import './conversation-turn-window.css'
@@ -330,7 +330,10 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
     const range = computePrefetchRange(rows, windowTop, viewport.height, viewport.direction)
     onViewportRange(atTail ? { ...range, direction: 'idle', prefetchStart: range.visibleStart } : range)
   }, [virtual, onViewportRange, items, rows, windowTop, viewport.height, viewport.ready, viewport.direction, atTail, heights, visible, target])
-  useLayoutEffect(() => {
+  // A cache hit can mount the virtual list in the same commit as its scroll
+  // parent. The parent's ref is not attached yet in the child's layout effect.
+  // Subscribe after refs are attached, then sample the already restored position.
+  useEffect(() => {
     const root = rootRef.current, parent = scrollRef.current
     if (!root || !parent || !virtual) return
     let frame = 0

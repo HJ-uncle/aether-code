@@ -74,6 +74,10 @@ class FakeElement {
     this.classList.setFromString(value)
   }
 
+  get firstElementChild(): FakeElement | null {
+    return this.children[0] ?? null
+  }
+
   get isConnected(): boolean {
     if (this === this.rootBody || this.tagName === 'BODY') return true
     let cur = this.parentElement
@@ -424,6 +428,70 @@ describe('overlay-scrollbar', () => {
 
     expect(getVerticalBar()).toBeUndefined()
     expect(bar?.hidden).toBe(true)
+  })
+
+  it('keeps the grabbed point under the pointer as a virtual page grows, only until release', () => {
+    dispose = installOverlayScrollbars()
+    const pane = new FakeElement('div', body)
+    pane.clientHeight = 300
+    pane.scrollHeight = 900
+    pane.scrollTop = 600
+    const content = new FakeElement('div', body)
+    pane.append(content)
+    pane.rect = { left: 0, top: 40, right: 240, bottom: 340, width: 240, height: 300 }
+    body.append(pane)
+    dispatchDoc('pointerover', { target: pane })
+    flushRaf()
+    const bar = getVerticalBar()!, thumb = bar.children[0]
+    thumb.rect = { left: 228, top: 240, right: 240, bottom: 340, width: 12, height: 100 }
+    const pointer = (type: string, clientY: number) => bar.dispatchEvent({ type, clientY, button: 0,
+      target: thumb, pointerId: 42, preventDefault() {}, stopPropagation() {} })
+    pointer('pointerdown', 290)
+    pointer('pointermove', 190)
+    expect(pane.scrollTop).toBe(300)
+    pane.scrollHeight = 1800
+    FakeResizeObserver.trigger(content)
+    flushRaf()
+    expect(pane.scrollTop).toBe(750)
+    pointer('pointermove', 65)
+    expect(pane.scrollTop).toBe(0)
+    pointer('pointermove', 315)
+    expect(pane.scrollTop).toBe(1500)
+    pointer('pointerup', 315)
+    expect(FakeResizeObserver.instances.some(observer => observer.observed.has(content))).toBe(false)
+    pane.scrollHeight = 2400
+    dispatchDoc('scroll', { target: pane })
+    flushRaf()
+    expect(pane.scrollTop).toBe(1500)
+  })
+
+  it('preserves a horizontal off-centre grab, ignores a second pointer, and releases on cancel', () => {
+    dispose = installOverlayScrollbars()
+    const pane = new FakeElement('div', body)
+    pane.computed.overflowX = 'auto'
+    pane.scrollHeight = pane.clientHeight
+    pane.scrollWidth = 960
+    pane.rect = { ...pane.rect, left: 40, right: 280 }
+    body.append(pane)
+    dispatchDoc('pointerover', { target: pane })
+    flushRaf()
+    const bar = body.children.find(child => child.classList.contains('overlay-scrollbar--x'))!
+    const pointer = (type: string, clientX: number, pointerId = 7, target = bar.children[0]) =>
+      bar.dispatchEvent({ type, clientX, pointerId, button: 0, target, preventDefault() {}, stopPropagation() {} })
+    pointer('pointerdown', 55) // 15 px from the left of a 60 px grip
+    pointer('pointermove', 145)
+    expect(pane.scrollLeft).toBe(360)
+    pointer('pointerup', 145, 8)
+    pane.scrollWidth = 1920
+    dispatchDoc('scroll', { target: pane })
+    flushRaf()
+    expect(pane.scrollLeft).toBe(780) // 7.5 px from the left of a 30 px grip
+    pointer('pointercancel', 145)
+    pointer('pointermove', 245)
+    expect(pane.scrollLeft).toBe(780)
+    pointer('pointerdown', 160, 9, bar) // a click on the track centres the grip
+    expect(pane.scrollLeft).toBe(840)
+    pointer('pointerup', 160, 9)
   })
 
   it('repositions the overlay scrollbar when the container resizes', () => {

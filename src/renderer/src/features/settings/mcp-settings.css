@@ -137,7 +137,7 @@
   text-align: left;
   cursor: pointer;
 }
-.mcp-server-menu__actions button:hover:not(:disabled) { background: var(--bg-hover); }
+.mcp-server-menu__actions button:hover:not(:disabled) { background: var(--menu-hover-bg); }
 .mcp-server-menu__actions .is-danger { color: var(--danger-fg); }
 .mcp-server-menu__actions button:disabled { opacity: 0.45; cursor: default; }
 .mcp-server__tools { padding: 0 16px 12px 60px; }

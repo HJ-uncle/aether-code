@@ -99,7 +99,7 @@ import type { MemoryScope } from './memory'
 import { ARCHIVE_PAGE_SIZE, loadArchiveWindow, archiveDisplayHistory, type ArchiveWindow, type ArchivePageAction, type ArchivePageInfo } from './archive-pages'
 import { createIdleRootDiscovery, latestKnownRootRun } from './idle-root-discovery'
 import { createHistoryMutationGuard } from './history-mutation'
-import { boundDisplayHistoryBodies, initialDisplayCache, mergeDisplayHistory, removeDisplayHistoryTurns, type DisplayHistoryCache, type DisplayHistoryCompleteness, type DisplayHistoryPage, type DisplayHistoryTurn } from './display-history'
+import { boundDisplayHistoryBodies, snapshotDisplayCache, mergeDisplayHistory, removeDisplayHistoryTurns, type DisplayHistoryCache, type DisplayHistoryCompleteness, type DisplayHistoryPage, type DisplayHistoryTurn } from './display-history'
 import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from './complete-display-history'
 import { DisplayHistoryReadScheduler } from './display-history-read-scheduler'
 import { isRootFollowupFor, normalizeRootFollowupMessage, type RootFollowupMessage } from './root-followup-message'
@@ -827,6 +827,7 @@ export function useChat(options: {
   const activeStreamRef = useRef<string | null>(null)
   /** 已收到 durable waiting 状态但 SSE 尚未关闭的流 ID，允许用户直接响应并在发回执前摘除旧读流 */
   const waitingStreamIdRef = useRef<string | null>(null)
+  const settledStreamIdRef = useRef<string | null>(null)
 
   /** 当前流对应的引擎会话 ID，停止时用它显式取消引擎侧运行 */
   const activeSessionRef = useRef<string | null>(null)
@@ -894,7 +895,10 @@ export function useChat(options: {
     const scope = recoveryScope(sessionId)
     const recovery = recoveryLoop.state()
     const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
-    return Boolean(activeStreamRef.current || durableCancelBody(sessionId, run) ||
+    const liveStreamId = activeStreamRef.current && activeStreamRef.current !== settledStreamIdRef.current
+      ? activeStreamRef.current
+      : null
+    return Boolean(liveStreamId || durableCancelBody(sessionId, run) ||
       (stoppingRef.current && sameRecoveryScope(scope, stoppingRef.current)) ||
       (recovery.scope && sameRecoveryScope(scope, recovery.scope) && ['connecting', 'retrying'].includes(recovery.phase)))
   }, [recoveryLoop, recoveryScope])
@@ -904,6 +908,7 @@ export function useChat(options: {
     flushStreamPatches()
     rejectedSendScopeRef.current = submission.scope
     activeStreamRef.current = null
+    settledStreamIdRef.current = null
     setStreaming(false)
     setHistoryError(message)
     const receivedAt = Date.now()
@@ -957,6 +962,7 @@ export function useChat(options: {
     flushStreamPatches()
     invalidateRecovery()
     activeStreamRef.current = null
+    settledStreamIdRef.current = null
     // This detaches only the renderer reader; the durable run keeps executing.
     if (oldStream) void engine.abortStream(oldStream).catch(() => {})
     void recoverRef.current(sessionId).catch(() => {})
@@ -1034,6 +1040,7 @@ export function useChat(options: {
     setHistoryError(null)
     consumedEventIdRef.current = null
     activeStreamRef.current = null
+    settledStreamIdRef.current = null
     activeSessionRef.current = null
     activeRunIdRef.current = null
     todoLedgerRef.current.reset()
@@ -1114,6 +1121,7 @@ export function useChat(options: {
     viewStaleRef.current = cached.stale
 
     activeStreamRef.current = null
+    settledStreamIdRef.current = null
     viewSessionRef.current = sessionId
     activeSessionRef.current = sessionId
     restoredSessionRef.current = sessionId
@@ -1192,6 +1200,7 @@ export function useChat(options: {
       invalidateRecovery()
       const streamId = activeStreamRef.current
       activeStreamRef.current = null
+      settledStreamIdRef.current = null
       pendingPatchesRef.current = []
       if (streamId) void engine.abortStream(streamId).catch(() => {})
     }
@@ -1421,6 +1430,7 @@ export function useChat(options: {
         const previousStream = activeStreamRef.current
         activeStreamRef.current = null
         waitingStreamIdRef.current = null
+        settledStreamIdRef.current = null
         answeringRef.current.clear()
         if (previousStream) void engine.abortStream(previousStream)
         const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
@@ -1447,6 +1457,7 @@ export function useChat(options: {
         setStreaming(run?.status === 'running')
         activeStreamRef.current = null
         waitingStreamIdRef.current = null
+        settledStreamIdRef.current = null
         answeringRef.current.clear()
         setPendingMcpElicitations((prev) => cleanupMcpElicitationsOnStreamEnd(prev, closedAt))
         setMcpEventState((prev) => (Object.keys(prev.progressByKey).length > 0 ? { ...prev, progressByKey: {} } : prev))
@@ -1497,6 +1508,11 @@ export function useChat(options: {
           runStatus: merged.status
         })
         waitingStreamIdRef.current = waitingTransition.waitingStreamId
+        if (event.streamId === activeStreamRef.current) {
+          settledStreamIdRef.current = merged.status !== 'running' && merged.status !== 'waiting'
+            ? event.streamId
+            : null
+        }
         if (waitingTransition.streaming !== null) setStreaming(waitingTransition.streaming)
         acknowledgeOutgoingSend(event.streamId, merged)
         return
@@ -1668,6 +1684,7 @@ export function useChat(options: {
     const streamId = newId()
     activeStreamRef.current = streamId
     waitingStreamIdRef.current = null
+    settledStreamIdRef.current = null
     consumedEventIdRef.current = null
     activeSessionRef.current = typeof body.sessionId === 'string' ? body.sessionId : null
     viewSessionRef.current = activeSessionRef.current
@@ -1744,6 +1761,12 @@ export function useChat(options: {
         patchSessionMeta(options.sessionId, { workspacePath })
       }
 
+      if (activeStreamRef.current && activeStreamRef.current === settledStreamIdRef.current) {
+        const settledStream = activeStreamRef.current
+        activeStreamRef.current = null
+        settledStreamIdRef.current = null
+        void engine.abortStream(settledStream).catch(() => {})
+      }
       if (hasSessionWork(options.sessionId)) {
         // When no live stream or stop flight is active, a leftover recovery loop or
         // stale activeRunId from before an engine restart should not permanently block sends.
@@ -2057,7 +2080,9 @@ export function useChat(options: {
       if (!current()) return { kind: 'stale' }
       stage = 'request'
       const [result] = await Promise.all([
-        engine.request<ChatRecoverySnapshot>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}), method: 'GET', path: '/chat/snapshot', query: { sessionId, ...(commandOwner === 'work' ? { initialDisplay: '1', displayMode: 'window' } : {}), ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : {}) } }),
+        engine.request<ChatRecoverySnapshot>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}), method: 'GET', path: '/chat/snapshot',
+          query: { sessionId, ...(commandOwner === 'work' ? { initialDisplay: '1', displayMode: 'window' } : {}),
+            ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : commandOwner === 'work' ? { liveDisplay: '1' } : {}) } }),
         capabilities.childRecovery ? Promise.resolve() : refreshSubagentRuns(sessionId).catch(() => {})
       ])
       if (!current()) return { kind: 'stale' }
@@ -2143,8 +2168,8 @@ export function useChat(options: {
       viewStaleRef.current = false
       hydratedDisplayKeyRef.current = null
       bumpDisplayRefreshVersion()
-      const initial = commandOwner === 'work' && snapshot.finished && !historyMutationGuard.blocked(scope) && !pendingDeleteRef.current
-        ? initialDisplayCache(sessionId, snapshot.displayHistory, snapshot.history, displayHistoryRef.current) : null
+      const initial = commandOwner === 'work' && !historyMutationGuard.blocked(scope) && !pendingDeleteRef.current
+        ? snapshotDisplayCache(snapshot, displayHistoryRef.current) : null
       if (initial) {
         for (const run of initial.page.rootRuns ?? []) {
           const prior = rootRunsRef.current.get(run.runId)
@@ -2262,6 +2287,7 @@ export function useChat(options: {
     const sessionId = scope.sessionId
     const streamId = 'resume-' + newId()
     activeStreamRef.current = streamId
+    settledStreamIdRef.current = null
     activeSessionRef.current = sessionId
     setStreaming(true)
     // A resumed stream is a long-lived subscription. Awaiting the IPC call
@@ -2465,6 +2491,7 @@ export function useChat(options: {
       if (parkedWaitingStream) {
         activeStreamRef.current = null
         waitingStreamIdRef.current = null
+        settledStreamIdRef.current = null
         // Detach only this renderer SSE reader so the resume POST /chat can own the active stream.
         void engine.abortStream(parkedWaitingStream).catch(() => {})
       }
@@ -2554,6 +2581,7 @@ export function useChat(options: {
     setStopping(true)
     setStopError(null)
     activeStreamRef.current = null
+    settledStreamIdRef.current = null
     if (streamId) void engine.abortStream(streamId).catch(() => {})
     setStreaming(false)
     // Immediately reflect the stop intent in the active turn so running tool rows

@@ -432,7 +432,9 @@ export function Select({
       >
         {picker ? <div ref={optionsRef} className="select__options">{choices}</div> : choices}
         {picker && actions.length && (hint || options.length) ? <div className="select__separator" role="separator" /> : null}
-        {actions.length ? (
+        {actions.length ? (() => {
+          const hasActionIcons = actions.some(action => Boolean(action.icon))
+          return (
           <div className="select__actions" role="group" aria-label="更多操作">
             {actions.map((action, index) => {
               const itemIndex = options.length + index
@@ -448,13 +450,14 @@ export function Select({
                   onFocus={() => setActiveIndex(itemIndex)}
                   onClick={() => chooseAction(action)}
                 >
-                  {action.icon ? <Icon name={action.icon} size={15} /> : null}
+                  {hasActionIcons ? <span className="select__item-icon" aria-hidden="true">{action.icon ? <Icon name={action.icon} size={15} /> : null}</span> : null}
                   <span>{action.label}</span>
                 </button>
               )
             })}
           </div>
-        ) : null}
+          )
+        })() : null}
       </div>
       )}
     </Popover>

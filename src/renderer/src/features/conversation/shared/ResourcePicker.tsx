@@ -170,7 +170,7 @@ export function ResourcePicker({ query, projectPath, sessionId, source, selected
             onMouseDown={(event) => { event.preventDefault(); onSelect(item) }}>
             <span className="resource-picker__icon" aria-hidden="true"><ResourceIcon kind={group.kind} /></span>
             <span className="resource-picker__copy"><strong>{item.label}</strong><small>{item.description || (item.id !== item.label ? item.id : '')}</small></span>
-            {item.kind === 'kb' && selectedKnowledgeBases?.includes(item.id) ? <span className="resource-picker__check" aria-hidden="true"><Icon name="check" size={14} /></span> : null}
+            {item.kind === 'kb' && selectedKnowledgeBases ? <span className="resource-picker__check" aria-hidden="true">{selectedKnowledgeBases.includes(item.id) ? <Icon name="check" size={14} /> : null}</span> : null}
           </button>)}
         </div>
       ))}

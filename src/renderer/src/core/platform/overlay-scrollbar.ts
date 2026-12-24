@@ -23,6 +23,8 @@ interface CachedGeometry {
   scrollSize: number
   clientSize: number
   maximum: number
+  trackStart: number
+  thumbSize: number
   travel: number
 }
 
@@ -87,7 +89,7 @@ function createAxisOverlay(axis: Axis): {
   let targetHovered = false
   let disposed = false
   let hideTimer: ReturnType<typeof setTimeout> | undefined
-  let drag: { id: number; startPos: number; startScroll: number } | undefined
+  let drag: { id: number; pointer: number; grab: number; content: Element | null } | undefined
 
   const isTargetHidden = (target: HTMLElement): boolean =>
     !target.isConnected ||
@@ -142,17 +144,18 @@ function createAxisOverlay(axis: Axis): {
   }
 
   const getScroll = (): number => (active ? (isY ? active.scrollTop : active.scrollLeft) : 0)
-  const setScroll = (value: number): void => {
+  const setScroll = (value: number, schedulePaint = true): void => {
     if (!active || !cachedGeo) return
     const clamped = Math.max(0, Math.min(cachedGeo.maximum, value))
     if (isY) active.scrollTop = clamped
     else active.scrollLeft = clamped
-    schedule(false)
+    if (schedulePaint) schedule(false)
   }
 
   const releaseDrag = (): void => {
     const wasDragging = Boolean(drag)
     const id = drag?.id
+    if (drag?.content) resize?.unobserve(drag.content)
     drag = undefined
     if (id !== undefined && bar.hasPointerCapture(id)) bar.releasePointerCapture(id)
     bar.classList.remove('is-dragging')
@@ -194,7 +197,17 @@ function createAxisOverlay(axis: Axis): {
     }, HIDE_DELAY_MS)
   }
 
+  // A virtual page can grow or shrink between pointer events. Recompute from
+  // the point actually grabbed, not a pixel offset from the previous document.
+  const alignDrag = (geo: CachedGeometry): void => {
+    if (!drag || geo.travel <= 0) return
+    const ratio = (drag.pointer - geo.trackStart - drag.grab * geo.thumbSize) / geo.travel
+    const next = Math.max(0, Math.min(1, ratio)) * geo.maximum
+    if (Math.abs(getScroll() - next) > 0.5) setScroll(next, false)
+  }
+
   const applyThumbTransform = (geo: CachedGeometry): void => {
+    if (drag) alignDrag(geo)
     const ratio = geo.maximum > 0 ? Math.max(0, Math.min(1, getScroll() / geo.maximum)) : 0
     thumb.style.transform = isY
       ? `translateY(${ratio * geo.travel}px)`
@@ -265,7 +278,7 @@ function createAxisOverlay(axis: Axis): {
 
     const thumbSize = Math.min(trackLength, Math.max(MIN_THUMB, (trackLength * clientSize) / scrollSize))
     const travel = trackLength - thumbSize
-    cachedGeo = { scrollSize, clientSize, maximum, travel }
+    cachedGeo = { scrollSize, clientSize, maximum, trackStart: isY ? clipTop : clipLeft, thumbSize, travel }
 
     // 仅原生 Top Layer 模态框（dialog:modal）需挂在其内部，其余一律挂在 document.body，
     // 避免带 backdrop-filter / transform / overflow:hidden 的浮层改变 position:fixed 坐标系。
@@ -346,24 +359,20 @@ function createAxisOverlay(axis: Axis): {
   }
 
   const onPointerDown = (event: PointerEvent): void => {
-    if (!active || event.button !== 0) return
+    if (!active || drag || event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
     measureAndLayout()
     if (bar.hidden || !cachedGeo || cachedGeo.travel <= 0) return
-    if (event.target !== thumb) {
-      const track = bar.getBoundingClientRect()
-      const grip = thumb.getBoundingClientRect()
-      const ratio = isY
-        ? (event.clientY - track.top - grip.height / 2) / cachedGeo.travel
-        : (event.clientX - track.left - grip.width / 2) / cachedGeo.travel
-      setScroll(ratio * cachedGeo.maximum)
-    }
-    drag = {
-      id: event.pointerId,
-      startPos: isY ? event.clientY : event.clientX,
-      startScroll: getScroll()
-    }
+    const pointer = isY ? event.clientY : event.clientX
+    const origin = cachedGeo.trackStart + (getScroll() / cachedGeo.maximum) * cachedGeo.travel
+    const grab = event.target === thumb ? Math.max(0, Math.min(1, (pointer - origin) / cachedGeo.thumbSize)) : 0.5
+    // The content may resize without a scroll event or a change to its parent.
+    // Observe it only for the duration of a drag, never poll an idle pane.
+    const content = active.firstElementChild
+    if (content) resize?.observe(content)
+    drag = { id: event.pointerId, pointer, grab, content }
+    if (event.target !== thumb) alignDrag(cachedGeo)
     bar.setPointerCapture(event.pointerId)
     bar.classList.add('is-dragging')
     active.dispatchEvent(new CustomEvent('aether-scrollbar-dragstart'))
@@ -372,12 +381,12 @@ function createAxisOverlay(axis: Axis): {
   const onPointerMove = (event: PointerEvent): void => {
     if (!drag || event.pointerId !== drag.id || !cachedGeo || cachedGeo.travel <= 0) return
     event.preventDefault()
-    const delta = (isY ? event.clientY : event.clientX) - drag.startPos
-    setScroll(drag.startScroll + (delta / cachedGeo.travel) * cachedGeo.maximum)
+    drag.pointer = isY ? event.clientY : event.clientX
+    alignDrag(cachedGeo)
   }
 
-  const endDrag = (): void => {
-    if (!drag) return
+  const endDrag = (event: PointerEvent): void => {
+    if (!drag || drag.id !== event.pointerId) return
     releaseDrag()
     deferHide()
   }

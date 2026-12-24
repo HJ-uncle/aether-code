@@ -25,6 +25,7 @@ const tasks: SessionTask[] = [false, true].flatMap(archived => Array.from({ leng
 const errors: string[] = [], fixtureErrors: string[] = []
 const liveStreams = new Set<ServerResponse>()
 let fixtureTasks = tasks
+let completion: { id: string; reads: string[]; suggestions: number; hold?: Promise<void>; reject?: boolean } | undefined
 let bootstrap: { id: string; reads: string[]; broken: boolean } | undefined
 let snapshotGate: { id: string; requested: boolean; wait: Promise<void> } | undefined
 let app: ElectronApplication | undefined, page: Page, profile = '', storageKey = '', preferencesKey = ''
@@ -35,8 +36,10 @@ const server = createServer((request, response) => { void (async () => {
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
   let raw = ''; for await (const chunk of request) raw += chunk.toString()
   if (path === '/api/v1/utility/chat' && request.method === 'POST' && raw.includes('下一步建议生成器')) {
+    if (completion && raw.includes(completion.id)) completion.suggestions++
     response.end(envelope({ text: '[]' })); return
   }
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({ leaseRequired: false })); return }
   if (path === '/api/v1/workspace/bind' && request.method === 'POST') {
     response.end(envelope({ workspaceRoot: workspace, bindingEpoch: 'sidebar-history', contractVersion: 2 })); return
   }
@@ -44,6 +47,15 @@ const server = createServer((request, response) => { void (async () => {
     response.writeHead(404).end(envelope(null)); return
   }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}: ${raw}`)
+  if (completion?.id === id && ['/api/v1/chat/snapshot', '/api/v1/conversation/history', '/api/v1/conversation/display'].includes(path)) {
+    const query = url.searchParams
+    const tail = path === '/api/v1/conversation/display' && query.get('tailOnly') === '1'
+    completion.reads.push([path, query.get('initialDisplay'), query.get('displayMode'), query.get('limit'), query.get('tailOnly')].join(':'))
+    if (tail) {
+      if (completion.reject) { response.writeHead(409).end(envelope(null)); return }
+      await completion.hold
+    }
+  }
   if (path === '/api/v1/chat/snapshot' && snapshotGate?.id === id) {
     snapshotGate.requested = true
     await snapshotGate.wait
@@ -73,9 +85,10 @@ const server = createServer((request, response) => { void (async () => {
     { id: run.userMessageId, role: 'user', content: task!.title, createdAt: run.createdAt, conversationId: run.turnId, metadata: { rootRunId: run.runId } },
     { id: run.assistantMessageId, role: 'assistant', content: `SIDEBAR_OPENED:${id}`, createdAt: run.updatedAt, conversationId: run.turnId, metadata: { rootRunId: run.runId } }
   ] : []
-  const display = { schemaVersion: 1, grouping: 'root', turns: rows.filter(row => row.role === 'user').map(row => ({ userMessageId: row.id, conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows, loadedTurnIds: rows.filter(row => row.role === 'user').map(row => row.id), revision: id, mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' }
+  const display = { schemaVersion: 1, grouping: 'root', rootRuns: run ? [run] : [], turns: rows.filter(row => row.role === 'user').map(row => ({ userMessageId: row.id, conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows, loadedTurnIds: rows.filter(row => row.role === 'user').map(row => row.id), revision: id, mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' }
   if (bootstrap?.id === id && (path === '/api/v1/chat/snapshot' || path === '/api/v1/conversation/display')) bootstrap.reads.push(`${path}:${url.searchParams.get('initialDisplay')}`)
-  const displayHistory = bootstrap?.id === id ? { ...display, messages: rows.map(row => row.role === 'assistant' ? { ...row, content: '', historyContentRef: bootstrap?.broken ? 'missing' : row.id } : row) } : undefined
+  const displayHistory = completion?.id === id ? { ...display, messages: undefined, messagesFromHistory: true }
+    : bootstrap?.id === id ? { ...display, messages: rows.map(row => row.role === 'assistant' ? { ...row, content: '', historyContentRef: bootstrap?.broken ? 'missing' : row.id } : row) } : undefined
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'f'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'sidebar-history-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '侧栏分页测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
@@ -116,11 +129,16 @@ async function seed(activeTaskId: string | null = null, seededTasks = tasks): Pr
   fixtureTasks = seededTasks
   await page.evaluate(({ key, preferencesKey, tasks, modelId, workspace, activeTaskId }) => {
     window.dispatchEvent(new Event('blur'))
-    localStorage.setItem(key, JSON.stringify({ tasks: [...tasks].reverse(), activeTaskId, homeDraft: '', homeModelId: modelId,
-      homeWorkspacePath: workspace, homeSessionId: null, homeAttachments: [], homeSources: [] }))
+    if (!window.aether.storage.set(key, { tasks: [...tasks].reverse(), activeTaskId, homeDraft: '', homeModelId: modelId,
+      homeWorkspacePath: workspace, homeSessionId: null, homeAttachments: [], homeSources: [] })) throw new Error('Could not seed sidebar tasks')
+    window.aether.storage.delete(preferencesKey)
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     localStorage.removeItem(preferencesKey)
   }, { key: storageKey, preferencesKey, tasks: seededTasks, modelId, workspace, activeTaskId })
+  await expect.poll(() => page.evaluate(async key => {
+    const state = (await window.aether.storage.loadAll()).entries[key] as SessionState | undefined
+    return [state?.tasks.length, state?.activeTaskId]
+  }, storageKey)).toEqual([seededTasks.length, activeTaskId])
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
   await expect(tab('最近')).toHaveAttribute('aria-selected', 'true')
 }
@@ -128,11 +146,14 @@ async function loadNext(expected: number): Promise<void> {
   await panel().getByRole('button', { name: '展开显示', exact: true }).click()
   await expect(rows()).toHaveCount(expected)
 }
-async function savedTask(id: string): Promise<SessionTask | undefined> {
-  return page.evaluate(({ key, id }) => {
+async function savedState(): Promise<SessionState> {
+  return page.evaluate(async key => {
     window.dispatchEvent(new Event('blur'))
-    return (JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState).tasks?.find(task => task.id === id)
-  }, { key: storageKey, id })
+    return (await window.aether.storage.loadAll()).entries[key] as SessionState
+  }, storageKey)
+}
+async function savedTask(id: string): Promise<SessionTask | undefined> {
+  return (await savedState()).tasks.find(task => task.id === id)
 }
 
 test.beforeAll(async () => {
@@ -209,6 +230,43 @@ for (const status of ['running', 'waiting'] as const) test(`后台结束后切�
   }
   await expect(conversation).toContainText(`SIDEBAR_OPENED:${task.id}`)
   await expect(conversation.locator('.work-pending')).toHaveCount(0)
+})
+
+for (const mode of ['立即查看', '预生成', '拒绝预读', '迟到响应'] as const) test('任务刚结束：' + mode + '不读取全量历史且只生成一次建议', async () => {
+  const id = 'work-sidebar-finish-' + ['立即查看', '预生成', '拒绝预读', '迟到响应'].indexOf(mode)
+  const task: SessionTask = { ...tasks[0], id, status: 'running', activity: { runId: 'root-' + id, seq: 1, version: 2,
+    status: 'running', updatedAt: now, pendingPermission: 0, pendingAsk: 0 } }
+  await seed(tasks[1].id, [task, tasks[1]])
+  const conversation = page.locator('.work-conversation')
+  await expect(conversation).toContainText('SIDEBAR_OPENED:' + tasks[1].id)
+  await expect(row(id).locator('[data-task-status="running"]')).toHaveCount(1)
+  let release: (() => void) | undefined
+  const record = completion = { id, reads: [] as string[], suggestions: 0, reject: mode === '拒绝预读',
+    hold: mode === '迟到响应' ? new Promise<void>(resolve => { release = resolve }) : undefined }
+  try {
+    task.status = 'done'
+    task.activity = { ...task.activity!, version: 3, status: 'succeeded' }
+    await page.waitForFunction(id => {
+      const item = document.querySelector('[data-task-id="' + id + '"]')
+      return item && !item.querySelector('[data-task-status="running"]')
+    }, id)
+    const tailRead = '/api/v1/conversation/display:1:window:3:1'
+    if (mode !== '立即查看') {
+      await expect.poll(() => record.reads.length).toBeGreaterThan(0)
+      expect(record.reads).toEqual([tailRead])
+      if (mode === '预生成') await expect.poll(() => record.suggestions).toBe(1)
+    }
+    await row(id).locator('.work-sidebar__task').click()
+    await expect(conversation).toContainText('SIDEBAR_OPENED:' + id)
+    const input = conversation.getByRole('textbox', { name: '继续对话', exact: true })
+    await input.fill('可以继续输入')
+    await expect(input).toHaveText('可以继续输入')
+    await expect.poll(() => record.suggestions).toBe(1)
+    release?.()
+    await expect(conversation.locator('[data-next-step-empty="true"]')).toBeVisible()
+    expect(record.reads).toEqual([...(mode === '立即查看' ? [] : [tailRead]), '/api/v1/chat/snapshot:1:window::'])
+    expect(record.suggestions).toBe(1)
+  } finally { release?.(); completion = undefined }
 })
 
 test('最近默认十二条，展开每次增加六条，置顶顺序和最后一批不丢失', async () => {
@@ -324,10 +382,8 @@ test('归档历史在打开与重载后不显示输入，恢复及再次归档�
   const conversation = page.locator('.work-conversation')
   const composer = page.locator('.work-view .work-composer')
   const input = conversation.getByRole('textbox', { name: '继续对话', exact: true })
-  const activeTask = (): Promise<string | null> => page.evaluate(key =>
-    (JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState).activeTaskId, storageKey)
-  const storedTask = (): Promise<SessionTask | undefined> => page.evaluate(({ key, id }) =>
-    (JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState).tasks?.find(task => task.id === id), { key: storageKey, id })
+  const activeTask = async () => (await savedState()).activeTaskId
+  const storedTask = () => savedTask(id)
   const expectArchivedHistory = async (): Promise<void> => {
     await expect(heading).toBeVisible()
     await expect(conversation).toContainText(`SIDEBAR_OPENED:${id}`)
@@ -428,7 +484,7 @@ test('侧栏状态默认靠右，悬停与键盘焦点原位切换置顶且标�
   }))
   const heading = page.locator('.work-task-heading').getByRole('heading', { name: '最近资料 03', exact: true })
   await expect(heading).toBeVisible()
-  const activeTask = () => page.evaluate(key => (JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState).activeTaskId, storageKey)
+  const activeTask = async () => (await savedState()).activeTaskId
   const titleWidth = (id: string): Promise<number> => row(id).locator('.work-sidebar__task-title').evaluate(element => element.getBoundingClientRect().width)
   const verifyRest = async (state: typeof statusTasks[number], pinned: boolean): Promise<number> => {
     const target = row(state.id), status = target.getByRole('img', { name: state.label, exact: true })
@@ -562,11 +618,30 @@ test('侧栏收起与窄窗抽屉保留分页能力，深浅色不挤压底部�
       await expect(sidebar().getByRole('button', { name: '收起 应用导航', exact: true })).toBeVisible()
     }
     await expect(tab('归档')).toBeInViewport({ ratio: 1 })
-    await expect(sidebar().getByRole('button', { name: '设置', exact: true })).toBeInViewport({ ratio: 1 })
+    const bottom = sidebar().getByRole('button', { name: '更多', exact: true })
+    await expect(bottom).toBeInViewport({ ratio: 1 })
+    await bottom.click()
+    const menu = sidebar().getByRole('region', { name: '更多功能', exact: true })
+    await expect(menu.getByRole('button', { name: '设置', exact: true })).toBeInViewport({ ratio: 1 })
+    await bottom.click()
+    await expect(menu).toBeHidden()
     const more = panel().getByRole('button', { name: '展开显示', exact: true })
     if (await more.count()) await more.click()
     expect(await panel().evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
-    expect(await sidebar().evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    // The desktop resize handle intentionally straddles the seam. Verify its
+    // position separately, then measure the actual content at the same width.
+    const bounds = await sidebar().evaluate(element => {
+      const handle = element.querySelector<HTMLElement>('.work-sidebar__resizer')
+      const rect = handle?.getBoundingClientRect()
+      const offset = rect ? rect.left + rect.width / 2 - element.getBoundingClientRect().right : null
+      const previous = handle?.style.display
+      if (handle) handle.style.display = 'none'
+      try { return { offset, overflow: element.scrollWidth - element.clientWidth } }
+      finally { if (handle) handle.style.display = previous ?? '' }
+    })
+    if (width === 1440) expect(Math.abs(bounds.offset ?? Infinity)).toBeLessThanOrEqual(1)
+    else expect(bounds.offset).toBeNull()
+    expect(bounds.overflow).toBeLessThanOrEqual(1)
     const path = info.outputPath(`sidebar-history-${appearance}-${width}.png`)
     await page.mouse.move(4, 4); await page.screenshot({ path, animations: 'disabled' })
     await info.attach(`sidebar-history-${appearance}-${width}`, { path, contentType: 'image/png' })
@@ -679,7 +754,11 @@ test('项目页和侧栏实时同步置顶、名称、归档与恢复，保留�
   await sideHeading().click({ button: 'right' }); await action('置顶项目').click()
   await expect(option(alpha)).toHaveAccessibleName(/已置顶/)
   await projects.getByRole('button', { name: '仅看置顶', exact: true }).click()
-  await expect(projects.getByRole('option')).toHaveCount(1)
+  // The aggregate scope is also an option, but is not a second project.
+  await expect(projects.getByRole('option', { name: '全部项目，共 1 项任务', exact: true })).toBeVisible()
+  await expect(projects.locator('[role="option"][data-project-path]')).toHaveCount(1)
+  await expect(option(alpha)).toBeVisible()
+  await expect(option(beta)).toHaveCount(0)
   await option(alpha).click({ button: 'right' }); await action('取消置顶项目').click()
   await expect(sideGroup().locator('.work-sidebar__project-pin')).toHaveCount(0)
   await projects.getByRole('button', { name: '全部项目', exact: true }).click()

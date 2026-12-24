@@ -31,12 +31,12 @@ export type NavigationGroup = 'work' | 'capabilities' | 'system'
 export const NAVIGATION: Array<{ id: Page; label: string; icon: IconName; group: NavigationGroup }> = [
   { id: 'home', label: '工作台', icon: 'dashboard', group: 'work' },
   { id: 'projects', label: '项目', icon: 'folder-outline', group: 'work' },
+  // capabilities 与 system 组不再常驻主导航，统一与“设置”收纳在侧栏底部「更多」上滑卡片中。
   { id: 'agents', label: 'Agent', icon: 'account-outline', group: 'capabilities' },
   { id: 'skills', label: 'Skill', icon: 'book-open', group: 'capabilities' },
   { id: 'mcp', label: 'MCP', icon: 'plug', group: 'capabilities' },
   { id: 'plugins', label: '插件', icon: 'puzzle', group: 'capabilities' },
   { id: 'automations', label: '自动化', icon: 'clock-outline', group: 'capabilities' },
-  // system 组不进主导航列表，由侧栏底部（设置旁）固定渲染；引擎监控用芯片图形呼应“引擎”本体。
   { id: 'monitor', label: '引擎监控', icon: 'engine', group: 'system' }
 ]
 

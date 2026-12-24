@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import http, { type Server } from 'node:http'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { MessageChannel as NodeMessageChannel } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,6 +15,9 @@ vi.mock('electron', () => ({
 }))
 
 import { IPC, type StreamEvent } from '../../shared/ipc'
+import * as nativeDiagnostics from '../native-diagnostics'
+import { EngineStreamBridge } from '../utility/engine-stream-bridge'
+import { SubagentAggregator } from '../utility/subagent-aggregator'
 import {
   attachBackgroundUtilityRuntime,
   type UtilityParentPort,
@@ -80,9 +82,11 @@ class FakeParentPort extends EventEmitter implements UtilityParentPort {
 class FakeUtilityChild extends EventEmitter implements UtilityProcessLike {
   readonly posted: Array<{ message: MainToUtilityMessage; ports: unknown[] }> = []
   killed = false
+  autoExit = true
 
   postMessage(message: MainToUtilityMessage, transfer?: unknown[]): void {
     this.posted.push({ message, ports: transfer ?? [] })
+    if (message.type === 'shutdown' && this.autoExit) this.emitExit(0)
   }
 
   kill(): boolean {
@@ -145,6 +149,17 @@ function toStringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 
 const cleanupFns: Array<() => Promise<void> | void> = []
 
+function utilityFixture(label: string): string {
+  const base = resolve('.e2e-tmp', 'utility-process-bridge')
+  mkdirSync(base, { recursive: true })
+  const dir = mkdtempSync(join(base, label + '-'))
+  cleanupFns.push(() => {
+    if (dirname(dir) !== base) throw new Error('Invalid utility fixture directory')
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return dir
+}
+
 afterEach(async () => {
   while (cleanupFns.length > 0) {
     const fn = cleanupFns.pop()!
@@ -196,7 +211,7 @@ describe('background-utility protocol: EngineStreamBridge', () => {
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify({ prompt: 'hello' }),
       flowControl: 'ack',
-      mode: 'local'
+      mode: 'embedded'
     })
 
     // Wait for first frame on renderer MessagePort; second frame must stay paused until acked.
@@ -255,7 +270,7 @@ describe('background-utility protocol: EngineStreamBridge', () => {
         receivedOnRendererPort.some((m) =>
           m.type === 'stream-event'
             ? m.event.type === 'done'
-            : m.events.some((e) => e.type === 'done')
+            : m.type === 'stream-batch' && m.events.some((e) => e.type === 'done')
         )
       ).toBe(true)
     })
@@ -288,7 +303,7 @@ describe('background-utility protocol: EngineStreamBridge', () => {
     const events: StreamEvent[] = []
     channel.port1.on('message', (msg: UtilityPortToRendererMessage) => {
       if (msg.type === 'stream-batch') events.push(...msg.events)
-      else events.push(msg.event)
+      else if (msg.type === 'stream-event') events.push(msg.event)
     })
 
     parentPort.sendFromMain({ type: 'attach-client', clientId: 22 }, [channel.port2])
@@ -301,7 +316,7 @@ describe('background-utility protocol: EngineStreamBridge', () => {
       method: 'POST',
       headers: { Accept: 'text/event-stream' },
       body: '{}',
-      mode: 'local'
+      mode: 'embedded'
     })
 
     await vi.waitFor(() => {
@@ -347,7 +362,7 @@ describe('background-utility protocol: EngineStreamBridge', () => {
     channel.port1.on('message', (msg: UtilityPortToRendererMessage) => {
       portMessages.push(msg)
       if (msg.type === 'stream-batch') flattened.push(...msg.events)
-      else flattened.push(msg.event)
+      else if (msg.type === 'stream-event') flattened.push(msg.event)
     })
 
     parentPort.sendFromMain({ type: 'attach-client', clientId: 33 }, [channel.port2])
@@ -360,7 +375,7 @@ describe('background-utility protocol: EngineStreamBridge', () => {
       method: 'POST',
       headers: { Accept: 'text/event-stream' },
       body: '{}',
-      mode: 'local'
+      mode: 'embedded'
     })
 
     const endMsg = await parentPort.waitForMainMessage('stream-end', (m) => m.routeId === 'route-batch')
@@ -426,7 +441,7 @@ describe('background-utility protocol: EngineStreamBridge', () => {
       method: 'POST',
       headers: { Accept: 'text/event-stream' },
       body: '{}',
-      mode: 'local'
+      mode: 'embedded'
     })
 
     await vi.waitFor(() => {
@@ -440,12 +455,160 @@ describe('background-utility protocol: EngineStreamBridge', () => {
     parentPort.sendFromMain({ type: 'stream-abort', routeId: 'route-max-batch' })
     await parentPort.waitForMainMessage('stream-end', (m) => m.routeId === 'route-max-batch')
   })
+
+  it('isolates synchronous and async onStreamEvent failures without interrupting SSE delivery', async () => {
+    const { server, baseUrl } = await startServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache'
+      })
+      res.write('event: delta\ndata: {"chunk":"first"}\n\n')
+      res.write('event: delta\ndata: {"chunk":"second"}\n\n')
+      res.write('event: done\ndata: [DONE]\n\n')
+      res.end()
+    })
+    cleanupFns.push(() => new Promise<void>((resolve) => server.close(() => resolve())))
+
+    const reported: Array<{ message: string; eventType: StreamEvent['type'] }> = []
+    const mainMessages: UtilityToMainMessage[] = []
+    const bridge = new EngineStreamBridge({
+      postToMain: (msg) => mainMessages.push(msg),
+      batchWindowMs: 0,
+      onStreamEvent: (_clientId, event) => {
+        if (event.type === 'payload') {
+          const chunk = (event.payload as { chunk?: string }).chunk
+          if (chunk === 'first') throw new Error('sync observer boom')
+          if (chunk === 'second') return Promise.reject(new Error('async observer boom'))
+        }
+        return undefined
+      },
+      onStreamEventError: (error, context) => {
+        reported.push({
+          message: error instanceof Error ? error.message : String(error),
+          eventType: context.eventType
+        })
+        throw new Error('diagnostic hook boom')
+      }
+    })
+
+    const channel = new NodeMessageChannel()
+    cleanupFns.push(() => {
+      bridge.abortAll()
+      channel.port1.close()
+      channel.port2.close()
+    })
+
+    const events: StreamEvent[] = []
+    channel.port1.on('message', (msg: UtilityPortToRendererMessage) => {
+      if (msg.type === 'stream-event') events.push(msg.event)
+      if (msg.type === 'stream-batch') events.push(...msg.events)
+    })
+
+    bridge.attachClient(55, channel.port2)
+    bridge.startStream({
+      type: 'stream-start',
+      routeId: 'route-observer-error',
+      streamId: 'chat-observer-error',
+      clientId: 55,
+      url: `${baseUrl}/api/v1/chat`,
+      method: 'POST',
+      headers: { Accept: 'text/event-stream' },
+      body: '{}',
+      mode: 'embedded'
+    })
+
+    await vi.waitFor(() => {
+      expect(mainMessages.some((m) => m.type === 'stream-end' && m.routeId === 'route-observer-error')).toBe(true)
+      expect(reported).toHaveLength(2)
+    })
+
+    expect(events.filter((e) => e.type === 'error')).toHaveLength(0)
+    expect(events.filter((e) => e.type === 'payload').map((e) => e.payload)).toEqual([
+      { chunk: 'first' },
+      { chunk: 'second' }
+    ])
+    expect(events.at(-1)?.type).toBe('done')
+    expect(reported).toEqual([
+      { message: 'sync observer boom', eventType: 'payload' },
+      { message: 'async observer boom', eventType: 'payload' }
+    ])
+  })
+
+  it('isolates SubagentAggregator.ingestStreamEvent throws inside attachBackgroundUtilityRuntime', async () => {
+    const { server, baseUrl } = await startServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache'
+      })
+      res.write('event: delta\ndata: {"chunk":"alive-1"}\n\n')
+      res.write('event: delta\ndata: {"chunk":"alive-2"}\n\n')
+      res.write('event: done\ndata: [DONE]\n\n')
+      res.end()
+    })
+    cleanupFns.push(() => new Promise<void>((resolve) => server.close(() => resolve())))
+
+    const spy = vi.spyOn(SubagentAggregator.prototype, 'ingestStreamEvent').mockImplementation(() => {
+      throw new Error('aggregator crash')
+    })
+    cleanupFns.push(() => spy.mockRestore())
+
+    const observerErrors: Array<{ clientId: number; eventType: string; message: string }> = []
+    const parentPort = new FakeParentPort()
+    const runtime = attachBackgroundUtilityRuntime(parentPort, {
+      batchWindowMs: 0,
+      onStreamObserverError: (error, context) => {
+        observerErrors.push({
+          clientId: context.clientId,
+          eventType: context.eventType,
+          message: error instanceof Error ? error.message : String(error)
+        })
+      }
+    })
+    cleanupFns.push(() => runtime.dispose())
+
+    const channel = new NodeMessageChannel()
+    cleanupFns.push(() => {
+      channel.port1.close()
+      channel.port2.close()
+    })
+
+    const events: StreamEvent[] = []
+    channel.port1.on('message', (msg: UtilityPortToRendererMessage) => {
+      if (msg.type === 'stream-event') events.push(msg.event)
+      if (msg.type === 'stream-batch') events.push(...msg.events)
+    })
+
+    parentPort.sendFromMain({ type: 'attach-client', clientId: 66 }, [channel.port2])
+    parentPort.sendFromMain({
+      type: 'stream-start',
+      routeId: 'route-runtime-isolate',
+      streamId: 'chat-runtime-isolate',
+      clientId: 66,
+      url: `${baseUrl}/api/v1/chat`,
+      method: 'POST',
+      headers: { Accept: 'text/event-stream' },
+      body: '{}',
+      mode: 'embedded'
+    })
+
+    await parentPort.waitForMainMessage('stream-end', (m) => m.routeId === 'route-runtime-isolate')
+    await vi.waitFor(() => {
+      expect(events.some((e) => e.type === 'done')).toBe(true)
+    })
+
+    expect(events.filter((e) => e.type === 'error')).toHaveLength(0)
+    expect(events.filter((e) => e.type === 'payload').map((e) => e.payload)).toEqual([
+      { chunk: 'alive-1' },
+      { chunk: 'alive-2' }
+    ])
+    expect(observerErrors.length).toBeGreaterThanOrEqual(3)
+    expect(observerErrors.every((e) => e.clientId === 66 && e.message === 'aggregator crash')).toBe(true)
+  })
 })
 
 describe('background-utility protocol: WorkspaceSearchRunner', () => {
   it('executes workspace search and replace preview over the utility channel', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'aether-utility-search-'))
-    cleanupFns.push(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = utilityFixture('search')
 
     mkdirSync(join(dir, 'src'), { recursive: true })
     mkdirSync(join(dir, 'ignored_dir'), { recursive: true })
@@ -537,8 +700,7 @@ describe('BackgroundUtilitySupervisor: security, crash backoff, port rebind & fa
     expect(packagedPath).toContain('app.asar.unpacked')
     expect(packagedPath).toContain('background-utility.cjs')
 
-    const dir = mkdtempSync(join(tmpdir(), 'aether-utility-verify-'))
-    cleanupFns.push(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = utilityFixture('verify')
     const scriptPath = join(dir, 'background-utility.cjs')
     writeFileSync(scriptPath, 'console.log("ok")\n', 'utf8')
     const validSha = createHash('sha256').update('console.log("ok")\n', 'utf8').digest('hex')
@@ -565,8 +727,7 @@ describe('BackgroundUtilitySupervisor: security, crash backoff, port rebind & fa
   it('restarts with exponential backoff, rebinds WebContents ports, cleans up in-flight streams, and enters cooldown after >3 crashes in 60s', () => {
     vi.useFakeTimers()
 
-    const dir = mkdtempSync(join(tmpdir(), 'aether-utility-sup-'))
-    cleanupFns.push(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = utilityFixture('sup')
     const scriptPath = join(dir, 'background-utility.cjs')
     const content = '/* fake bundle */\n'
     writeFileSync(scriptPath, content, 'utf8')
@@ -617,7 +778,7 @@ describe('BackgroundUtilitySupervisor: security, crash backoff, port rebind & fa
         method: 'POST',
         headers: {},
         body: '{}',
-        mode: 'local'
+        mode: 'embedded'
       },
       {
         onEnd: vi.fn(),
@@ -687,9 +848,61 @@ describe('BackgroundUtilitySupervisor: security, crash backoff, port rebind & fa
     expect(spawnedChildren).toHaveLength(5)
   })
 
+  function pendingShutdown() {
+    const dir = utilityFixture('shutdown')
+    const content = '/* isolated shutdown fixture */'
+    writeFileSync(join(dir, 'background-utility.cjs'), content)
+    const child = new FakeUtilityChild()
+    child.autoExit = false
+    const supervisor = new BackgroundUtilitySupervisor({
+      descriptor: { relativePath: 'background-utility.cjs', sha256: createHash('sha256').update(content).digest('hex') },
+      baseDir: dir, isPackaged: () => false, fork: () => child
+    })
+    expect(supervisor.ensureStarted()).toBe(child)
+    return { child, supervisor }
+  }
+
+  it('waits for the utility to flush session edits before exiting, without killing it', async () => {
+    const { child, supervisor } = pendingShutdown()
+    const closing = supervisor.dispose()
+    expect(child.posted.at(-1)?.message.type).toBe('shutdown')
+    expect(child.killed).toBe(false)
+    expect(supervisor.dispose()).toBe(closing)
+    expect(supervisor.ensureStarted()).toBeNull()
+    const done = vi.fn()
+    void closing.then(done)
+    await Promise.resolve()
+    expect(done).not.toHaveBeenCalled()
+    child.emitExit(0)
+    await closing
+    expect(done).toHaveBeenCalledOnce()
+    expect(child.killed).toBe(false)
+  })
+
+  it('rejects failed shutdown delivery or an abnormal exit rather than reporting a clean save', async () => {
+    const delivery = pendingShutdown()
+    vi.spyOn(delivery.child, 'postMessage').mockImplementationOnce(() => { throw new Error('channel closed') })
+    await expect(delivery.supervisor.dispose()).rejects.toThrow('channel closed')
+    expect(delivery.child.killed).toBe(true)
+    const crashed = pendingShutdown()
+    const closing = crashed.supervisor.dispose()
+    crashed.child.emitExit(1)
+    await expect(closing).rejects.toThrow('exited during shutdown: 1')
+    expect(crashed.child.killed).toBe(false)
+  })
+
+  it('bounds shutdown if the utility cannot acknowledge its final write', async () => {
+    vi.useFakeTimers()
+    const { child, supervisor } = pendingShutdown()
+    const failed = expect(supervisor.dispose()).rejects.toThrow(/timed out/)
+    await vi.advanceTimersByTimeAsync(3000)
+    await failed
+    expect(child.killed).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('tracks utility stream bridge runtime stats across direct batches, port fallbacks, and main fallbacks', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'aether-utility-stats-'))
-    cleanupFns.push(() => rmSync(dir, { recursive: true, force: true }))
+    const dir = utilityFixture('stats')
     const scriptPath = join(dir, 'background-utility.cjs')
     const content = 'module.exports = {}\n'
     writeFileSync(scriptPath, content, 'utf8')
@@ -699,8 +912,7 @@ describe('BackgroundUtilitySupervisor: security, crash backoff, port rebind & fa
     const supervisor = new BackgroundUtilitySupervisor({
       descriptor: {
         relativePath: 'background-utility.cjs',
-        sha256: validSha,
-        byteLength: Buffer.byteLength(content, 'utf8')
+        sha256: validSha
       },
       baseDir: dir,
       isPackaged: () => false,
@@ -726,7 +938,7 @@ describe('BackgroundUtilitySupervisor: security, crash backoff, port rebind & fa
           method: 'POST',
           headers: {},
           body: '{}',
-          mode: 'local'
+          mode: 'embedded'
         },
         { onEnd, onFallbackEvent: onFallback, onCrash: vi.fn() }
       )
@@ -776,5 +988,165 @@ describe('BackgroundUtilitySupervisor: security, crash backoff, port rebind & fa
       batchMessages: 3,
       portFallbackEvents: 1
     })
+  })
+
+  it('records native diagnostics for 40902, premature EOF, and SSE snapshot-required stream endings', async () => {
+    const requestId = '11111111-2222-3333-4444-555555555555'
+    const { server, baseUrl } = await startServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      if (url.pathname === '/chat/stream-40902') {
+        res.writeHead(409, { 'Content-Type': 'application/json', 'x-request-id': requestId })
+        res.end(JSON.stringify({ code: 40902, message: 'snapshot_required' }))
+        return
+      }
+      if (url.pathname === '/chat/stream-eof') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' })
+        res.write('event: delta\ndata: {"chunk":"partial"}\n\n')
+        res.end()
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' })
+      res.write('data: {"code":"snapshot_required"}\n\n')
+      res.end()
+    })
+    cleanupFns.push(() => new Promise<void>((resolve) => server.close(() => resolve())))
+
+    const mainMessages: UtilityToMainMessage[] = []
+    const bridge = new EngineStreamBridge({
+      postToMain: (msg) => mainMessages.push(msg),
+      batchWindowMs: 0
+    })
+    const channel = new NodeMessageChannel()
+    cleanupFns.push(() => {
+      bridge.abortAll()
+      channel.port1.close()
+      channel.port2.close()
+    })
+    bridge.attachClient(77, channel.port2)
+
+    const cases = [
+      { routeId: 'r-40902', path: '/chat/stream-40902?sessionId=secret-session' },
+      { routeId: 'r-eof', path: '/chat/stream-eof?sessionId=secret-session' },
+      { routeId: 'r-sse-snap', path: '/chat/stream-snap?sessionId=secret-session' }
+    ]
+    for (const item of cases) {
+      bridge.startStream({
+        type: 'stream-start',
+        routeId: item.routeId,
+        streamId: `s-${item.routeId}`,
+        clientId: 77,
+        url: `${baseUrl}${item.path}`,
+        method: 'GET',
+        headers: { Accept: 'text/event-stream' },
+        mode: 'embedded'
+      })
+    }
+
+    await vi.waitFor(() => {
+      expect(mainMessages.filter((m) => m.type === 'stream-end')).toHaveLength(3)
+    })
+
+    const ends = mainMessages.filter((m) => m.type === 'stream-end')
+    expect(ends.find((m) => m.routeId === 'r-40902')?.diagnostic).toMatchObject({
+      mode: 'embedded',
+      method: 'GET',
+      path: '/chat/stream-40902',
+      outcome: 'snapshot-required-http',
+      status: 409,
+      code: 40902,
+      reason: 'retention-gap',
+      requestId,
+      eventCount: 0
+    })
+    expect(ends.find((m) => m.routeId === 'r-eof')?.diagnostic).toMatchObject({
+      mode: 'embedded',
+      method: 'GET',
+      path: '/chat/stream-eof',
+      outcome: 'premature-eof',
+      eventCount: 1
+    })
+    expect(ends.find((m) => m.routeId === 'r-sse-snap')?.diagnostic).toMatchObject({
+      mode: 'embedded',
+      method: 'GET',
+      path: '/chat/stream-snap',
+      outcome: 'snapshot-required-sse',
+      reason: 'retention-gap',
+      eventCount: 0
+    })
+
+    const diagSpy = vi.spyOn(nativeDiagnostics, 'recordNativeDiagnostic').mockImplementation(() => undefined)
+    cleanupFns.push(() => diagSpy.mockRestore())
+
+    const dir = utilityFixture('diag')
+    const scriptPath = join(dir, 'background-utility.cjs')
+    const content = 'module.exports = {}\n'
+    writeFileSync(scriptPath, content, 'utf8')
+    const validSha = createHash('sha256').update(content).digest('hex')
+
+    const child = new FakeUtilityChild()
+    const supervisor = new BackgroundUtilitySupervisor({
+      descriptor: {
+        relativePath: 'background-utility.cjs',
+        sha256: validSha
+      },
+      baseDir: dir,
+      fork: () => child,
+      createMessageChannel: () =>
+        ({
+          port1: { id: 'p1' },
+          port2: { id: 'p2' }
+        }) as unknown as UtilityMessageChannelLike,
+      isPackaged: () => false,
+      baseRestartDelayMs: 60_000,
+      logger: { warn: vi.fn(), error: vi.fn() }
+    })
+    cleanupFns.push(() => supervisor.dispose())
+
+    const wc = new FakeWebContents(10)
+    expect(
+      supervisor.startStream(
+        wc,
+        {
+          routeId: 'r-diag-sup',
+          streamId: 's-diag-sup',
+          url: 'http://127.0.0.1:9999/chat/stream',
+          method: 'GET',
+          headers: {},
+          mode: 'embedded'
+        },
+        { onEnd: vi.fn(), onFallbackEvent: vi.fn(), onCrash: vi.fn() }
+      )
+    ).toBe(true)
+
+    for (const end of ends) {
+      child.emitFromUtility({ ...end, routeId: 'r-unknown-after-end' })
+    }
+    child.emitExit(137)
+
+    const events = diagSpy.mock.calls.map(([event, details]) => ({ event, details }))
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event: 'engine-stream-snapshot-required',
+          details: expect.objectContaining({ source: 'http', status: 409, code: 40902, requestId })
+        }),
+        expect.objectContaining({
+          event: 'engine-stream-premature-eof',
+          details: expect.objectContaining({ path: '/chat/stream-eof', eventCount: 1 })
+        }),
+        expect.objectContaining({
+          event: 'engine-stream-snapshot-required',
+          details: expect.objectContaining({ source: 'sse', path: '/chat/stream-snap' })
+        }),
+        expect.objectContaining({
+          event: 'background-utility-exit',
+          details: expect.objectContaining({ code: 137, activeStreams: 1 })
+        }),
+        expect.objectContaining({
+          event: 'background-utility-restart-scheduled',
+          details: expect.objectContaining({ crashCount: 1, lastCode: 137 })
+        })
+      ])
+    )
   })
 })

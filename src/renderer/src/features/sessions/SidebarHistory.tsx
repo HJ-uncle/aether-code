@@ -321,6 +321,34 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     }))
   ]
 
+  const historyMenuItems = (): ContextMenuItem[] => [
+    {
+      id: 'peer-mesh',
+      label: '设备协同…',
+      title: '局域网与物联网设备协同（发现、配对、会话同步与调度）',
+      icon: <Icon name="globe" size={14} />,
+      disabled: !ready,
+      onSelect: () => requestPeerMeshDrawer()
+    },
+    {
+      id: 'import-session',
+      label: '导入会话…',
+      title: '导入会话包（.aether-session）',
+      icon: <Icon name="download" size={14} />,
+      disabled: !ready,
+      onSelect: () => requestSessionImportDialog()
+    },
+    {
+      id: 'sort',
+      label: '会话排序',
+      hint: `${sortFields[sort.field]} · ${sort.direction === 'desc' ? '降序' : '升序'}`,
+      icon: <Icon name="sort" size={14} />,
+      separatorBefore: true,
+      children: sortItems(),
+      onSelect: () => undefined
+    }
+  ]
+
   return <section className="work-sidebar__history" aria-label="会话历史">
     <div className="work-sidebar__history-toolbar">
     <div className="work-sidebar__history-tabs" role="tablist" aria-label="任务列表">
@@ -336,26 +364,14 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
           tabs.current[next]?.focus()
         }}>{value === 'recent' ? '最近' : value === 'projects' ? '项目' : '归档'}</button>)}
     </div>
-    <div className="work-sidebar__history-actions" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-      <button type="button" className="work-sidebar__history-sort" aria-label="设备协同"
-        title="局域网与物联网设备协同（发现、配对、会话同步）" disabled={!ready}
-        onClick={() => requestPeerMeshDrawer()}>
-        <Icon name="globe" size={15} />
-      </button>
-      <button type="button" className="work-sidebar__history-sort" aria-label="导入会话"
-        title="导入会话包（.aether-session）" disabled={!ready}
-        onClick={() => requestSessionImportDialog()}>
-        <Icon name="download" size={15} />
-      </button>
-      <button type="button" className="work-sidebar__history-sort" aria-label="会话排序" aria-haspopup="menu"
-        aria-expanded={!!sortMenu} title={`会话排序：${sortFields[sort.field]} · ${sortDirections[sort.direction]}`}
-        onClick={event => {
-          const anchor = event.currentTarget
-          const { right, bottom } = anchor.getBoundingClientRect()
-          setSortMenu(sortMenu ? null : { anchor, x: right - 168, y: bottom + 4 })
-        }}><Icon name="sort" size={15} /></button>
-    </div>
-    {sortMenu && <ContextMenu {...sortMenu} ariaLabel="会话排序" items={sortItems()}
+    <button type="button" className="work-sidebar__history-sort" aria-label="会话更多操作" aria-haspopup="menu"
+      aria-expanded={!!sortMenu} title="会话更多操作（设备协同、导入会话、排序）"
+      onClick={event => {
+        const anchor = event.currentTarget
+        const { right, bottom } = anchor.getBoundingClientRect()
+        setSortMenu(sortMenu ? null : { anchor, x: right - 208, y: bottom + 4 })
+      }}><Icon name="dots-horizontal" size={15} /></button>
+    {sortMenu && <ContextMenu {...sortMenu} ariaLabel="会话更多操作" items={historyMenuItems()}
       onDismiss={() => sortMenu.anchor.focus()} onClose={() => setSortMenu(null)} />}
     </div>
     <div key={scope} id={panelId} ref={scrollRef} className="work-sidebar__recent" role="tabpanel"

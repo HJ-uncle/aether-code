@@ -371,10 +371,20 @@ async function settleLayout(): Promise<void> {
     throw new Error('Home layout did not settle after finite transitions')
   })
 }
+async function openSidebarMoreCard(sidebar: Locator): Promise<Locator> {
+  const card = sidebar.getByRole('region', { name: '更多功能', exact: true })
+  if (!(await card.isVisible())) {
+    await sidebar.getByRole('button', { name: '更多', exact: true }).click()
+    await expect(card).toBeVisible()
+  }
+  return card
+}
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
   // A dismissed dialog can remain mounted during its exit animation.
   await expect(page.getByRole('dialog', { name: '设置', exact: true })).toBeHidden()
-  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
+  const sidebar = page.getByRole('complementary', { name: '应用导航', exact: true })
+  const moreCard = await openSidebarMoreCard(sidebar)
+  await moreCard.getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await expect(settings).toBeVisible()
   await settings.getByRole('tab', { name: '外观', exact: true }).click()
@@ -567,29 +577,41 @@ test.describe.serial('Work 首页', () => {
 
   test('Work 图标：导航语义、跨门户一致性与浅深主题', async ({}, info) => {
     const sidebar = page.getByRole('complementary', { name: '应用导航', exact: true })
-    const navigation = [
-      ['工作台', 'dashboard'], ['项目', 'folder-outline'], ['Agent', 'account-outline'],
-      ['Skill', 'book-open'], ['MCP', 'plug'], ['插件', 'puzzle'], ['自动化', 'clock-outline'],
+    const primaryNavigation = [
+      ['工作台', 'dashboard'], ['项目', 'folder-outline'],
     ]
-    await expect(sidebar.locator('.work-navigation > button')).toHaveCount(navigation.length)
-    // 引擎监控固定在侧栏底部（设置上方），不再占主导航列表；图标用芯片 engine。
-    const monitorGlyph = sidebar.locator('.work-sidebar__bottom').getByTitle('引擎监控', { exact: true }).locator('svg[data-icon]')
-    await expect(monitorGlyph).toHaveAttribute('data-icon', 'engine')
-    await expect(monitorGlyph).toHaveAttribute('width', '18'); await expect(monitorGlyph).toHaveAttribute('height', '18')
-    for (const [label, icon] of navigation) {
-      const glyph = sidebar.getByTitle(label, { exact: true }).locator('svg[data-icon]')
+    const moreNavigation = [
+      ['Agent', 'account-outline'], ['Skill', 'book-open'], ['MCP', 'plug'],
+      ['插件', 'puzzle'], ['自动化', 'clock-outline'], ['引擎监控', 'engine'], ['设置', 'settings'],
+    ]
+    await expect(sidebar.locator('.work-navigation > button')).toHaveCount(primaryNavigation.length)
+    for (const [label, icon] of primaryNavigation) {
+      const glyph = sidebar.locator('.work-navigation').getByTitle(label, { exact: true }).locator('svg[data-icon]')
       await expect(glyph).toHaveAttribute('data-icon', icon)
       await expect(glyph).toHaveAttribute('width', '18'); await expect(glyph).toHaveAttribute('height', '18')
     }
+    // 7 项能力与系统入口收纳在底部「更多」上滑卡片中。
+    const moreTrigger = sidebar.locator('.work-sidebar__bottom').getByRole('button', { name: '更多', exact: true })
+    const moreGlyph = moreTrigger.locator('svg[data-icon="panels"]')
+    await expect(moreGlyph).toHaveAttribute('width', '18'); await expect(moreGlyph).toHaveAttribute('height', '18')
     await expect(sidebar.getByRole('button', { name: '新任务', exact: true }).locator('svg[data-icon="plus"]')).toHaveAttribute('width', '16')
     for (const appearance of ['light', 'dark'] as const) {
       await setAppearance(appearance)
-      await expectOutlineIcons(sidebar, 9)
+      await expectOutlineIcons(sidebar, 5)
       await expectOutlineIcons(home(), 6)
+      const moreCard = await openSidebarMoreCard(sidebar)
+      for (const [label, icon] of moreNavigation) {
+        const glyph = moreCard.getByRole('button', { name: label, exact: true }).locator('svg[data-icon]')
+        await expect(glyph).toHaveAttribute('data-icon', icon)
+        await expect(glyph).toHaveAttribute('width', '16'); await expect(glyph).toHaveAttribute('height', '16')
+      }
+      await expectOutlineIcons(moreCard, 7)
+      await settleLayout()
       const screenshot = info.outputPath(`work-icons-navigation-${appearance}.png`)
       await sidebar.screenshot({ path: screenshot, animations: 'disabled' })
       await info.attach(`work-icons-navigation-${appearance}`, { path: screenshot, contentType: 'image/png' })
       await page.screenshot({ path: info.outputPath(`work-icons-surface-${appearance}.png`), animations: 'disabled' })
+      await page.keyboard.press('Escape'); await expect(moreCard).toHaveCount(0)
       await home().locator('.work-composer-workspace__trigger').click()
       const picker = page.getByRole('dialog', { name: '选择工作区', exact: true })
       await expect(picker).toBeVisible(); await settleLayout()
@@ -598,7 +620,9 @@ test.describe.serial('Work 首页', () => {
       const portalScreenshot = info.outputPath(`work-icons-portal-${appearance}.png`)
       await picker.screenshot({ path: portalScreenshot, animations: 'disabled' })
       await page.keyboard.press('Escape'); await expect(picker).toHaveCount(0)
-      await sidebar.getByRole('button', { name: '设置', exact: true }).click()
+      const reopenedCard = await openSidebarMoreCard(sidebar)
+      await reopenedCard.getByRole('button', { name: '设置', exact: true }).click()
+      await expect(reopenedCard).toHaveCount(0)
       const settings = page.getByRole('dialog', { name: '设置', exact: true })
       await expect(settings).toBeVisible(); await settleLayout()
       expect(await settings.evaluate(element => element.closest('.work-view') === null)).toBe(true)
@@ -608,7 +632,7 @@ test.describe.serial('Work 首页', () => {
       await settleLayout()
     }
     await setAppearance('light')
-    await expect(home()).toBeVisible(); await expectOutlineIcons(sidebar, 9)
+    await expect(home()).toBeVisible(); await expectOutlineIcons(sidebar, 5)
   })
 
   test('Work 图标：全目录路径边界与浅深色图谱', async ({}, info) => {
@@ -745,9 +769,11 @@ test.describe.serial('Work 首页', () => {
       await home().getByRole('button', { name: '开始任务', exact: true }).click()
       const stop = conversation().getByRole('button', { name: '停止任务', exact: true })
       await expect(stop).toBeVisible()
+      await expect(conversationComposer()).toBeEmpty()
       expect(chats).toHaveLength(0)
       await stop.click()
       await expect.poll(async () => (await savedTask())?.status).toBe('stopped')
+      await expect(conversationComposer()).toHaveText('首次启动期间停止')
       history.release()
       await expect(conversation().getByRole('textbox', { name: '继续对话', exact: true })).toBeVisible()
       await expect.poll(() => chats.length).toBe(0)

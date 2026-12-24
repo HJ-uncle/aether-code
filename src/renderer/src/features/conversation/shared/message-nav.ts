@@ -56,6 +56,16 @@ export function messageNavPanelLayout(anchor: MessageNavBounds, bounds: MessageN
   return { left, top, width, height, originY: Math.max(0, Math.min(height, centre - top)) }
 }
 
+// The rail is at most 20 rows high. Keep ten extra rows on each side so a
+// pointer drag or key repeat can advance without rebuilding the whole catalog.
+export const NAV_WAVE_HEIGHT = 24
+export function navWaveWindow(count: number, scrollTop: number) {
+  const size = Math.min(count, 40)
+  const start = Math.max(0, Math.min(count - size, Math.floor(scrollTop / NAV_WAVE_HEIGHT) - 10))
+  const end = start + size
+  return { start, end, before: start * NAV_WAVE_HEIGHT, after: (count - end) * NAV_WAVE_HEIGHT }
+}
+
 /** Map a vertical pointer coordinate inside the scrollable wave list to a clamped turn index. */
 export function resolveScrubNavIndex(
   clientY: number,

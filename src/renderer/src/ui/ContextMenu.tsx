@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useMotionDismiss, useMotionPresence, useMotionValue } from './MotionPresence'
 import { MOTION_ENTER_MS } from './motion'
 import { OverlayScope, useOverlay } from './overlay'
+import { Icon } from './icons'
 
 export interface ContextMenuItem {
   id: string
@@ -18,7 +19,7 @@ export interface ContextMenuItem {
   /** 危险操作（删除等）用警示色 */
   danger?: boolean
   disabled?: boolean
-  /** Active state for compact swatch menus. */
+  /** Active state for checked menu items and compact swatch menus. */
   checked?: boolean
   /** Visual/semantic grouping without adding a keyboard stop. */
   separatorBefore?: boolean
@@ -220,6 +221,7 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
     else target?.querySelector<HTMLElement>('button:not(:disabled), [href], [tabindex="0"]')?.focus({ preventScroll: true })
   }
 
+  const reserveIcon = items.some((item) => Boolean(item.icon || (!item.swatch && item.checked)))
   const content = (
     <div
       className={['context-menu', className].filter(Boolean).join(' ')}
@@ -277,9 +279,16 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
               openSubmenu(item, event.currentTarget, true)
             }
           >
-            {item.icon ? <span className="context-menu__icon" aria-hidden="true">{item.icon}</span> : null}
-            <span className={item.icon ? 'context-menu__icon-label' : undefined}>{item.label}</span>
-            <span className="context-menu__submenu-arrow" aria-hidden="true">›</span>
+            {reserveIcon ? <span className="context-menu__icon" aria-hidden="true">{item.icon || (!item.swatch && item.checked ? <Icon name="check" size={14} /> : null)}</span> : null}
+            <span className={reserveIcon ? 'context-menu__icon-label' : undefined}>{item.label}</span>
+            {item.hint ? (
+              <span className="context-menu__submenu-meta">
+                <span className="context-menu__hint">{item.hint}</span>
+                <span className="context-menu__submenu-arrow" aria-hidden="true">›</span>
+              </span>
+            ) : (
+              <span className="context-menu__submenu-arrow" aria-hidden="true">›</span>
+            )}
           </button>
         ) : (
           <button
@@ -295,11 +304,11 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
               item.onSelect()
             }}
           >
-            {item.icon ? <span className="context-menu__icon" aria-hidden="true">{item.icon}</span> : null}
+            {reserveIcon ? <span className="context-menu__icon" aria-hidden="true">{item.icon || (!item.swatch && item.checked ? <Icon name="check" size={14} /> : null)}</span> : null}
             {item.swatch ? (
               <span className="context-menu__swatch" style={{ background: item.swatch }} />
             ) : null}
-            <span className={item.icon ? 'context-menu__icon-label' : undefined}>{item.label}</span>
+            <span className={reserveIcon ? 'context-menu__icon-label' : undefined}>{item.label}</span>
             {item.hint ? <span className="context-menu__hint">{item.hint}</span> : null}
           </button>
         )}
@@ -411,6 +420,8 @@ function SubmenuPanel({
     ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)')?.focus({ preventScroll: true })
   }, [focusFirst, pos, motionState, items])
 
+  const reserveIcon = layout !== 'swatches' && items.some((item) => Boolean(item.icon || (!item.swatch && item.checked)))
+
   return (
     <div
       ref={ref}
@@ -476,11 +487,11 @@ function SubmenuPanel({
             item.onSelect()
           }}
         >
-          {item.icon ? <span className="context-menu__icon" aria-hidden="true">{item.icon}</span> : null}
+          {reserveIcon ? <span className="context-menu__icon" aria-hidden="true">{item.icon || (!item.swatch && item.checked ? <Icon name="check" size={14} /> : null)}</span> : null}
           {item.swatch ? (
             <span className="context-menu__swatch" style={{ background: item.swatch }} />
           ) : null}
-          <span className={item.icon ? 'context-menu__icon-label' : undefined}>{item.label}</span>
+          <span className={reserveIcon ? 'context-menu__icon-label' : undefined}>{item.label}</span>
           {item.hint ? <span className="context-menu__hint">{item.hint}</span> : null}
         </button>
       </Fragment>)}

@@ -9,6 +9,7 @@ const rollbackMock = vi.fn(async () => ({
   restoredPreviousSession: true,
   restoredWorkspaceFiles: 1
 }))
+const deleteNextStepSessionMock = vi.fn(async () => undefined)
 const allowRootMock = vi.fn(async () => undefined)
 
 vi.mock('@renderer/core/engine/history-runtime-cache', () => ({
@@ -44,6 +45,7 @@ import {
   captureClientRollbackSnapshot,
   collectClientShellMetadata,
   formatBundleBytes,
+  invalidateRendererSessionCaches,
   rollbackImportedSessionInClient,
   SESSION_IMPORTED_EVENT
 } from '../sessions/session-portability'
@@ -57,6 +59,7 @@ describe('renderer session-portability client state roundtrip', () => {
     dispatchedEvents.length = 0
     rollbackMock.mockClear()
     allowRootMock.mockClear()
+    deleteNextStepSessionMock.mockClear()
 
     vi.stubGlobal('localStorage', {
       getItem: (k: string) => storageMap.get(k) ?? null,
@@ -77,7 +80,7 @@ describe('renderer session-portability client state roundtrip', () => {
           remove: async (key: string) => { canvasStore.delete(key) }
         },
         nextStepCache: {
-          deleteSession: async () => undefined
+          deleteSession: deleteNextStepSessionMock
         },
         sessionPortability: {
           rollbackImport: rollbackMock
@@ -176,5 +179,17 @@ describe('renderer session-portability client state roundtrip', () => {
     expect(afterRollback?.labelColor).toBe('blue')
     expect(afterRollback?.workspacePath).toBe('/local/old-repo')
     expect(canvasStore.get('aether.work.canvas.v1::sess-overwrite')).toContain('old-node')
+  })
+
+  it('normalizes next-step cache deleteSession scope across embedded and remote sources', () => {
+    invalidateRendererSessionCaches('', 'sess-embedded')
+    invalidateRendererSessionCaches(':account:acc-1', 'sess-acc')
+    invalidateRendererSessionCaches('remote:https://example.com:8443:account:acc-2', 'sess-remote')
+
+    expect(deleteNextStepSessionMock.mock.calls).toEqual([
+      ['embedded', 'sess-embedded'],
+      [':account:acc-1', 'sess-acc'],
+      ['remote:https://example.com:8443:account:acc-2', 'sess-remote']
+    ])
   })
 })

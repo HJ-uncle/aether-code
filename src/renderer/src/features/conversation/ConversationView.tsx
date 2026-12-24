@@ -408,6 +408,7 @@ export function Conversation({
     setFollowing(true)
   }, [])
   const scrollIntent = useSessionConversationScrollIntent(scrollRef, pauseFollowing, resumeFollowing, measureScrollPosition)
+  const atScrollbarStart = scrollIntent.scrollbar === 'top'
   const pauseReading = useCallback((): void => {
     scrollIntent.reset()
     pauseFollowing()
@@ -565,29 +566,6 @@ export function Conversation({
   const activePendingEntry = activePendingIndex >= 0 ? pendingEntries[activePendingIndex] : null
   const nextStepScope = nextStepScopeKey(controller.draftSource, task.id)
   const hasActiveQueuedTurns = activeQueueEntries(controller.nextTurnQueue.state).length > 0
-  const latestRecommendationMessageId = useMemo(() => {
-    if (!settings.showNextStepRecommendations || task.archived || controller.pending.length || controller.restartPending || hasActiveQueuedTurns) {
-      return null
-    }
-    const lastGroup = conversationGroups.at(-1)
-    if (!lastGroup || lastGroup.messages.at(-1)?.role !== 'assistant') return null
-    const finalMessage = lastGroup.messages.findLast(message => message.role === 'assistant')
-    if (!finalMessage || sessionMessageRunning(finalMessage) || finalMessage.status !== 'done' || finalMessage.error) return null
-    if (finalMessage.run && finalMessage.run.status !== 'succeeded') return null
-    if (finalMessage.run?.requestConfig?.modelKind === 'image' || finalMessage.run?.requestConfig?.directMedia) return null
-    return finalMessage.id
-  }, [settings.showNextStepRecommendations, task.archived, controller.pending.length, controller.restartPending, hasActiveQueuedTurns, conversationGroups])
-  const nextStepSnapshot = useNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
-  const sendRecommendation = useCallback((item: NextStepRecommendation): void => {
-    void controllerRef.current.sendFollowUpRecommendation(item.userMessage)
-  }, [])
-  const editRecommendation = useCallback((item: NextStepRecommendation): void => {
-    controllerRef.current.fillRecommendationDraft(item.userMessage)
-  }, [])
-  const retryRecommendation = useCallback((): void => {
-    if (!latestRecommendationMessageId) return
-    void retryNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
-  }, [nextStepScope, latestRecommendationMessageId])
   const recoverableMessageId = useMemo(() => {
     if (controller.streaming || controller.launching || controller.messageActionBusy || controller.pending.length || ['running', 'waiting'].includes(task.status)) return null
     const last = controller.messages.at(-1)
@@ -703,6 +681,30 @@ export function Conversation({
   const conversationCatalog = useMemo(() => sessionConversationCatalog(conversationGroups, displayTurns), [conversationGroups, displayTurns])
   const conversationCatalogRef = useRef(conversationCatalog)
   useLayoutEffect(() => { conversationCatalogRef.current = conversationCatalog }, [conversationCatalog])
+  // Match the actual rendered tail so recommendations never appear above a trailing row or gap.
+  const latestRecommendationMessageId = useMemo(() => {
+    if (!settings.showNextStepRecommendations || task.archived || controller.pending.length || controller.restartPending || hasActiveQueuedTurns) {
+      return null
+    }
+    const lastGroup = conversationCatalog.at(-1)?.group
+    if (!lastGroup || lastGroup.messages.at(-1)?.role !== 'assistant') return null
+    const finalMessage = lastGroup.messages.findLast(message => message.role === 'assistant')
+    if (!finalMessage || sessionMessageRunning(finalMessage) || finalMessage.status !== 'done' || finalMessage.error) return null
+    if (finalMessage.run && finalMessage.run.status !== 'succeeded') return null
+    if (finalMessage.run?.requestConfig?.modelKind === 'image' || finalMessage.run?.requestConfig?.directMedia) return null
+    return finalMessage.id
+  }, [settings.showNextStepRecommendations, task.archived, controller.pending.length, controller.restartPending, hasActiveQueuedTurns, conversationCatalog])
+  const nextStepSnapshot = useNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
+  const sendRecommendation = useCallback((item: NextStepRecommendation): void => {
+    void controllerRef.current.sendFollowUpRecommendation(item.userMessage)
+  }, [])
+  const editRecommendation = useCallback((item: NextStepRecommendation): void => {
+    controllerRef.current.fillRecommendationDraft(item.userMessage)
+  }, [])
+  const retryRecommendation = useCallback((): void => {
+    if (!latestRecommendationMessageId) return
+    void retryNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
+  }, [nextStepScope, latestRecommendationMessageId])
   const selectableGroups = conversationGroups
   const selectableGroupIds = useMemo(() => new Set(selectableGroups.map(group => group.id)), [selectableGroups])
   // Keep the user's all/except choice as older turns finish loading, without
@@ -972,10 +974,11 @@ export function Conversation({
     setSelectMode(false)
     setSelection({ all: false, ids: new Set() })
     setSelectionNotice(null)
+    scrollIntent.reset()
     const nextFollow = conversationPositions.get(positionKey)?.follow ?? true
     followRef.current = nextFollow
     setFollowing(nextFollow)
-  }, [positionKey])
+  }, [positionKey, scrollIntent.reset])
   useLayoutEffect(() => () => {
     const element = scrollRef.current
     if (!element) return
@@ -993,7 +996,7 @@ export function Conversation({
     const prefixChanged = Boolean(previous && previous !== controller.messages[0]?.id)
     // Only a newly prepended prefix needs compensation. Appended stream text,
     // disclosure changes and ordinary scrolling retain their existing intent.
-    if (element && anchor && anchor.messageId && prefixChanged && !followRef.current &&
+    if (!atScrollbarStart && element && anchor && anchor.messageId && prefixChanged && !followRef.current &&
       controller.messages.findIndex(message => message.id === previous) > 0) {
       const message = element.querySelector<HTMLElement>(`.work-conversation__content .work-conversation-turn .work-message[data-message-id="${CSS.escape(anchor.messageId)}"]`)
       if (message) {
@@ -1008,7 +1011,7 @@ export function Conversation({
     if (!followRef.current && element && (!anchor || prefixChanged || Math.abs(element.scrollTop - anchor.scrollTop) > 1)) {
       rememberReadingAnchor()
     }
-  }, [controller.messages, rememberReadingAnchor, applyScrollTop])
+  }, [controller.messages, rememberReadingAnchor, applyScrollTop, atScrollbarStart])
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element || !active) return
@@ -1050,10 +1053,21 @@ export function Conversation({
   }
   const loadDisplayTurn = useCallback((userMessageId: string, background = false): Promise<boolean> =>
     controllerRef.current.loadDisplayTurn(userMessageId, { background, processPage: 'summary' }), [])
-  const windowItems = useMemo(() => conversationLayout(conversationCatalog), [conversationCatalog])
+  const windowItems = useMemo(() => {
+    const items = conversationLayout(conversationCatalog)
+    // A wheel reads the preceding page. Dropping the thumb at the absolute
+    // start targets the first page directly, even across one very large gap.
+    if (atScrollbarStart && items[0]?.gap) {
+      const first = conversationCatalog[0].userMessageId
+      items[0] = { ...items[0], userMessageId: first, forwardUserMessageId: first }
+    }
+    return items
+  }, [conversationCatalog, atScrollbarStart])
   const historyPrefetch = useConversationHistoryPrefetch({
     taskId: task.id,
-    active: active && !switching,
+    // Leave page selection to the landing viewport. Loading a moving gap can
+    // otherwise trigger another request every time the pinned thumb re-aligns.
+    active: active && !switching && scrollIntent.scrollbar !== 'dragging',
     catalog: windowItems,
     loadedTurnIds: controller.displayLoadedTurnIds,
     loadDisplayTurn
@@ -1221,7 +1235,7 @@ export function Conversation({
       return
     }
     const anchor = readingAnchor.current
-    if (!anchor || !element) return
+    if (!anchor || !element || atScrollbarStart) return
     const group = anchor.messageId
       ? conversationGroupsRef.current.find(candidate => candidate.messages.some(message => message.id === anchor.messageId))
       : undefined
@@ -1243,7 +1257,7 @@ export function Conversation({
     if (!before || before.top === after.top) return
     const compensated = applyScrollTop(element.scrollTop + after.top - before.top)
     if (compensated !== null) anchor.scrollTop = compensated
-  }, [applyScrollTop, conversationFind.scheduleHighlightRefresh, followBottom])
+  }, [applyScrollTop, conversationFind.scheduleHighlightRefresh, followBottom, atScrollbarStart])
   const canFork = controller.ready && controller.historyReady && !controller.forking
   const canMutateMessage = controller.ready && controller.historyReady && !controller.uploading && !controller.streaming && !controller.launching && !controller.pending.length && !['running', 'waiting'].includes(task.status)
   const canRetry = !task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)

@@ -1,4 +1,5 @@
 import type { RootRun } from '@shared/root-run'
+import type { ChatRecoverySnapshot } from './chat-recovery'
 import type { EngineHistoryRow } from './chat-history'
 import { replayMessages, validProcessWindow } from './chat-history'
 import { estimateMessageBytes } from './message-bytes'
@@ -221,6 +222,24 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
     backend: raw.backend as DisplayHistoryPage['backend'], completeness: raw.completeness as DisplayHistoryCompleteness,
     ...(pageTruncated ? { pageTruncated: true } : {}),
     ...(rootRuns ? { rootRuns } : {}) }
+}
+
+/** The catalog may arrive with a live stream, but must never contribute a
+ * different current turn. Rejecting it leaves the normal display read enabled. */
+export function snapshotDisplayCache(snapshot: ChatRecoverySnapshot, previous: DisplayHistoryCache | null): DisplayHistoryCache | null {
+  const { sessionId, run, executionRun, displayHistory, history } = snapshot
+  if (run && (run.status === 'running' || run.status === 'waiting')) {
+    if (!record(displayHistory) || displayHistory.messagesFromHistory !== true || displayHistory.messages !== undefined ||
+      snapshot.source === 'persisted-published' || snapshot.error || snapshot.publicationRecovery || run.sessionId !== sessionId ||
+      (run.status === 'running' && (snapshot.source !== 'live' || snapshot.finished || !snapshot.eventId)) ||
+      (executionRun && (executionRun.runId !== run.runId || executionRun.attemptId !== run.attemptId ||
+        executionRun.version !== run.version || executionRun.status !== run.status))) return null
+    const cache = initialDisplayCache(sessionId, displayHistory, history, previous)
+    const tail = cache?.page.turns.at(-1)
+    return tail?.userMessageId === run.userMessageId && tail.conversationId === run.turnId &&
+      cache?.page.loadedTurnIds.at(-1) === run.userMessageId ? cache : null
+  }
+  return snapshot.finished ? initialDisplayCache(sessionId, displayHistory, history, previous) : null
 }
 
 // References are local to this snapshot, never to an earlier cached revision.

@@ -137,9 +137,11 @@ export function ContextWindowInput({
           >
             <span className="select__item-head">
               {preset} K
-              {value.trim() === preset ? (
-                <Icon name="check" size={16} className="select__check" />
-              ) : null}
+              <span className="select__check-slot" aria-hidden="true">
+                {value.trim() === preset ? (
+                  <Icon name="check" size={16} className="select__check" />
+                ) : null}
+              </span>
             </span>
           </button>
         ))}

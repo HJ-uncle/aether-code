@@ -57,12 +57,16 @@ test('macOS snapshot includes App/editor roles, window roles, settings and effec
 test('generic editor menu exists without an active workspace and checked labels become native checkboxes', () => {
   const snapshot = buildMacNativeMenuSnapshot([
     { label: '文件', items: [] },
-    { label: '设置', items: [{ id: 'appearance:dark', label: '✓ 深色' }] }
+    { label: '设置', items: [{ id: 'appearance:dark', label: '✓ 深色' }, { id: 'appearance:light', label: '浅色', checked: true }] }
   ], 0)
   expect(snapshot.menus.find(menu => menu.label === '编辑')?.items.map(item => item.id)).toContain('native:edit:undo')
-  const item = snapshot.menus.find(menu => menu.label === '设置')!.items[0]
-  expect(item).toMatchObject({ label: '深色', checked: true })
-  expect(buildNativeMenuTemplate(snapshot, () => {}).find(menu => menu.label === '设置')!.submenu![0]).toMatchObject({ label: '深色', type: 'checkbox', checked: true })
+  const items = snapshot.menus.find(menu => menu.label === '设置')!.items
+  expect(items[0]).toMatchObject({ label: '深色', checked: true })
+  expect(items[1]).toMatchObject({ label: '浅色', checked: true })
+  expect(buildNativeMenuTemplate(snapshot, () => {}).find(menu => menu.label === '设置')!.submenu!.slice(0, 2)).toEqual([
+    expect.objectContaining({ label: '深色', type: 'checkbox', checked: true }),
+    expect.objectContaining({ label: '浅色', type: 'checkbox', checked: true })
+  ])
 })
 
 test('strict parsers reject extra fields, malformed revisions and excessive nesting', () => {

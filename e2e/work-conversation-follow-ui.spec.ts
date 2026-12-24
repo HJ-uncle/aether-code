@@ -1,7 +1,7 @@
 /** Real Electron + authenticated HTTP/SSE: Work follows layout changes only
  * while reading the live tail; upward wheel pauses, manual bottom/latest resume.
- * Native scrollbar drags capture pointer ownership and skipped-paint diagnostics.
- * Cold history stays fully mounted with stable geometry while reading.
+ * Overlay scrollbar drags capture pointer ownership and skipped-paint diagnostics.
+ * Cold history is fully readable through a bounded, measured window.
  * This fixture owns its profile and port. Build first; never run alongside
  * another Electron spec because the app holds a single-instance lock. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
@@ -250,15 +250,16 @@ async function wheelAway(): Promise<number> {
   await expect(latest()).toBeVisible(); await settleLayout()
   return (await metrics()).top
 }
-async function dragNativeScrollbar(label: string): Promise<void> {
+async function dragOverlayScrollbar(label: string): Promise<void> {
   const probe = await scroll().evaluateHandle(element => {
     const started = performance.now()
     const events: Array<Record<string, unknown>> = []
-    const frames: Array<{ at: number; phase: string; top: number; height: number; client: number; footerHeight: number; pinned: boolean }> = []
+    const frames: Array<{ at: number; phase: string; top: number; height: number; client: number; trayHeight: number; footerHeight: number; pinned: boolean }> = []
     const state = { phase: 'before-drag', running: true, frame: 0 }
     const footer = element.closest('.work-conversation')?.querySelector<HTMLElement>('.work-conversation__footer')
     const snapshot = () => ({ at: Math.round(performance.now() - started), phase: state.phase,
       top: element.scrollTop, height: element.scrollHeight, client: element.clientHeight,
+      trayHeight: footer?.querySelector<HTMLElement>('.work-run-status-tray')?.offsetHeight ?? 0,
       footerHeight: footer?.offsetHeight ?? 0, pinned: Boolean(footer?.querySelector('.work-run-status')) })
     const record = (event: Event): void => {
       const target = event.target instanceof Element ? event.target : null
@@ -271,7 +272,7 @@ async function dragNativeScrollbar(label: string): Promise<void> {
     for (const type of types) window.addEventListener(type, record, true)
     const messages = Array.from(element.querySelectorAll('.work-message'))
     for (const message of messages) message.addEventListener('contentvisibilityautostatechange', record)
-    // Native scrollbar movement bypasses this setter. Preserve the original
+    // Overlay dragging uses the same setter as automatic follow. Preserve the original
     // descriptor so a diagnostic must never alter later follow assertions.
     const ownScrollTop = Object.getOwnPropertyDescriptor(element, 'scrollTop')
     const nativeScrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
@@ -311,31 +312,31 @@ async function dragNativeScrollbar(label: string): Promise<void> {
   let released: Awaited<ReturnType<typeof metrics>> | undefined
   let viewportHeights: number[] = []
   try {
-    const track = await scroll().evaluate(element => {
-      const rect = element.getBoundingClientRect(), style = getComputedStyle(element)
-      const borderTop = parseFloat(style.borderTopWidth), borderRight = parseFloat(style.borderRightWidth)
-      const gutter = element.offsetWidth - element.clientWidth - parseFloat(style.borderLeftWidth) - borderRight
-      const height = element.clientHeight, thumb = Math.max(20, height * height / element.scrollHeight)
-      return { x: rect.right - borderRight - gutter / 2, y: rect.top + borderTop,
-        height, thumb, gutter, ratio: element.scrollTop / Math.max(1, element.scrollHeight - height) }
-    })
-    expect(track.gutter, 'the test must grab the native scrollbar lane').toBeGreaterThan(0)
-    const thumbCenter = (ratio: number): number => track.y + track.thumb / 2 + (track.height - track.thumb) * ratio
-    await page.mouse.move(track.x, thumbCenter(track.ratio))
+    await scroll().hover({ position: { x: 20, y: 120 } })
+    const bar = page.locator('.overlay-scrollbar--y.is-visible')
+    const grip = bar.locator('.overlay-scrollbar__thumb')
+    await expect(grip).toBeVisible()
+    const [pane, track, thumb] = await Promise.all([scroll().boundingBox(), bar.boundingBox(), grip.boundingBox()])
+    if (!pane || !track || !thumb) throw new Error('Missing scrollbar bounds')
+    expect(Math.abs(track.x + track.width - pane.x - pane.width)).toBeLessThanOrEqual(1)
+    expect(Math.abs(track.y - pane.y)).toBeLessThanOrEqual(1)
+    const thumbCenter = (ratio: number): number => track.y + thumb.height / 2 + (track.height - thumb.height) * ratio
+    await grip.hover()
     await probe.evaluate(value => { value.state.phase = 'grab-bottom' })
     await page.mouse.down()
+    await expect(bar).toHaveClass(/is-dragging/)
     for (const ratio of [0.25, 1, 0.15, 0, 0.7, 0.985, 1, 0.97, 1, 0.985, 0.45]) {
       await probe.evaluate((value, ratio) => { value.state.phase = `drag-${ratio}` }, ratio)
-      await page.mouse.move(track.x, thumbCenter(ratio), { steps: 12 })
+      await page.mouse.move(track.x + track.width / 2, thumbCenter(ratio), { steps: 12 })
       await scroll().evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     }
     await probe.evaluate(value => { value.state.phase = 'hold-middle' })
     heldTop = (await metrics()).top
     await settleLayout()
     settledTop = (await metrics()).top
-    await probe.evaluate(value => value.checkpoint())
+    await probe.evaluate(value => { value.checkpoint(); value.state.phase = 'released-middle' })
     await page.mouse.up()
-    await probe.evaluate(value => { value.state.phase = 'released-middle' })
+    await expect(bar).not.toHaveClass(/is-dragging/)
     await settleLayout()
     released = await metrics()
     await probe.evaluate(value => value.checkpoint())
@@ -345,7 +346,10 @@ async function dragNativeScrollbar(label: string): Promise<void> {
       value.stop()
       return { initial: value.initial, events: value.events, frames: value.frames }
     })
-    viewportHeights = [diagnostic.initial.client, ...diagnostic.frames.map(frame => frame.client)]
+    // The run tray is allowed to appear after release, but never while the
+    // pointer owns the track. No other layout change may resize this viewport.
+    viewportHeights = [diagnostic.initial.client, ...diagnostic.frames.map(frame =>
+      frame.phase === 'released-middle' ? frame.client + frame.trayHeight - diagnostic.initial.trayHeight : frame.client)]
     scrollbarDiagnostics.push({ label, ...diagnostic })
     console.log('SCROLLBAR_DIAGNOSTIC', JSON.stringify({
       label,
@@ -355,14 +359,15 @@ async function dragNativeScrollbar(label: string): Promise<void> {
       skippedPaintEvents: diagnostic.events.filter(event => event.type === 'contentvisibilityautostatechange').length,
       frameCount: diagnostic.frames.length,
       heightRange: [Math.min(...diagnostic.frames.map(frame => frame.height)), Math.max(...diagnostic.frames.map(frame => frame.height))],
-      viewportRange: [Math.min(...viewportHeights), Math.max(...viewportHeights)],
+      viewportRange: [Math.min(...diagnostic.frames.map(frame => frame.client)), Math.max(...diagnostic.frames.map(frame => frame.client))],
+      dragViewportRange: [Math.min(...viewportHeights), Math.max(...viewportHeights)],
       footerRange: [Math.min(...diagnostic.frames.map(frame => frame.footerHeight)), Math.max(...diagnostic.frames.map(frame => frame.footerHeight))]
     }))
     await probe.dispose()
   }
   expect(Math.abs(settledTop - heldTop), 'holding a scrollbar drag must not pull the reader elsewhere').toBeLessThanOrEqual(4)
   if (!released) throw new Error('Missing released scrollbar geometry')
-  expect(released.top, 'the native scrollbar must move away from the top').toBeGreaterThan(100)
+  expect(released.top, 'the overlay scrollbar must move away from the top').toBeGreaterThan(100)
   expect(released.gap, 'the drag must finish away from the live tail').toBeGreaterThan(100)
   expect(Math.abs(released.top - heldTop), 'releasing the scrollbar in the middle must preserve the reading position').toBeLessThanOrEqual(4)
   await expect(latest()).toBeVisible()
@@ -386,7 +391,7 @@ test.beforeAll(async () => {
   for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY',
     'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(key.toUpperCase())) delete env[key]
   env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_GLOBAL_DIR = join(fixture, 'global')
-  app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
+  app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`, '--force-device-scale-factor=1'], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await setWindow(1440, 900)
   await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
@@ -441,7 +446,7 @@ test('Work live tail survives pending cards, viewport and composer changes while
   await settleLayout()
   await latest().click()
   await expectBottom('completed-expanded-process')
-  await dragNativeScrollbar('completed-expanded-process')
+  await dragOverlayScrollbar('completed-expanded-process')
   await latest().click()
   await expectBottom('completed-after-scrollbar')
   await composer().fill('继续核对，需要确认时先等我选择')
@@ -452,7 +457,7 @@ test('Work live tail survives pending cards, viewport and composer changes while
   appendContent(`\n\n${paragraphs('FOLLOW_SECOND_LONG', 45)}`)
   await expect(conversation()).toContainText('FOLLOW_SECOND_LONG_45')
   await expectBottom('active-long-second-turn')
-  await dragNativeScrollbar('active-long-second-turn')
+  await dragOverlayScrollbar('active-long-second-turn')
   await conversation().getByRole('button', { name: '停止任务', exact: true }).click({ trial: true })
   await page.screenshot({ path: info.outputPath('scroll-controls-wide.png') })
   await latest().click()
@@ -534,7 +539,7 @@ test('Work live tail survives pending cards, viewport and composer changes while
   expect(chats).toHaveLength(3)
 })
 
-test('Work cold history keeps all messages mounted without pagination or scrollbar jumps', async () => {
+test('Work cold history exposes all 65 messages through a bounded window without scrollbar jumps', async () => {
   if (!current) {
     await work().getByRole('button', { name: '新任务', exact: true }).click()
     await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('核对冷历史记录的滚动高度')
@@ -550,28 +555,29 @@ test('Work cold history keeps all messages mounted without pagination or scrollb
   await expect(conversation()).toContainText('COLD_FINAL_60')
   await expectBottom('cold-history-initial-tail')
   const content = conversation().locator('.work-conversation__content')
-  // The old tail window hid five rows. Opening history now mounts them all.
+  // The logical history must be complete even before most of it mounts.
   const initialRange = await content.evaluate(element => ({ start: element.getAttribute('data-history-start'), end: element.getAttribute('data-history-end') }))
   expect(initialRange, 'cold history must contain all 65 replayed messages').toEqual({ start: '0', end: '65' })
   await expect(conversation().locator('.work-history-load')).toHaveCount(0)
-  await expect(conversation().locator('.work-message')).toHaveCount(65)
+  const turns = content.locator('.conversation-turn-window')
+  await expect(turns).toHaveAttribute('data-virtualized', 'true')
+  await expect(turns).toHaveAttribute('data-window-count', '33')
   const probe = await scroll().evaluateHandle(element => {
     const content = element.querySelector<HTMLElement>('.work-conversation__content')!
     const started = performance.now(), state = { phase: 'cold-tail', running: true, frame: 0 }
-    // Only read the scroll container. Measuring offscreen message boxes would
-    // force their layouts and invalidate the cold content-visibility case.
+    // Frame sampling does not force offscreen layout. Check actual intersections
+    // separately, once the window settles after each wheel gesture.
     const snapshot = () => ({ at: Math.round(performance.now() - started), phase: state.phase,
       top: element.scrollTop, height: element.scrollHeight, client: element.clientHeight,
       start: content.dataset.historyStart, end: content.dataset.historyEnd,
       messageCount: content.querySelectorAll('.work-message').length })
     const frames: Array<ReturnType<typeof snapshot>> = [], events: Array<Record<string, unknown>> = []
-    const messages = Array.from(content.querySelectorAll('.work-message'))
     const record = (event: Event): void => {
       const target = event.target instanceof Element ? event.target : null
       events.push({ ...snapshot(), type: event.type, messageId: target?.getAttribute('data-message-id'),
         ...('skipped' in event ? { skipped: event.skipped } : {}) })
     }
-    for (const message of messages) message.addEventListener('contentvisibilityautostatechange', record)
+    content.addEventListener('contentvisibilityautostatechange', record, true)
     const initial = snapshot()
     const tick = (): void => {
       if (!state.running) return
@@ -581,18 +587,40 @@ test('Work cold history keeps all messages mounted without pagination or scrollb
     state.frame = requestAnimationFrame(tick)
     return { state, initial, frames, events, stop() {
       frames.push(snapshot()); state.running = false; cancelAnimationFrame(state.frame)
-      for (const message of messages) message.removeEventListener('contentvisibilityautostatechange', record)
+      content.removeEventListener('contentvisibilityautostatechange', record, true)
     } }
   })
   let heightRange: number[] = [], viewportRange: number[] = [], rangeKeys: string[] = [], messageCounts: number[] = []
   try {
-    const box = await scroll().boundingBox(); if (!box) throw new Error('Missing cold history viewport')
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    for (let index = 0; index < 20; index++) {
-      await probe.evaluate((value, index) => { value.state.phase = `cold-up-${index}` }, index)
-      await page.mouse.wheel(0, -800)
-      await settleLayout()
-      if ((await metrics()).top <= 1) break
+    // Overlapping viewports must cover every row, not just move the scrollbar.
+    // The first pass replaces estimates; the second must reuse the measured heights.
+    for (const pass of ['cold', 'measured']) {
+      const seen = new Set<string>()
+      await scroll().hover()
+      await probe.evaluate((value, pass) => { value.state.phase = pass }, pass)
+      for (let step = 0; step < 60; step++) {
+        const visible = await scroll().evaluate(element => {
+          const viewport = element.getBoundingClientRect()
+          return Array.from(element.querySelectorAll<HTMLElement>('.work-message[data-message-id]')).flatMap(message => {
+            const rect = message.getBoundingClientRect()
+            return rect.top < viewport.bottom && rect.bottom > viewport.top && message.innerText.trim() ? [message.dataset.messageId!] : []
+          })
+        })
+        expect(visible.length, pass + ': no blank viewport').toBeGreaterThan(0)
+        visible.forEach(id => seen.add(id))
+        const before = await metrics()
+        if (before.top <= 1) break
+        await page.mouse.wheel(0, -Math.floor(before.client * 0.6))
+        await settleLayout()
+        expect((await metrics()).top, pass + ': wheel must advance toward the first row').toBeLessThan(before.top)
+      }
+      expect((await metrics()).top).toBeLessThanOrEqual(1)
+      expect([...seen].sort()).toEqual(history.map(row => row.id).sort())
+      await expect(content.locator('[data-message-id="cold-introduction"]')).toBeInViewport()
+      if (pass === 'cold') {
+        await latest().click()
+        await expectBottom('cold-history-measured-tail')
+      }
     }
   } finally {
     const diagnostic = await probe.evaluate(value => {
@@ -600,7 +628,8 @@ test('Work cold history keeps all messages mounted without pagination or scrollb
       return { initial: value.initial, events: value.events, frames: value.frames }
     })
     const samples = [diagnostic.initial, ...diagnostic.frames]
-    heightRange = [Math.min(...samples.map(frame => frame.height)), Math.max(...samples.map(frame => frame.height))]
+    const measured = samples.filter(frame => frame.phase === 'measured')
+    heightRange = [Math.min(...measured.map(frame => frame.height)), Math.max(...measured.map(frame => frame.height))]
     viewportRange = [Math.min(...samples.map(frame => frame.client)), Math.max(...samples.map(frame => frame.client))]
     rangeKeys = [...new Set(samples.map(frame => `${frame.start}:${frame.end}`))]
     messageCounts = [...new Set(samples.map(frame => frame.messageCount))]
@@ -615,16 +644,19 @@ test('Work cold history keeps all messages mounted without pagination or scrollb
   await settleLayout()
   geometry.push({ label: 'cold-history-at-top', ...await metrics() })
   expect(rangeKeys, 'scrolling alone must preserve the complete history range').toEqual(['0:65'])
-  expect(messageCounts, 'scrolling alone must not mount or remove messages').toEqual([65])
+  expect(Math.min(...messageCounts)).toBeGreaterThan(0)
+  expect(Math.max(...messageCounts), 'at most 24 mounted turns of 2 messages').toBeLessThanOrEqual(48)
   expect(viewportRange[1] - viewportRange[0], 'scrolling cold history must not resize the viewport').toBeLessThanOrEqual(1)
-  expect(heightRange[1] - heightRange[0], 'scrolling cold history must not change the total content height').toBeLessThanOrEqual(2)
+  expect(heightRange[0]).toBeGreaterThan(viewportRange[1])
+  expect(heightRange[1] - heightRange[0], 'scrolling measured history must not change the total content height').toBeLessThanOrEqual(2)
   await latest().click()
   await expectBottom('cold-history-return-latest')
-  await expect(conversation().locator('.work-message')).toHaveCount(65)
-  await dragNativeScrollbar('cold-history-complete-transcript')
+  await expect(conversation()).toContainText('COLD_FINAL_60')
+  expect(await turns.locator('[data-window-turn]').count()).toBeLessThanOrEqual(24)
+  await dragOverlayScrollbar('cold-history-complete-transcript')
 })
 
-test('Offscreen code blocks defer highlight and HTML previews hibernate without scrollHeight jumps', async () => {
+async function loadCodeHistory(layout: 'virtual' | 'single-reply'): Promise<void> {
   if (!current) {
     await work().getByRole('button', { name: '新任务', exact: true }).click()
     await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('核对屏幕外代码块与内联预览减负')
@@ -660,13 +692,17 @@ test('Offscreen code blocks defer highlight and HTML previews hibernate without 
     '```',
     ...(index === 1 ? ['', topHtmlDoc] : []),
   ].join('\n')
-  for (let index = 1; index <= 24; index++) {
+  // Keep all 23 samples in both cases. Grouping them into one answer isolates
+  // the deferred renderer from the separate lifetime of a virtualized turn.
+  const count = layout === 'virtual' ? 24 : 2
+  for (let index = 1; index <= count; index++) {
     const timestamp = createdAt + index * 1000
     const run: RootRun = { schemaVersion: 1, runId: `offscreen-run-${index}`, sessionId, turnId: `offscreen-turn-${index}`,
       userMessageId: `offscreen-user-${index}`, assistantMessageId: `offscreen-assistant-${index}`, seq: index, version: 1,
       status: 'succeeded', modelId, pending: [], workspacePaths: [workspaceRoot],
       createdAt: timestamp, updatedAt: timestamp + 20, startedAt: timestamp, finishedAt: timestamp + 20 }
-    const text = index === 24 ? paragraphs('OFFSCREEN_TAIL', 60) : makeCodeReply(index)
+    const text = index === count ? paragraphs('OFFSCREEN_TAIL', 60) : layout === 'virtual' ? makeCodeReply(index)
+      : Array.from({ length: 23 }, (_, i) => makeCodeReply(i + 1)).join('\n\n')
     const metadata = { rootRunId: run.runId, turnId: run.turnId }
     history.push(
       { id: run.userMessageId, role: 'user', content: `OFFSCREEN_REQ_${index}`, conversationId: run.turnId, createdAt: timestamp, metadata },
@@ -683,6 +719,45 @@ test('Offscreen code blocks defer highlight and HTML previews hibernate without 
   await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
   await expect(conversation()).toContainText('OFFSCREEN_TAIL_60')
   await expectBottom('offscreen-initial-tail')
+}
+
+async function scrollCodeHistoryToTop(heightSamples?: number[]): Promise<void> {
+  const box = await scroll().boundingBox()
+  if (!box) throw new Error('Missing scroll viewport for offscreen code test')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  for (let step = 0; step < 30; step++) {
+    await page.mouse.wheel(0, -900)
+    await settleLayout()
+    const currentMetrics = await metrics()
+    heightSamples?.push(currentMetrics.height)
+    if (currentMetrics.top <= 1) break
+  }
+  expect((await metrics()).top).toBeLessThanOrEqual(1)
+}
+
+test('Virtualized history wakes the first code and HTML preview only near the viewport and releases both at the tail', async () => {
+  await loadCodeHistory('virtual')
+  const turns = conversation().locator('.conversation-turn-window')
+  await expect(turns).toHaveAttribute('data-window-count', '24')
+  await expect(turns).toHaveAttribute('data-virtualized', 'true')
+  const first = turns.locator('[data-message-id="offscreen-assistant-1"]')
+  await expect(first).toHaveCount(0)
+  await expect(turns.locator('iframe')).toHaveCount(0)
+  await scrollCodeHistoryToTop()
+  await expect(first.locator('.md-code').first()).toHaveAttribute('data-highlight-state', 'highlighted')
+  await expect(first.locator('.hljs-keyword').first()).toBeVisible()
+  await expect(first.frameLocator('iframe.inline-preview__frame').locator('#offscreen-html-root h1')).toHaveText('OFFSCREEN_HTML_READY')
+  await settleLayout()
+  const measured = (await metrics()).height
+  await latest().click()
+  await expectBottom('offscreen-virtual-return-tail')
+  await expect(first).toHaveCount(0)
+  await expect(turns.locator('iframe')).toHaveCount(0)
+  expect(Math.abs((await metrics()).height - measured)).toBeLessThanOrEqual(2)
+})
+
+test('Offscreen code blocks defer highlight and HTML previews hibernate without scrollHeight jumps', async () => {
+  await loadCodeHistory('single-reply')
 
   // Topmost code block and HTML preview start far above viewport: code block must stay plain text
   // (deferred) and HTML preview must stay hibernated (no iframe mounted yet).
@@ -699,16 +774,7 @@ test('Offscreen code blocks defer highlight and HTML previews hibernate without 
 
   // Sample scrollHeight across the entire upward scroll to the top.
   const heightSamples: number[] = [initialHeight]
-  const box = await scroll().boundingBox()
-  if (!box) throw new Error('Missing scroll viewport for offscreen code test')
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  for (let step = 0; step < 30; step++) {
-    await page.mouse.wheel(0, -900)
-    await settleLayout()
-    const currentMetrics = await metrics()
-    heightSamples.push(currentMetrics.height)
-    if (currentMetrics.top <= 1) break
-  }
+  await scrollCodeHistoryToTop(heightSamples)
 
   // Once near/in viewport, code block upgrades to syntax highlight and HTML preview mounts iframe.
   await expect(firstCodeBlock).toHaveAttribute('data-highlight-state', 'highlighted', { timeout: 10_000 })

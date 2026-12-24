@@ -33,7 +33,7 @@
 .mention-ref-picker__copy strong, .mention-ref-picker__copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mention-ref-picker__copy strong { flex: none; max-width: 55%; font-size: 12px; font-weight: 500; }
 .mention-ref-picker__copy small { flex: 1; min-width: 0; color: var(--fg-muted); font-size: 11px; text-align: right; }
-.mention-ref-picker__check { display: grid; flex: none; place-items: center; color: var(--accent); }
+.mention-ref-picker__check { display: grid; flex: none; width: 16px; height: 16px; place-items: center; color: var(--accent); }
 /* Menu attachments share the same compact row; attachment strips keep their own layout. */
 .mention-ref-picker .attachment-ref-picker__item { min-height: 30px; padding: 4px 10px; line-height: 18px; }
 .mention-ref-picker .attachment-ref-picker__preview { width: 16px; height: 16px; border: 0; border-radius: 0; background: transparent; color: var(--fg-muted); }

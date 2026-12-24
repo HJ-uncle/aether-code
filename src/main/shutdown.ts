@@ -10,6 +10,7 @@ interface ShutdownActions {
     close(): void
   }>
   owned: Record<string, Cleanup>
+  disposeBackgroundUtility: Cleanup
   disposeLsp: Cleanup
   stopEngine: Cleanup
   finishUpdateExit(clean: boolean): void
@@ -58,6 +59,8 @@ async function shutdown(actions: ShutdownActions): Promise<ShutdownReceipt> {
     })
     // Remote PTYs still need engine credentials. Drain all owners before stopping the engine.
     await Promise.all(Object.entries(actions.owned).map(([step, action]) => run(step, action)))
+    // Canvas and other owners can enqueue their final writes on the utility.
+    await run('disposeBackgroundUtility', actions.disposeBackgroundUtility)
     await run('disposeLsp', actions.disposeLsp)
     await run('stopEngine', actions.stopEngine)
   }

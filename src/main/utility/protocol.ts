@@ -226,6 +226,26 @@ export interface UtilityStreamMetrics {
   fallbackEvents: number
 }
 
+export interface UtilityStreamEndDiagnostic {
+  mode: EngineSnapshot['mode']
+  method: 'GET' | 'POST'
+  path: string
+  outcome:
+    | 'snapshot-required-http'
+    | 'snapshot-required-sse'
+    | 'premature-eof'
+    | 'error'
+    | 'http-rejected'
+    | 'non-sse'
+  status?: number
+  code?: number
+  reason?: string
+  requestId?: string
+  durationMs: number
+  eventCount: number
+  errorMessage?: string
+}
+
 export interface UtilityStreamEndMessage {
   type: 'stream-end'
   routeId: string
@@ -233,6 +253,7 @@ export interface UtilityStreamEndMessage {
   clientId: number
   rejection?: StreamRejectionSummary
   httpRejected?: StreamHttpRejectedDiagnostic
+  diagnostic?: UtilityStreamEndDiagnostic
   metrics?: UtilityStreamMetrics
 }
 

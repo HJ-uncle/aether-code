@@ -29,6 +29,7 @@ const setup = vi.fn(() => {
     abortAllStreams: step('abort'),
     getWindows: () => [win, { ...win, isDestroyed: () => true }],
     owned: { terminals: step('terminals'), canvas: step('canvas') },
+    disposeBackgroundUtility: step('utility'),
     disposeLsp: step('lsp'),
     stopEngine: step('engine'),
     finishUpdateExit: vi.fn((clean: boolean) => {
@@ -76,9 +77,10 @@ describe('before-quit', () => {
     close()
     await vi.advanceTimersByTimeAsync(0)
     expect(trace.slice(4)).toEqual(['terminals', 'canvas'])
+    expect(actions.disposeBackgroundUtility).not.toHaveBeenCalled()
     drain()
     expect(await first).toEqual({ prepared: true, clean: true, timedOut: false, failures: [] })
-    expect(trace.slice(6)).toEqual(['lsp', 'engine', 'finish:true', 'quit'])
+    expect(trace.slice(6)).toEqual(['utility', 'lsp', 'engine', 'finish:true', 'quit'])
     expect(event.preventDefault).toHaveBeenCalledTimes(3)
     expect(vi.getTimerCount()).toBe(0)
   })

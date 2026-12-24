@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"><title>长会话加载专项 · Aether × Codex</title><style>:root{--text:#182d31;--muted:#506467;--green:#006957;--line:#d8e1de;--paper:#fff;--mint:#e4f4ed;--light:#f3f7f5;--blue:#385785;color-scheme:light;font:16px/1.8 'Segoe UI','Microsoft YaHei',sans-serif;color:var(--text);background:#f2f6f4}*{box-sizing:border-box}body{margin:0}main{width:min(1110px,100%);margin:auto;background:var(--paper);padding:32px clamp(18px,5.3vw,66px) 60px}header{padding:0 0 24px;border-bottom:1px solid var(--line)}.path,footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:14px}.label{margin:32px 0 8px;text-transform:uppercase;font-weight:650;letter-spacing:.15em;font-size:13px;color:var(--green)}h1,h2,h3,figcaption{line-height:1.37;text-wrap:balance}h1{font-size:clamp(26px,3.6vw,38px);letter-spacing:-.02em;margin:8px 0 10px}header p{margin:0;color:var(--muted)}h2{margin:48px 0 18px;padding-top:25px;border-top:1px solid var(--line);font-size:clamp(21px,2.7vw,27px);scroll-margin-top:10px}h3{margin-top:30px;font-size:19px}a{color:var(--green);text-underline-offset:4px;text-decoration-thickness:1px}a:hover{color:#158871}a:focus-visible,.tablewrap:focus-visible{outline:3px solid #e8a648;outline-offset:4px}blockquote{background:var(--mint);border-left:4px solid var(--green);margin:24px 0;padding:17px 22px;border-radius:0 8px 8px 0}blockquote p{margin:0}blockquote+p{display:flex;gap:7px 18px;flex-wrap:wrap;font-size:14px;line-height:1.65;margin:0}strong{font-weight:650}p,li,td{overflow-wrap:anywhere}ol,ul{padding-left:1.45em}li{margin:11px 0}li::marker{font-weight:bold;color:var(--green)}code{font:.88em/1.6 Consolas,monospace;background:var(--light);border-radius:4px;padding:1px 4px;white-space:normal;overflow-wrap:anywhere}.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:8px;margin:17px 0 21px}table{border-collapse:collapse;width:100%;min-width:660px;font-size:14px;line-height:1.7}th,td{vertical-align:top;padding:11px 13px;border-bottom:1px solid var(--line);text-align:left}th{background:var(--light);color:var(--muted);font-size:13px}td:first-child{font-weight:600;min-width:116px}td[align=right],th[align=right]{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}td strong{color:var(--green)}tr:last-child td{border-bottom:0}tr:hover td{background:var(--light)}figure{margin:22px 0}figcaption{font-weight:650;margin:0 0 10px;font-size:15px}small{color:var(--muted);margin-left:10px;font-weight:400}.comparison{display:grid;grid-template-columns:1fr 1fr;gap:14px}.sample{border:1px solid var(--line);border-radius:9px;padding:17px 20px;background:#fafcfb}.sample strong{color:var(--green);font-size:19px}.sample .sub{font-size:14px;line-height:1.6;color:var(--muted)}.visual{display:flex;gap:19px;height:137px;margin-top:14px}.rail{width:12px;background:repeating-linear-gradient(#8eaaa2 0 2px,transparent 2px 9px)}.body{flex:1;display:flex;flex-direction:column;gap:6px;font-size:13px;text-align:center;font-weight:550}.empty,.sheet{display:grid;place-items:center;border-radius:5px}.empty{height:36px;color:var(--muted);border:1px dashed #99afa7;background:#eef2f0}.all .empty{height:94px;background:repeating-linear-gradient(#eff3f0 0 14px,#dce7e0 14px 15px)}.sheet{flex:1;background:var(--mint);color:var(--green)}.bar{position:relative;width:6px;background:#e2eae6;border-radius:8px}.bar i{position:absolute;bottom:0;left:0;width:100%;height:43px;background:var(--green);border-radius:8px}.all .bar i{height:12px;background:var(--blue)}.all .sheet{background:#e7eff9;color:var(--blue)}.all strong{color:var(--blue)}footer{padding-top:22px;margin-top:32px;border-top:1px solid var(--line)}@media(max-width:670px){.comparison{grid-template-columns:1fr}.sample{padding:14px}.path{font-size:13px;gap:6px}main{padding-top:19px}blockquote{padding:14px 16px}h2{margin-top:30px}table{font-size:13px}th,td{padding:8px 10px}.label{margin-top:22px}small{display:block;margin:4px 0 0}body{font-size:15px}}@media print{body{background:white;font-size:10pt}main{padding:0}a{color:inherit;text-decoration:none}.tablewrap{overflow:visible}table{min-width:0;font-size:8pt}th,td{padding:5px}h2,h3{break-after:avoid}figure,tr{break-inside:avoid}.path,footer,blockquote+p{display:none}}</style></head><body><main><header><div class="path"><a href="index.html#matrix">← 返回 115 项能力矩阵</a><span>Windows 本机调研　/　2026.12.23 · 12.24 复测</span></div><div class="label">Aether × Codex　/　长会话专项</div><h1>打开长会话，时间花在哪？</h1><p>从左侧短线和右侧滚动条，追到历史读取、状态恢复与虚拟列表。</p></header>
-<h2 id="window-update">2026-12-24 更新：已完成的长会话，先显示答案</h2>
-<p><strong>目前可以直接看最近的回答，想看过程再展开，想看早期消息可以直接跳转。</strong> 这次改的是 Aether 客户端和引擎的工作树，尚未发布。分页只改变浏览方式，不删记录，也不改变发给模型的上下文。下方 <a href="#scroll">01–06 节</a> 保留 12 月 23 日的调研、图解和各阶段基线；涉及新实现和速度时，以本节为准。</p>
+<h2 id="window-update">2026-12-24 更新：任务结束后切回、历史滚动与实时恢复</h2>
+<p><strong>目前可以直接看最近的回答，想看过程再展开，想看早期消息可以直接跳转。</strong> 这次改的是 Aether 客户端和引擎的工作树，尚未发布。分页只改变浏览方式，不删记录，也不改变发给模型的上下文。<a href="#post-finish">先看任务完成后切回：1 万轮从点击到输入 2,101 → 148 ms</a> · <a href="#home-return">查看 5,000 轮对照与断线复测</a>。下方 <a href="#scroll">01–06 节</a> 保留 12 月 23 日的调研、图解和各阶段基线；涉及新实现和速度时，以本节为准。</p>
 <h3>从点击到正文出现</h3>
 <p>用三份正式历史的隔离副本，在同一台 Windows 机器上做前后对照。每组重启测试引擎和 Electron，按相同顺序打开各样本一次。快照大小为首个 <code>chat/snapshot</code> 的响应字节数，不是整次交互的网络总量。</p>
 <div class="tablewrap" tabindex="0"><table>
@@ -31,7 +31,7 @@
 <td align="right">2,785,219 → 879,671</td>
 </tr>
 </tbody></table></div>
-<p><strong>最终构建复测：</strong> 单独启动 7 次 Electron，每次先进入一个会话，再首次切入另外三个会话，随后做三次缓存回切。保留引擎索引和操作系统缓存。42 次均核对了目标会话、末条回复标识、非空正文和非忙碌状态。</p>
+<p><strong>已完成会话专项复测：</strong> 单独启动 7 次 Electron，每次先进入一个会话，再首次切入另外三个会话，随后做三次缓存回切。保留引擎索引和操作系统缓存。42 次均核对了目标会话、末条回复标识、非空正文和非忙碌状态。</p>
 <div class="tablewrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -66,30 +66,159 @@
 <li><strong>不替关闭的面板读全历史。</strong> 画布等需要完整记录的面板按实际显示状态请求。26 轮样本关闭画布时静置没有额外补页，打开后才补读 6 页。单轮复制与全选导出会单独取回完整过程，不会替换当前阅读页。隔离测试中分别生成 1 轮和 3 轮结果，拦截剪贴板与下载，不写入正式聊天内容。</li>
 <li><strong>防止启动时列表变空。</strong> 复测发现，首页可能在本地会话列表返回前先保存空列表。人为延迟读取 850 ms 后复现，修复后同一测试可恢复原任务；另一次模拟读取失败，确认已存任务仍在，点击「重试」后恢复。只让会话界面等待首次读取，外壳和引擎并行启动。此修复用于防止覆盖，不会自动还原此前已丢失的索引。</li>
 </ul>
-<h3>5,000 轮压力测试与下一步</h3>
-<p>匿名合成样本使用真实 Electron、IPC、本机 HTTP 测试服务和隔离 SQLite，不代表真实模型或引擎吞吐。一次新进程启动到正文稳定为 <strong>1,422 ms</strong>。静止时目录有 5,000 轮，布局和挂载均为 4 行（3 轮和 1 个缺口），未额外请求正文页。直接往返第一轮和最后一轮共读取 4 页，最多布局 16 行。滚轮阶段帧回调间隔 P95 为 <strong>7.3 ms</strong>，未观察到长任务。该值不是 FPS，且本轮同时改进了压测服务，不宜与早期 v17 数字直接计算提速比。</p>
+<h3 id="home-return">5,000 轮：从首页返回时，卡的是导航，不是正文</h3>
+<p><strong>同一份历史、同一套计时、前后各返回 24 次，典型耗时从 298 ms 降到 75 ms。</strong> 先在真实 Electron 里打开脱敏合成的 5,000 轮会话，跳到首轮再回末轮，然后反复进入首页、点击原任务。计时包含点击、目录和正文就绪以及连续两帧布局稳定，不含采样结束前的额外等待。两个版本都先确保隔离资料已保存，避免把重启问题混入返回耗时。</p>
 <div class="tablewrap" tabindex="0"><table>
 <thead>
 <tr>
-<th>接下来要验证的场景</th>
-<th>为什么还不能算完成</th>
+<th>观察项</th>
+<th align="right">改动前</th>
+<th align="right">改动后</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>从首页返回、运行中和等待审批的任务</td>
-<td>合成会话从首页返回耗时 286 ms，其中有一次 173 ms 长任务。运行与审批仍用完整恢复，已验证事件游标和审批卡，但尚未覆盖真实断线重连全过程。</td>
+<td>返回耗时 P50 / P95（按就近秩法，第 12 / 23 个值）</td>
+<td align="right">298 / 451 ms</td>
+<td align="right"><strong>75 / 128 ms</strong></td>
 </tr>
 <tr>
-<td>持续快滚、图片、超长差异、长时间内存</td>
-<td>当前系统没有可拖动的原生滚动槽，未验证原生滑块。打开画布或成果面板仍可能读完所有轮次。</td>
+<td>最快–最慢</td>
+<td align="right">260–477 ms</td>
+<td align="right"><strong>63–129 ms</strong></td>
 </tr>
 <tr>
-<td>修改历史后的恢复</td>
-<td>搜索、分支、撤销和压缩有定向用例，还要组合验证桌面端删除、回滚、重试、分支、切换与重启，不应只用响应变小判断正确性。</td>
+<td>返回时观测到 ≥ 50 ms 主线程长任务</td>
+<td align="right">24 / 24 次</td>
+<td align="right"><strong>0 / 24 次</strong></td>
+</tr>
+<tr>
+<td>额外历史或快照请求</td>
+<td align="right">0</td>
+<td align="right">0</td>
+</tr>
+<tr>
+<td>会话目录 / 导航短线按钮</td>
+<td align="right">5,000 / 5,000</td>
+<td align="right"><strong>5,000 / 40</strong></td>
+</tr>
+<tr>
+<td>首次与末次返回后的页面元素数（不含 Shadow DOM）</td>
+<td align="right">10,592</td>
+<td align="right"><strong>673</strong></td>
 </tr>
 </tbody></table></div>
-<p><strong>复测入口。</strong> 先构建客户端并准备已审阅的脱敏样本，输出目录每次换新；下面只测单个长会话，不表示已验收 1,000 个侧栏任务。示例：<code>node scripts/diagnostics/conversation-scale-probe.mjs --app-entry out/main/index.js --sample .e2e-tmp/conversation-scale/sample.json --turns 5000 --scenario turns --snapshot-mode window --output .e2e-tmp/conversation-scale/recheck-01</code>。查看 <code>turns/result.json</code> 中的 <code>phases</code>、<code>integrity</code>、<code>scrollChecks</code> 和 <code>validationFailures</code>。此命令不包含上面的私有历史副本对照或故障注入。</p>
-<p><strong>代码入口。</strong> 引擎：<code>src/api/http/routes/chat.ts</code>、<code>src/storage/conversation/process-window.ts</code> 和 <code>jsonl-history.ts</code>。客户端：<code>src/renderer/src/core/engine/useChat.ts</code>、<code>features/conversation/message-nav.ts</code>、<code>ConversationView.tsx</code>、<code>MessageContent.tsx</code>；启动保护在 <code>app/ApplicationShell.tsx</code> 和 <code>core/platform/off-thread-storage.ts</code>。两端须配套构建，旧协议仍可走兼容路径。</p>
+<ul>
+<li><strong>为什么会卡。</strong> 正文只有几行，但每次进入会话仍创建 5,000 个按钮和对应的短线。CPU 采样中，侧栏读取滚动位置时触发了整页布局。仅在诊断副本把导航临时缩到 32 条，长任务就消失了。正式实现保留全部目录和可滚动高度，按视口加缓冲区挂载最多 40 条，不截断索引，也不要求用户先把前面的历史翻完。</li>
+<li><strong>怎么确认没丢历史。</strong> 另一轮用仓库的完整规模探针独立复测 24 次，P50 / P95 为 <strong>102 / 144 ms</strong>，无返回长任务、无历史重读。目录 5,000 条，静止时正文挂载 4 行（3 轮和一个缺口），没有追加请求；跳到首尾共读 4 页，布局最多 16 行。方向键和 Home / End 可跨未挂载范围预览，Enter 跳转。140 轮桌面测试还覆盖了迟到的历史响应、鼠标悬停、滚轮、右键菜单及 Tab 焦点可见性。</li>
+<li><strong>不能把热返回当冷启动。</strong> 本次完整探针启动新进程到正文稳定为 <strong>1,507 ms</strong>，启动阶段仍观测到 3 个长任务，最长 99 ms。正文滚轮阶段帧回调间隔 P95 为 <strong>7.2 ms</strong>，没有观测到长任务。帧间隔不是 FPS，缓存回切也不代表首次打开或输入延迟。这里是单会话压力测试，不是 1,000 个侧栏任务或真实模型吞吐测试。</li>
+</ul>
+<h3>运行中、待审批与重启</h3>
+<ul>
+<li><strong>运行中先恢复当前轮。</strong> 新客户端显式请求 <code>initialDisplay=1&amp;displayMode=window&amp;liveDisplay=1</code>。引擎确认最新轮次、运行版本、执行尝试和待办审批与已发布状态一致后，返回完整当前轮、全量轻目录和最近的运行信息。实时内容和重连位置取自同一次流快照。旧正文按锚点读取，当前轮工具输出、思考和变更内容不套用已结束会话的预览预算。一个包含大工具输出和文件变更的 12 轮 HTTP 样本，快照由 <strong>1,076,926 B 降至 531,631 B</strong>，JSONL 测试确认未调用全历史读取；这只说明传输量，不表示实际等待时间也减半。SQLite 也验证了输出一致，但其底层仍会扫描全表中属于本会话的记录。</li>
+<li><strong>不拿历史覆盖实时输出。</strong> 140 轮 Electron 夹具在接收第 3 帧后主动断开本机 HTTP 连接，服务端推进到第 4 帧。重连从第 4 帧之后订阅，收到第 5 帧，离线内容完整、无重复。跳到最早后再回最新仍能看到输出。模拟进入待审批后重新加载，只有一张审批卡，命令和「拒绝」按钮可见、可用。测试没有发出真实命令或提交审批。另用引擎 HTTP 测试确认流缓存过期后，仍可从持久化状态恢复原审批。</li>
+<li><strong>安全回退。</strong> 老客户端、需要旧工具归属的计划、子代理恢复、压缩或补充消息、当前用户行未持久化、流出错或版本不匹配等情形保留原有恢复路径。大单轮仍可能很重；不能把窗口化理解成所有运行状态都只读一轮。</li>
+<li><strong>另一个空列表原因是退出太快。</strong> 旧版本会在发出保存通知后立即结束后台进程。现在先等会话相关服务完成收尾，再等后台把防抖队列写完并退出；3 秒无响应则强制结束并标记非正常关闭。最终构建不额外等待就关闭再启动，4 次都恢复了任务，其中 3 次确认关闭前目标记录尚未写到磁盘、关闭后已写入。这里验证的是正常退出，不保证强杀、断电、磁盘拒写时能保存，也不会找回已丢失的记录。</li>
+</ul>
+<h3 id="post-finish">任务刚结束时点进会话，多久能看、能输入？</h3>
+<p><strong>1 万轮会话，点击到能输入的中位数从 2,101 ms 降到 148 ms。</strong> 原来任务结束会触发两件与阅读无关的工作：为生成下一步建议再取一遍完整会话，以及在 Windows 上启动一个进程更新未读角标。两处都改了。这里测的是任务从运行中变为完成时立即点开，不是从首页返回一个已经静止的会话。</p>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>样本与打开方式</th>
+<th>点击 → 最新正文</th>
+<th>点击 → 输入生效</th>
+<th>服务端收到完成状态查询 → 输入生效</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>5,000 轮，侧栏 2 个任务，首次查看</td>
+<td>940 → <strong>88 ms</strong></td>
+<td>1,968 → <strong>102 ms</strong></td>
+<td>2,900 → <strong>141 ms</strong></td>
+</tr>
+<tr>
+<td>10,000 轮，侧栏 1,000 个任务，运行中打开过再切回</td>
+<td>2,052 → <strong>138 ms</strong></td>
+<td>2,101 → <strong>148 ms</strong></td>
+<td>3,047 → <strong>206 ms</strong></td>
+</tr>
+</tbody></table></div>
+<p><strong>计时方式。</strong> 同一台 Windows 机器，真实 Electron 客户端和鼠标事件，独立工作线程提供本机 HTTP 服务与隔离 SQLite 样本，模拟任务完成，不调用真实模型。每组新旧版本各测 3 次，交替顺序，分别取中位数。侧栏任务有 1,000 个时只挂载首批 12 行。前两列从目标任务收到鼠标按下开始；最后一列还含完成状态到达界面、等待可点击的时间，不含模型执行或轮询之前的等待。</p>
+<p>正文就绪要求目录数正确、加载遮罩消失、内容可见且包含本次结果标记。随后向可编辑输入框插入短文本，记录实际 <code>input</code> 事件，并再次核实文字保留，不发送消息。每次额外观察 3 秒。这个指标包含打开过程，并非单键输入延迟。<strong>没有原样复现用户报告的 5–10 秒</strong>，不能据此保证正式环境的最长等待时间。</p>
+<p><strong>两处等待，分别验证。</strong></p>
+<ol>
+<li><strong>后台建议不再读完整会话。</strong> 旧版除了前台首屏，还分别取回 93,844,050 B 和 187,762,485 B 的全量快照。现在先给前台 350 ms 的优先时间，立即打开时复用首屏，只取一次快照（1,315,430 B 和 2,587,063 B，包含完整轻目录）。两组建议请求都由两次变为一次。立即打开的 6 次旧版试验全部出现过至少一个 ≥ 50 ms 的渲染主线程长任务，新版 6 次均未观察到。1 万轮试验末的 JS 堆中位数从约 374 MB 降至 49 MB，不是峰值或整个进程的内存。</li>
+<li><strong>未读角标不再启动 PowerShell。</strong> 关闭建议后仍然有停顿。给诊断副本的主进程分段计时，绘制角标 PNG 用了 34 ms，创建子进程的调用本身阻塞了 928 ms；换用 Electron 原生 <code>setOverlayIcon</code> 后，单次调用为 7 ms。它解释了部分点击之前的等待，不能直接与表内各列相加。仍保留数字、99+、主题适配和已读清除；未逐台核验不同缩放屏幕上的图标观感。</li>
+</ol>
+<p><strong>如果当时不点开呢？</strong> 在 1 万轮样本中刻意晚 700 ms 点击，后台只预读了 34,312 B，点击到正文和输入的中位数为 129 / 135 ms。新引擎的 <code>tailOnly=1</code> 最多取最近 3 轮及其目录，响应连同运行信息和封套不得超过 384 KiB；若单轮也放不下则跳过（413），运行未结束或流已切换则拒绝（409）。客户端核对会话、轮次、运行版本和当前选择，丢弃过期响应；预读失败不会转而拉取全量，主动打开后仍可生成建议。</p>
+<p>这项硬上限只约束新引擎的后台响应，不会截断用户打开的历史。旧引擎可能忽略该参数，仍附带完整轻目录。JSONL 在索引未建立时可能扫描历史，SQLite 路径仍可能扫描该会话的记录，不能把响应大小理解成磁盘读取上限。完成下述滚动修复后，对最终构建又单独复查一次，两组点击到输入为 <strong>97 / 124 ms</strong>，未混入上表中位数。</p>
+<p><strong>历史空白、滑块跳动与快滚。</strong></p>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>实际操作</th>
+<th>之前的问题</th>
+<th>最终构建的验证结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>从首页回到长会话，再往上滚</td>
+<td>返回时滚动监听没有接上。滚动条已到上方，页面仍只显示末端几行</td>
+<td>在滚动容器就绪后订阅并立即校准。跨过未加载区后连续 4 帧检查视口有消息；另用 65 条消息从底到顶走两遍，两次均逐条核对可见正文和消息 ID，第二遍总高度稳定</td>
+</tr>
+<tr>
+<td>拖动右侧浮动滑块</td>
+<td>补页改变内容高度；目标 50% 曾落到 6.16%。展开过程后拖到顶，松手曾回跳约 1,830 像素</td>
+<td>拖动时跟随鼠标抓住的位置，暂停沿途预读和进度条开合；到顶松手优先读首段。普通、展开各测底部 → 中间 → 顶部 → 底部，8 次持有及释放检查的漂移均为 0 像素，首尾消息可见</td>
+</tr>
+<tr>
+<td>5,000 轮反复快滚、首尾跳转</td>
+<td>只看目录数或滚动高度，发现不了正文已空白</td>
+<td>8 轮共 1,280 次滚轮输入，48 个停顿检查点都有正文。共读 68 个展示页，未重取快照或完整历史；快滚阶段未观察到 ≥ 50 ms 长任务，各轮帧回调间隔 P95 为 7.2–7.3 ms</td>
+</tr>
+<tr>
+<td>正在输出时看旧消息</td>
+<td>拖动经过底部会触发跟随并改变视口高度</td>
+<td>140 轮模拟流验证：位于末尾时跟随、上翻时保留阅读位置、回到最新后恢复跟随。另测了等待确认、拒绝模拟操作、输入框增高和调整窗口</td>
+</tr>
+</tbody></table></div>
+<p><strong>滑块的一半不等于第 2,500 轮。</strong> 右侧表示当前排版的可滚动距离，未加载区只占一段。精确跳转用消息导航。此处用鼠标操作的是应用实际显示的浮动滑块，不是系统滚动槽；拖动途中不逐页读入，普通滚轮仍连续补页。另用 140 轮夹具验证按住不追读、松手只请求首段，迟到的结果不会把第一轮顶走。</p>
+<p>快滚测试每个检查点在滚轮输入后等待约 180 ms。8 轮快滚合计约 38 秒，各轮结束时均只挂载 4 个会话布局行、页面 644 个元素。强制垃圾回收后的 JS 堆从 21.89 MB 到 24.43 MB，第 7 轮为 24.40 MB。这里只能说明短测中的变化，不能证明每一帧都没有空白，也不能排除数小时后的内存增长。</p>
+<p><strong>本阶段回归。</strong> 客户端定向 210 项、引擎定向 97 项、Electron 3 个文件的 34 项全部通过，两端及本次前端测试类型检查通过。旧用例要求 65 条同时挂载，现改为两遍逐条核对、限制挂载数，并在完成测高后检查总高度变化不超过 2 像素。保留代码块与预览休眠、唤醒的高度检查，另测 24 轮会话屏外卸载、回到第一轮时实际高亮并显示预览。验证的是隔离构建，没有发布或改写正式数据库。</p>
+<p><strong>复测入口。</strong> 下列两条命令分别检查功能回归和快滚，不会直接得出上表中位数。使用新构建、已审阅的隔离样本，每次换一个输出目录。查看 <code>turns/result.json</code> 的 <code>rapidScroll.samples</code>、<code>phases[].details.visibleMessages</code>、<code>drags</code> 和 <code>validationFailures</code>。要重做表格，在相同样本的运行中 → 完成切换前后分别记录服务端、鼠标按下、正文就绪及输入事件，按上述方法交替复测，不要用页面加载耗时替代。</p>
+<p><code>node node_modules/@playwright/test/cli.js test --config e2e/config/playwright.config.ts e2e/message-navigation-ui.spec.ts e2e/work-sidebar-history-ui.spec.ts e2e/work-conversation-follow-ui.spec.ts --output .e2e-tmp/post-finish/recheck-01</code></p>
+<p><code>node scripts/diagnostics/conversation-scale-probe.mjs --app-entry out/main/index.js --sample .e2e-tmp/conversation-scale/sample.json --turns 5000 --sessions 1 --scenario turns --snapshot-mode window --scroll-cycles 8 --output .e2e-tmp/conversation-scale/scroll-recheck-01</code></p>
+<p><strong>代码入口。</strong> 客户端 <code>src/main/window-taskbar.ts</code>、<code>features/sessions/runtime.ts</code>、<code>background-next-step.ts</code>、<code>core/platform/overlay-scrollbar.ts</code>、<code>features/conversation/ConversationTurnWindow.tsx</code>、<code>ConversationView.tsx</code> 和 <code>useSessionConversationScrollIntent.ts</code>（前端相对 <code>src/renderer/src/</code>）。引擎 <code>src/api/http/initial-display.ts</code>、<code>routes/chat.ts</code> 和 <code>routes/conversation.ts</code>。本次 <code>chat.ts</code> 变动是共用原有首屏常量，不改变插件调用方式。</p>
+<h3>尚未覆盖与复测方法</h3>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>仍需验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>用户反馈的完成后卡住 5–10 秒</td>
+<td>隔离样本已分开测量完成状态查询、可见正文与输入生效，但未原样复现。仍需在出现卡顿的正式环境记录同一时间线，区分磁盘冷读、网络、引擎与窗口阻塞。</td>
+</tr>
+<tr>
+<td>大图片、超长差异、长时间快滚与常驻内存</td>
+<td>已验证实际使用的浮动滑块和短时双向快滚，尚未验证数小时连续使用、大图片、超长差异和其他平台的原生滚动槽。打开画布或成果面板仍可能读完整历史。</td>
+</tr>
+<tr>
+<td>超长单条回复</td>
+<td>另在 1 万轮样本中直接注入约 1,800 行的单条回复，各测一次。代码、表格、列表从点击到输入为 142 / 237 / 254 ms；代码组未见长任务，表格和列表的最长渲染任务仍有 123 / 140 ms。真实引擎可能延后加载大段文本，不能用这组压力样本预测线上时延。</td>
+</tr>
+<tr>
+<td>复杂恢复与写入操作</td>
+<td>断线重连、拒绝模拟审批和继续输出已有隔离测试。还需验证真实模型与工具的断线、审批、子代理、删除、回滚、重试、续跑、分支和重启组合。</td>
+</tr>
+</tbody></table></div>
+<p><strong>文档检查。</strong> 已审阅本次历史浏览、下一步建议和首屏常量的变化。只包含本次审阅范围的隔离契约检查通过；完整工作树仍有 7 个与本次消息列表无关的源码变动待审（导航、菜单、上下文预算、MCP、工具加载等），未代为确认。公开文档站 16 / 18 项通过：只读预览文案断言、工作台配置页 1,280 像素视口下的表格溢出（716 &gt; 678）仍未通过。</p>
+<p><strong>上阶段检查记录。</strong> 客户端定向 176 项、引擎定向 90 项、Electron 消息导航 7 项通过，两端类型检查、客户端构建和公开文档契约检查通过。扩展回归未全绿：客户端续跑 2 项、引擎延迟工具恢复 10 项在原版本也失败；子代理归档定位有 1 项间歇失败，单独重跑两种参数通过，原版本也有同类失败。文档站 16/18 通过，原有只读预览文案和 1280 px 表格溢出两项仍未通过。未弱化这些断言。</p>
+<p><strong>复测入口。</strong> 先构建客户端并准备已审阅的脱敏样本，输出目录每次换新。下面是独立完整探针，查看 <code>turns/result.json</code> 的 <code>homeReturns</code>、<code>phases</code>、<code>integrity</code>、<code>scrollChecks</code> 和 <code>validationFailures</code>。对照组使用相同的就绪条件、同一份隔离 SQLite 及专用重复返回探针，旧版不支持新的导航窗口断言。</p>
+<p><code>node scripts/diagnostics/conversation-scale-probe.mjs --app-entry out/main/index.js --sample .e2e-tmp/conversation-scale/sample.json --turns 5000 --scenario turns --snapshot-mode window --home-repeats 24 --output .e2e-tmp/conversation-scale/recheck-01</code></p>
+<p><strong>代码入口。</strong> 客户端：<code>src/renderer/src/features/conversation/shared/MessageNavRail.tsx</code>、<code>core/engine/useChat.ts</code>、<code>display-history.ts</code>、<code>src/main/shutdown.ts</code>、<code>src/main/utility/supervisor.ts</code>。引擎：<code>src/api/http/routes/chat.ts</code>、<code>src/api/http/initial-display.ts</code>、<code>src/storage/conversation/process-window.ts</code> 和 <code>jsonl-history.ts</code>。桌面交互回归在 <code>e2e/message-navigation-ui.spec.ts</code>。新协议需要两端配套构建，旧引擎可走兼容路径。</p>
 <h3>2026-12-23 调研原稿与分阶段基线</h3>
 <blockquote>
 <p><strong>截图中的判断基本正确。</strong> Codex 能先拿最近几轮，让左侧导航单独查位置，右侧正文只为已加载的内容和缺口计算高度。Aether 已经有虚拟列表；在本次实验中，耗时最多的工作发生在挂载消息之前。先改历史读取和状态恢复，再改滚动条对应的布局。</p>

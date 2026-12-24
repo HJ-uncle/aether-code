@@ -471,9 +471,9 @@ if (!gotTheLock) {
       canvas: () => canvasBoardStore.flush(),
       settings: () => flushSettingsStore(),
       nextStepCache: () => nextStepCacheStore.close(),
-      backgroundUtility: disposeBackgroundUtility,
       desktopUx: disposeDesktopUx
     },
+    disposeBackgroundUtility,
     disposeLsp,
     stopEngine: () => engineHost.stop(),
     finishUpdateExit,

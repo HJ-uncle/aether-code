@@ -5,6 +5,8 @@
  * Optional: --sample <export.json> --source-db <agent.db> --sessions 1000
  * --turns 1000 --scenario sessions|turns|both --output <directory-under-.e2e-tmp/conversation-scale>
  * --snapshot-mode full|tail|window (window exercises a shared three-turn snapshot and sparse navigation)
+ * --home-repeats 1..100 repeats home → cached task for the turns scenario.
+ * --scroll-cycles 1..40 adds rapid wheel reversals, edge jumps, real thumb drags and heap checkpoints (turns, window, >100 turns).
  * --verify-fixture-only validates both HTTP datasets without starting Electron.
  * --cpu-profile records the long transcript cold load from window attachment onward.
  * No production configuration, account rows, tokens or workspace files are copied.
@@ -33,6 +35,12 @@ const count = (key, fallback) => {
   if (!Number.isSafeInteger(value) || value < 1 || value > 10000) throw new Error(`${key} must be 1..10000`)
   return value
 }
+const scrollCycles = args.has('scroll-cycles') ? count('scroll-cycles', 1) : 0
+if (scrollCycles && (scrollCycles > 40 || !['turns', 'both'].includes(args.get('scenario') ?? 'both') ||
+  args.get('snapshot-mode') !== 'window' || count('turns', 1000) <= 100))
+  throw new Error('scroll-cycles requires 1..40 cycles, scenario turns or both, window snapshots and >100 turns')
+const homeRepeats = count('home-repeats', 1)
+if (homeRepeats > 100) throw new Error('home-repeats must be 1..100')
 const inside = target => {
   const absolute = path.resolve(target), relative = path.relative(base, absolute)
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Output must be a child of .e2e-tmp/conversation-scale')
@@ -352,6 +360,16 @@ async function memory(app, page) {
   } finally { await cdp.detach() }
 }
 
+// Only between timed bursts. Keep natural and forced-GC measurements separate;
+// a heap high-water mark alone does not show whether old pages were retained.
+async function collectedHeap(page) {
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    await cdp.send('HeapProfiler.collectGarbage')
+    return { usedBytes: (await cdp.send('Runtime.getHeapUsage')).usedSize, ...(await cdp.send('Memory.getDOMCounters')) }
+  } finally { await cdp.detach() }
+}
+
 async function scrollGeometry(locator) {
   return locator.evaluate(element => {
     const rect = element.getBoundingClientRect(), maximum = Math.max(0, element.scrollHeight - element.clientHeight)
@@ -362,6 +380,54 @@ async function scrollGeometry(locator) {
       gutter: element.offsetWidth - element.clientWidth - left - right,
       right: rect.right - right }
   })
+}
+
+// A correct scrollTop and smooth rAF can still describe an empty viewport.
+function visibleMessages(scroll) {
+  return scroll.evaluate(element => {
+    const viewport = element.getBoundingClientRect()
+    return [...element.querySelectorAll('.work-message')].filter(message => {
+      const rect = message.getBoundingClientRect()
+      return rect.bottom > viewport.top && rect.top < viewport.bottom && message.textContent?.trim()
+    }).length
+  })
+}
+
+// The app's floating grip has no native gutter. Measure the actual handle on
+// every drag: a newly loaded page can change its length and travel distance.
+async function dragOverlayThumb(page, scroll, turn, lastIndex) {
+  const bar = page.locator('.overlay-scrollbar--y.is-visible'), grip = bar.locator('.overlay-scrollbar__thumb')
+  const drags = []
+  for (const targetRatio of [1, .5, 0, 1]) {
+    await scroll.hover({ position: { x: 20, y: 120 } })
+    await settle(page, 80)
+    const before = await scrollGeometry(scroll)
+    const track = await bar.boundingBox({ timeout: 2000 }), thumb = await grip.boundingBox({ timeout: 2000 })
+    if (!track || !thumb || Math.abs(track.x + track.width - before.right) > 2 || Math.abs(track.y - before.trackTop) > 2)
+      throw new Error('Conversation overlay thumb does not belong to the reading pane')
+    const x = thumb.x + thumb.width / 2
+    const y = targetRatio === 0 ? track.y - 20 : targetRatio === 1 ? track.y + track.height + 20 : track.y + track.height / 2
+    await page.mouse.move(x, thumb.y + thumb.height / 2)
+    await page.mouse.down()
+    let held, heldLater
+    try {
+      await page.locator('.overlay-scrollbar--y.is-dragging').waitFor({ timeout: 2000 })
+      await page.mouse.move(x, y, { steps: 24 })
+      await settle(page, 160); held = await scrollGeometry(scroll)
+      await settle(page, 160); heldLater = await scrollGeometry(scroll)
+    } finally { await page.mouse.up() }
+    await settle(page, 180)
+    const released = await scrollGeometry(scroll)
+    const edgeMessage = targetRatio === .5 ? null : turn(targetRatio === 0 ? 0 : lastIndex).locator('.work-message').first()
+    const edgeLoaded = !edgeMessage || await edgeMessage.count() === 1
+    const hit = point => targetRatio === 0 ? Math.abs(point.top) <= 2 : targetRatio === 1
+      ? Math.abs(point.maximum - point.top) <= 2 : Math.abs(point.ratio - targetRatio) <= .03
+    drags.push({ targetRatio, before, held, heldLater, released, edgeLoaded, visibleMessages: await visibleMessages(scroll),
+      reachedRequestedRange: [held, heldLater, released].every(hit),
+      holdingDriftPx: Math.abs(heldLater.top - held.top), releaseDriftPx: Math.abs(released.top - heldLater.top) })
+  }
+  return { supported: true, drags, allTargetsReached: drags.every(drag => drag.reachedRequestedRange && drag.edgeLoaded && drag.visibleMessages > 0),
+    stable: drags.every(drag => drag.holdingDriftPx <= 4 && drag.releaseDriftPx <= 4) }
 }
 
 /** Native dragging must not use scrollTop writes: that would miss the browser's
@@ -509,8 +575,9 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
     result.phases.push(phase)
     // Keep later diagnostic phases available, but fail the final probe instead
     // of reporting a near-end ratio as a successfully visited real boundary.
-    if (details?.supported === true && details.allTargetsReached === false) result.validationFailures.push(`${name}: native scrollbar did not reach its requested endpoint/range`)
-    if (details?.supported === true && details.stable === false) result.validationFailures.push(`${name}: native scrollbar geometry or held/released position changed`)
+    if (details?.supported === true && details.allTargetsReached === false) result.validationFailures.push(`${name}: scrollbar missed its requested range or no message was visible`)
+    if (details?.supported === true && details.stable === false) result.validationFailures.push(`${name}: scrollbar geometry or held/released position changed`)
+    if (name.includes('overlay-thumb') && !phase.geometrySummary.stableViewport) result.validationFailures.push(name + ': viewport changed while dragging')
     json(path.join(directory, `${String(result.phases.length).padStart(2, '0')}-${name}.json`), phase)
     json(path.join(directory, 'result.json'), result)
   }
@@ -593,7 +660,31 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
     json(path.join(directory, 'result.json'), result)
     const longSession = fixture.sessions[0]
     const turn = index => page.locator(`.work-conversation-turn[data-turn-id="message:${longSession.id}-turn-${index}-message-0"]`)
-    if (scenario === 'turns' && snapshotMode === 'window' && longSession.turn_count > 100) {
+    const checkRail = async expected => {
+      const state = await page.locator('.chat__nav-waves').evaluate(list => {
+        const current = list.querySelector('[aria-current="true"]'), bounds = list.getBoundingClientRect()
+        const rect = current?.getBoundingClientRect()
+        return { catalog: Number(list.dataset.navCount), mounted: list.querySelectorAll('[data-nav-index]').length,
+          height: list.scrollHeight, current: current ? Number(current.dataset.navIndex) : null,
+          visible: Boolean(rect && rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1) }
+      })
+      if (state.catalog !== longSession.turn_count || state.mounted > 40 || !state.visible ||
+        Math.abs(state.height - state.catalog * 24) > 1 || (expected !== undefined && state.current !== expected))
+        throw new Error('Invalid navigation rail: ' + JSON.stringify(state))
+      return state
+    }
+    const sparse = scenario === 'turns' && snapshotMode === 'window' && longSession.turn_count > 100
+    const edge = async (name, index, settleMs = 400) => {
+      await page.getByRole('button', { name, exact: true }).first().click()
+      const row = turn(index)
+      await row.locator('.work-message--assistant').first().waitFor({ timeout: 10000 })
+      await settle(page, settleMs)
+      if (!await row.evaluate(node => {
+        const viewport = node.closest('.work-conversation__scroll').getBoundingClientRect(), rect = node.getBoundingClientRect()
+        return rect.bottom > viewport.top && rect.top < viewport.bottom
+      })) throw new Error('Navigation target mounted outside the viewport')
+    }
+    if (sparse) {
       await measure('conversation-sparse-navigation', async () => {
         const requests = () => fixture.requests.filter(r => r.endpoint === '/api/v1/conversation/display')
         const layout = async () => page.locator('.conversation-turn-window').evaluate(list => ({
@@ -601,24 +692,14 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
           mounted: list.querySelectorAll('.conversation-turn-window__row').length
         }))
         await settle(page, 700)
-        const idle = await layout()
+        const idle = { ...await layout(), rail: await checkRail(longSession.turn_count - 1) }
         const idlePages = requests().length
         if (idle.catalog !== longSession.turn_count || !idle.layout || idle.layout > 16 || idle.mounted > 24 || idlePages > 4)
           throw new Error('Idle conversation expanded beyond the initial display window')
-        const edge = async (name, index) => {
-          await page.getByRole('button', { name, exact: true }).first().click()
-          const row = turn(index)
-          await row.locator('.work-message--assistant').first().waitFor({ timeout: 10000 })
-          await settle(page, 400)
-          if (!await row.evaluate(node => {
-            const viewport = node.closest('.work-conversation__scroll').getBoundingClientRect(), rect = node.getBoundingClientRect()
-            return rect.bottom > viewport.top && rect.top < viewport.bottom
-          })) throw new Error('Navigation target mounted outside the viewport')
-        }
         await edge('回到顶部', 0)
-        const first = await layout()
+        const first = { ...await layout(), rail: await checkRail(0) }
         await edge('回到底部', longSession.turn_count - 1)
-        const last = await layout(), pages = requests().slice(idlePages)
+        const last = { ...await layout(), rail: await checkRail(longSession.turn_count - 1) }, pages = requests().slice(idlePages)
         if (pages.length > 10 || !pages.some(r => r.query.anchorMessageId === longSession.id + '-turn-0-message-0') ||
           [first, last].some(view => view.mounted > 24 || view.catalog !== idle.catalog || view.layout >= idle.catalog))
           throw new Error('Boundary navigation lost the catalog or scanned intervening history')
@@ -642,19 +723,54 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
       await measure('project-sidebar-native-thumb', () => dragNativeThumb(page, sidebar, [1, .5, 0]), '.work-sidebar__recent')
       await page.locator('.work-sidebar').getByRole('tab', { name: '最近', exact: true }).click()
     }
-    await measure('home-open', async () => {
-      await page.locator('.work-breadcrumb').click()
-      await page.locator('.work-home h1').waitFor()
-    })
-    await measure('home-return-to-task', async () => {
-      const row = page.locator(`.work-sidebar__task-row[data-task-id="${tasks.at(-1).id}"] .work-sidebar__task`).first()
-      await row.click()
-      await ready(fixture.sessions.at(-1))
-    })
+    const returnSamples = []
+    for (let repeat = 1; repeat <= (scenario === 'turns' ? homeRepeats : 1); repeat++) {
+      const suffix = repeat === 1 ? '' : '-' + repeat
+      const requestStart = fixture.requests.length
+      await measure('home-open' + suffix, async () => {
+        await page.locator('.work-breadcrumb').click()
+        await page.locator('.work-home h1').waitFor()
+      })
+      await measure('home-return-to-task' + suffix, async () => {
+        const row = page.locator(`.work-sidebar__task-row[data-task-id="${tasks.at(-1).id}"] .work-sidebar__task`).first()
+        await row.click()
+        await ready(fixture.sessions.at(-1))
+      })
+      const phase = result.phases.at(-1)
+      const reads = fixture.requests.slice(requestStart).filter(r => /\/(chat\/snapshot|conversation\/(display|history))$/.test(r.endpoint))
+      returnSamples.push({ elapsedMs: phase.elapsedMs, longTasks: phase.longTasks?.count ?? null, historyReads: reads.length,
+        ...(sparse ? { rail: await checkRail(longSession.turn_count - 1) } : {}) })
+    }
+    result.homeReturns = { ...summary(returnSamples.map(sample => sample.elapsedMs)), samples: returnSamples }
     for (let index = 0; index < Math.min(3, tasks.length > 1 ? tasks.length : 0); index++) {
       await measure(`switch-${index + 1}`, async () => {
         const row = page.locator(`.work-sidebar__task-row[data-task-id="${tasks[index].id}"] button`).first()
         await row.click(); await ready(fixture.sessions[index])
+      })
+    }
+    if (sparse) {
+      await measure('conversation-rail-keyboard', async () => {
+        const last = longSession.turn_count - 1
+        const wave = index => page.locator('.chat__nav-waves [data-nav-index="' + index + '"]')
+        const move = async (key, index) => {
+          await page.keyboard.press(key)
+          await page.waitForFunction(index => document.activeElement?.getAttribute('data-nav-index') === String(index), index, { timeout: 5000 })
+          await page.locator('.chat__nav-preview small').getByText('第 ' + (index + 1) + ' 条', { exact: true }).waitFor({ timeout: 5000 })
+        }
+        const activate = async index => {
+          await page.keyboard.press('Enter')
+          await turn(index).locator('.work-message--assistant').first().waitFor({ timeout: 10000 })
+          await settle(page)
+          return checkRail(index)
+        }
+        await wave(last).focus()
+        await move('Home', 0)
+        await move('ArrowDown', 1)
+        const second = await activate(1)
+        await move('End', last)
+        const tail = await activate(last)
+        await page.keyboard.press('Escape')
+        return { second, tail }
       })
     }
     await measure('conversation-scroll-wheel', async () => {
@@ -662,9 +778,48 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
       await scroll.hover({ position: { x: 20, y: 120 } })
       for (const direction of [-1, 1, -1, 1]) for (let step = 0; step < 6; step++) { await page.mouse.wheel(0, direction * 650); await settle(page, 100) }
     })
+    if (sparse && scrollCycles) {
+      const scroll = page.locator('.work-conversation__scroll')
+      const burst = async sign => {
+        const checks = []
+        await scroll.hover({ position: { x: 20, y: 120 } })
+        for (const steps of [48, -12, 24]) {
+          for (let i = 0; i < Math.abs(steps); i++) await page.mouse.wheel(0, sign * Math.sign(steps) * 650)
+          await settle(page)
+          checks.push(await visibleMessages(scroll))
+        }
+        return checks
+      }
+      result.rapidScroll = { wheelEventsPerCycle: 160, baseline: await collectedHeap(page), samples: [] }
+      for (let cycle = 1; cycle <= scrollCycles; cycle++) {
+        const offset = fixture.requests.length
+        await measure('conversation-rapid-scroll-' + cycle, async () => {
+          const older = await burst(-1)
+          await edge('回到顶部', 0, 180)
+          const first = await checkRail(0)
+          const newer = await burst(1)
+          await edge('回到底部', longSession.turn_count - 1, 180)
+          const last = await checkRail(longSession.turn_count - 1)
+          return { first, last, visibleMessages: [...older, ...newer] }
+        })
+        const phase = result.phases.at(-1), reads = fixture.requests.slice(offset)
+        if (phase.details.visibleMessages.includes(0)) result.validationFailures.push(phase.name + ': viewport still blank after wheel input')
+        if (!phase.geometry.some(item => item.top === 0) || !phase.geometry.some(item => item.top > item.viewport))
+          result.validationFailures.push(phase.name + ': no scroll range observed')
+        if (reads.some(r => /\/(chat\/snapshot|conversation\/history)$/.test(r.endpoint)))
+          result.validationFailures.push(phase.name + ': full transcript reloaded')
+        const pages = reads.filter(r => r.endpoint === '/api/v1/conversation/display')
+        result.rapidScroll.samples.push({ cycle, elapsedMs: phase.elapsedMs, frames: phase.rafIntervals,
+          longTasks: phase.longTasks, pages: pages.length, pageBytes: pages.reduce((n, r) => n + r.bytes, 0),
+          elements: phase.memory.connected.elements, turns: phase.memory.connected.mountedConversationTurns,
+          usedBytes: phase.memory.jsHeapUsedBytes, afterGc: await collectedHeap(page) })
+      }
+    }
     if (scenario === 'turns') {
       const scroll = page.locator('.work-conversation__scroll')
       await measure('conversation-native-thumb-full-range', () => dragNativeThumb(page, scroll, [1, .5, 0, 1]))
+      if (scrollCycles && !result.phases.at(-1).details.supported)
+        await measure('conversation-overlay-thumb-full-range', () => dragOverlayThumb(page, scroll, turn, longSession.turn_count - 1))
       await measure('conversation-expand-final-process', async () => {
         const finalTurn = turn(longSession.turn_count - 1)
         const toggle = finalTurn.getByRole('button', { name: /^(展开过程$|展开阶段过程，)/, expanded: false }).first()
@@ -676,6 +831,8 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
         return { expanded: true, geometry: await scrollGeometry(scroll) }
       })
       await measure('conversation-expanded-native-thumb-full-range', () => dragNativeThumb(page, scroll, [1, .5, 0, 1]))
+      if (scrollCycles && !result.phases.at(-1).details.supported)
+        await measure('conversation-expanded-overlay-thumb-full-range', () => dragOverlayThumb(page, scroll, turn, longSession.turn_count - 1))
     }
     result.integrity = await page.evaluate(() => {
       const window = document.querySelector('.conversation-turn-window')
@@ -684,9 +841,12 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
         mountedMessages: document.querySelectorAll('.work-conversation__content .work-message').length,
         pagingButtons: [...document.querySelectorAll('.work-conversation button')].filter(button => /查看更早消息|查看较新消息/.test(button.textContent ?? '')).length }
     })
-    result.scrollChecks = result.phases.filter(phase => phase.name.includes('native-thumb')).map(phase => ({ phase: phase.name,
+    result.scrollChecks = result.phases.filter(phase => phase.name.includes('-thumb')).map(phase => ({ phase: phase.name,
       supported: phase.details?.supported ?? false, allTargetsReached: phase.details?.allTargetsReached ?? false,
-      stable: phase.details?.stable === true && phase.geometrySummary.stableHeight === true && phase.geometrySummary.stableViewport === true }))
+      // A paged conversation may grow en route. Report that separately from drift while held.
+      stableHeight: phase.geometrySummary.stableHeight,
+      stable: phase.details?.stable === true && phase.geometrySummary.stableViewport === true &&
+        (phase.name.includes('overlay-thumb') || phase.geometrySummary.stableHeight === true) }))
     await page.screenshot({ path: inside(path.join(directory, 'final.png')) })
   } catch (error) {
     result.failure = String(error)

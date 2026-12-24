@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '../../renderer/src/core/engine/chat-recovery'
 import type { FinalResult } from '../final-result'
 import type { RootRun } from '../root-run'
-import { cacheDisplayHistory, mergeDisplayHistory } from '../../renderer/src/core/engine/display-history'
+import { cacheDisplayHistory, mergeDisplayHistory, snapshotDisplayCache } from '../../renderer/src/core/engine/display-history'
 import { applyProjectedFinalResult } from '../../renderer/src/core/engine/final-result'
 import { replayMessages } from '../../renderer/src/core/engine/chat-history'
 
@@ -137,6 +137,33 @@ test('legacy separately indexed supplements keep their live body only for the ex
     .toBe('live supplement reply')
   expect(mergeDisplayHistory(cache, current, live, [{ ...run, turnId: 'unrelated-turn' }])
     .find(message => message.id === 'supplement-answer')?.content).toBe('cached supplement reply')
+})
+
+test('a windowed live snapshot never replaces the stream cursor with disk output or loses a pending decision', () => {
+  for (const status of ['running', 'waiting'] as const) {
+    const active: RootRun = { ...run, status, pending: status === 'running' ? [] : [{ requestId: 'approval',
+      kind: 'permission', toolCallId: 'cmd', toolName: 'execute_command', args: { command: 'fixture-only' }, status: 'pending' }] }
+    const page = { schemaVersion: 1, grouping: 'root', messagesFromHistory: true, pageTruncated: true,
+      turns: [{ userMessageId: 'older', conversationId: 'earlier', preview: 'older request' },
+        { userMessageId: 'user', conversationId: run.turnId, preview: 'current request' }],
+      loadedTurnIds: ['user'], revision: 'r', mutationRevision: 'm', backend: 'jsonl', completeness: 'complete' }
+    const data: ChatRecoverySnapshot = { schemaVersion: 1, sessionId: run.sessionId, source: 'live', run: active,
+      executionRun: active, eventId: 'fixture:2', finished: status === 'waiting', runs: [active], todos: [], changes: [],
+      projection: [{ run: active }, { content: 'published prefix' }], displayHistory: page,
+      history: [{ id: 'user', role: 'user', content: 'current request', conversationId: run.turnId },
+        { id: 'answer', role: 'assistant', content: 'unpublished bytes', conversationId: run.turnId }] }
+    const cached = snapshotDisplayCache(data, null)
+    expect(cached?.page.turns).toHaveLength(2)
+    expect(cached?.bodies.size).toBe(1)
+    const restored = restoreChatSnapshot(data)
+    const merged = mergeDisplayHistory(cached, restored.messages, new Set(['user']), [active])
+    expect(merged.map(message => message.content)).toEqual(['current request', 'published prefix'])
+    expect(merged.at(-1)?.pending?.requestId).toBe(status === 'waiting' ? 'approval' : undefined)
+    expect(snapshotDisplayCache({ ...data, run: { ...active, userMessageId: 'other' } }, null)).toBeNull()
+    expect(snapshotDisplayCache({ ...data, executionRun: { ...active, version: active.version + 1 } }, null)).toBeNull()
+    expect(snapshotDisplayCache({ ...data, displayHistory: { ...page, messagesFromHistory: false, messages: data.history } }, null)).toBeNull()
+    expect(snapshotDisplayCache({ ...data, displayHistory: undefined }, cached)).toBeNull()
+  }
 })
 
 test('display history reuses an off-tail turn until its run or archived body actually changes', () => {

@@ -112,7 +112,7 @@ export function ComposerWorkspace({ sessionId, selectedPath, runId, draft, ready
         disabled={disabled} onClick={() => void select(null)}>
         <Icon name="folder-outline" size={15} aria-hidden="true" />
         <span><strong>默认工作区</strong><small>每个任务使用独立目录</small></span>
-        {!selectedPath && <Icon name="check" size={14} aria-hidden="true" />}
+        <span className="work-workspace-picker__check-slot" aria-hidden="true">{!selectedPath ? <Icon name="check" size={14} /> : null}</span>
       </button>
       {!!selection.history.length && <>
         <div className="work-workspace-picker__section">最近使用</div>
@@ -122,7 +122,7 @@ export function ComposerWorkspace({ sessionId, selectedPath, runId, draft, ready
             disabled={disabled} onClick={() => void select(item.path)}>
             <Icon name="folder-outline" size={15} aria-hidden="true" />
             <span><strong>{item.path.split(/[\\/]/).filter(Boolean).at(-1) || item.path}</strong><small dir="rtl"><bdi dir="ltr">{item.path}</bdi></small></span>
-            {selectedPath && sessionWorkspacePathKey(selectedPath) === sessionWorkspacePathKey(item.path) && <Icon name="check" size={14} aria-hidden="true" />}
+            <span className="work-workspace-picker__check-slot" aria-hidden="true">{selectedPath && sessionWorkspacePathKey(selectedPath) === sessionWorkspacePathKey(item.path) ? <Icon name="check" size={14} /> : null}</span>
           </button>)}
           {!history.length && <p className="work-workspace-picker__empty">没有匹配的工作区</p>}
         </div>

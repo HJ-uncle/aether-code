@@ -40,6 +40,11 @@ export interface UtilityRuntimeOptions {
   subagentWatchIntervalMs?: number
   kvBaseDir?: string
   kvDebounceMs?: number
+  /** Optional diagnostic callback invoked when a side-channel stream observer fails. */
+  onStreamObserverError?: (
+    error: unknown,
+    context: { clientId: number; eventType: string }
+  ) => void
   onShutdown?: () => void
 }
 
@@ -130,13 +135,53 @@ export function attachBackgroundUtilityRuntime(
     defaultWatchIntervalMs: options.subagentWatchIntervalMs
   })
 
+  const OBSERVER_ERROR_LOG_INTERVAL_MS = 5000
+  let lastObserverErrorLogAt = 0
+  let suppressedObserverErrors = 0
+  const reportStreamObserverError = (
+    error: unknown,
+    context: { clientId: number; eventType: string }
+  ): void => {
+    try {
+      if (options.onStreamObserverError) {
+        options.onStreamObserverError(error, context)
+        return
+      }
+      const now = Date.now()
+      if (now - lastObserverErrorLogAt < OBSERVER_ERROR_LOG_INTERVAL_MS) {
+        suppressedObserverErrors += 1
+        return
+      }
+      const suppressed = suppressedObserverErrors
+      suppressedObserverErrors = 0
+      lastObserverErrorLogAt = now
+      const detail = error instanceof Error ? error.message : String(error)
+      const suffix = suppressed > 0 ? ` (suppressed ${suppressed} similar errors)` : ''
+      console.warn(
+        `[background-utility] stream observer failed (client=${context.clientId}, event=${context.eventType}): ${detail}${suffix}`
+      )
+    } catch {
+      // Observer diagnostics must never interrupt live SSE delivery.
+    }
+  }
+
   const streamBridge = new EngineStreamBridge({
     postToMain,
     fetchImpl: options.fetchImpl,
     batchWindowMs: options.batchWindowMs,
     maxBatchSize: options.maxBatchSize,
     onStreamEvent: (clientId, event, endpoint) => {
-      subagentAggregator.ingestStreamEvent(clientId, event, endpoint)
+      try {
+        subagentAggregator.ingestStreamEvent(clientId, event, endpoint)
+      } catch (error) {
+        reportStreamObserverError(error, { clientId, eventType: event.type })
+      }
+    },
+    onStreamEventError: (error, context) => {
+      reportStreamObserverError(error, {
+        clientId: context.clientId,
+        eventType: context.eventType
+      })
     }
   })
 

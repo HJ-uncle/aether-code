@@ -265,6 +265,9 @@ export function ApplicationView({ renderSettings }: {
   }, [view.page, extensionHost.loading, extensions.pages, set])
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const modeMenuRef = useRef<HTMLDivElement | null>(null)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const moreMenuRef = useRef<HTMLDivElement | null>(null)
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [customAgents, setCustomAgents] = useState<Array<{ id: string; name: string; description?: string }>>([])
   const [customAgentsRevision, setCustomAgentsRevision] = useState(0)
   useEffect(() => subscribeAgentCatalogueChanges(() => setCustomAgentsRevision((value) => value + 1)), [])
@@ -311,6 +314,31 @@ export function ApplicationView({ renderSettings }: {
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [modeMenuOpen])
+  useEffect(() => {
+    if (!moreMenuOpen) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) setMoreMenuOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setMoreMenuOpen(false)
+        moreTriggerRef.current?.focus()
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [moreMenuOpen])
+  const moreCapabilities = useMemo(() => NAVIGATION.filter(item => item.group === 'capabilities'), [])
+  const moreSystemItems = useMemo(() => NAVIGATION.filter(item => item.group === 'system'), [])
+  const activeMoreItem = useMemo(
+    () => NAVIGATION.find(item => item.group !== 'work' && item.id === view.page) ?? null,
+    [view.page]
+  )
   const latestUserMessageId = controller.messages.findLast(message => message.role === 'user')?.id
   const latestDeliveryKey = useMemo(() => sessionFinalResultCatalog(controller.messages, task?.id ?? '').deliveryKey,
     [controller.messages, task?.id])
@@ -1096,7 +1124,10 @@ export function ApplicationView({ renderSettings }: {
               aria-label="切换 Agent"
               disabled={!controller.ready || controller.agentLocked}
               title={controller.agentLocked ? '运行中暂不可切换，本轮结束后可切换' : '切换 Agent（下一轮生效）'}
-              onClick={() => setModeMenuOpen((open) => !open)}
+              onClick={() => {
+                setMoreMenuOpen(false)
+                setModeMenuOpen((open) => !open)
+              }}
             >
               <span className="work-sidebar__brand">
                 {controller.agentId === 'builtin:developer'
@@ -1123,7 +1154,7 @@ export function ApplicationView({ renderSettings }: {
                     <strong>Aether Work</strong>
                     <small>创建、学习和探索</small>
                   </span>
-                  {!controller.agentId ? <Icon name="check" size={15} className="work-sidebar__mode-check" /> : null}
+                  <span className="work-sidebar__mode-check" aria-hidden="true">{!controller.agentId ? <Icon name="check" size={15} /> : null}</span>
                 </button>
                 <button
                   type="button"
@@ -1139,7 +1170,7 @@ export function ApplicationView({ renderSettings }: {
                     <strong>Aether Code</strong>
                     <small>构建、调试和发布</small>
                   </span>
-                  {controller.agentId === 'builtin:developer' ? <Icon name="check" size={15} className="work-sidebar__mode-check" /> : null}
+                  <span className="work-sidebar__mode-check" aria-hidden="true">{controller.agentId === 'builtin:developer' ? <Icon name="check" size={15} /> : null}</span>
                 </button>
                 {customAgents.length > 0 ? (
                   <>
@@ -1162,7 +1193,7 @@ export function ApplicationView({ renderSettings }: {
                             <strong>{agent.name}</strong>
                             {agent.description ? <small>{agent.description}</small> : null}
                           </span>
-                          {active ? <Icon name="check" size={15} className="work-sidebar__mode-check" /> : null}
+                          <span className="work-sidebar__mode-check" aria-hidden="true">{active ? <Icon name="check" size={15} /> : null}</span>
                         </button>
                       )
                     })}
@@ -1190,7 +1221,7 @@ export function ApplicationView({ renderSettings }: {
           <span>新任务</span>
         </button>
         <nav className="work-navigation">
-          {[...NAVIGATION.filter(item => item.group !== 'system').map(item => ({ ...item, key: item.id })), ...extensions.navigation.flatMap(item => isExtensionDestination(item.page) ? [{ id: item.page, label: item.title, icon: extensionIcon(item.icon), key: item.id, group: 'capabilities' as const }] : [])].map((item, index, list) => (
+          {[...NAVIGATION.filter(item => item.group === 'work').map(item => ({ ...item, key: item.id })), ...extensions.navigation.flatMap(item => isExtensionDestination(item.page) ? [{ id: item.page, label: item.title, icon: extensionIcon(item.icon), key: item.id, group: 'capabilities' as const }] : [])].map((item, index, list) => (
             <Fragment key={item.key}>
               {index > 0 && item.group !== list[index - 1]?.group ? <div className="work-navigation__divider" role="separator" /> : null}
               <button
@@ -1199,6 +1230,7 @@ export function ApplicationView({ renderSettings }: {
                 aria-current={view.page === item.id ? 'page' : undefined}
                 title={item.label}
                 onClick={() => {
+                  setMoreMenuOpen(false)
                   if (item.id === 'projects') setProjectSearchFocusRequest(request => request + 1)
                   navigate(item.id)
                 }}
@@ -1220,29 +1252,90 @@ export function ApplicationView({ renderSettings }: {
           onMoveTask={controller.moveTaskWorkspace}
           projectPreferencesKey={sessionStorageKey('aether.work.projects.v1', getEngineStorageKey())} />
         <div className="work-sidebar__bottom">
-          {/* 引擎监控属于低频诊断入口，固定在底部与设置同区，不占主导航列表。 */}
-          {NAVIGATION.filter(item => item.group === 'system').map(item => (
+          {/* 能力管理与系统入口统一收纳在底部「更多」上滑卡片中，释放侧栏任务列表视野。 */}
+          <div className="work-sidebar__more" ref={moreMenuRef}>
+            {moreMenuOpen ? (
+              <div
+                id="work-sidebar-more-card"
+                className="work-sidebar__more-card"
+                role="region"
+                aria-label="更多功能"
+              >
+                <div className="work-sidebar__more-list">
+                  {moreCapabilities.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="work-sidebar__more-item"
+                      aria-current={view.page === item.id ? 'page' : undefined}
+                      onClick={() => {
+                        setMoreMenuOpen(false)
+                        navigate(item.id)
+                      }}
+                    >
+                      <Icon name={item.icon} size={16} />
+                      <span>{item.label}</span>
+                      {view.page === item.id ? <i className="work-sidebar__more-dot" aria-hidden="true" /> : null}
+                    </button>
+                  ))}
+                </div>
+                <div className="work-sidebar__more-divider" role="separator" />
+                <div className="work-sidebar__more-list">
+                  {moreSystemItems.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="work-sidebar__more-item"
+                      aria-current={view.page === item.id ? 'page' : undefined}
+                      onClick={() => {
+                        setMoreMenuOpen(false)
+                        navigate(item.id)
+                      }}
+                    >
+                      <Icon name={item.icon} size={16} />
+                      <span>{item.label}</span>
+                      {view.page === item.id ? <i className="work-sidebar__more-dot" aria-hidden="true" /> : null}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="work-sidebar__more-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false)
+                      openAppSettings()
+                    }}
+                  >
+                    <Icon name="settings" size={16} />
+                    <span>设置</span>
+                    <kbd className="work-sidebar__more-kbd" aria-hidden="true">
+                      {navigator.platform.toLowerCase().includes('mac') ? '⌘,' : 'Ctrl+,'}
+                    </kbd>
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <button
-              key={item.id}
+              ref={moreTriggerRef}
               type="button"
-              className="work-navigation__item"
-              aria-current={view.page === item.id ? 'page' : undefined}
-              title={item.label}
-              onClick={() => navigate(item.id)}
+              className={`work-navigation__item work-sidebar__more-trigger${moreMenuOpen ? ' is-open' : ''}`}
+              aria-haspopup="true"
+              aria-expanded={moreMenuOpen}
+              aria-controls={moreMenuOpen ? 'work-sidebar-more-card' : undefined}
+              data-active-page={activeMoreItem ? 'true' : undefined}
+              title={activeMoreItem ? `更多（当前：${activeMoreItem.label}）` : '更多'}
+              onClick={() => {
+                setModeMenuOpen(false)
+                setMoreMenuOpen(open => !open)
+              }}
             >
-              <Icon name={item.icon} size={18} />
-              <span>{item.label}</span>
+              <Icon name="panels" size={18} />
+              <span>更多</span>
+              {activeMoreItem ? (
+                <em className="work-sidebar__more-active" aria-hidden="true">{activeMoreItem.label}</em>
+              ) : null}
+              <Icon name="chevron-up" size={12} className="work-sidebar__more-chevron" />
             </button>
-          ))}
-          <button
-            type="button"
-            className="work-navigation__item"
-            title="设置"
-            onClick={() => openAppSettings()}
-          >
-            <Icon name="settings" size={18} />
-            <span>设置</span>
-          </button>
+          </div>
         </div>
         {!view.collapsed && !compactNavigation ? (
           <div

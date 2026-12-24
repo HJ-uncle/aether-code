@@ -99,7 +99,7 @@ export function buildApplicationMenu({ application, settings, updateSettings, en
   menus.push({ label: '设置', items: [
     command('aether.view.appSettings', '打开设置'),
     group('settings-account', '账号与连接', [setting('account', '个人账号 / 登录'), setting('general', '引擎管理')]),
-    group('settings-appearance', '外观与键盘', [...appearance.map(item => ({ id: `appearance:${item.id}`, label: `${settings.appearance === item.id ? '✓ ' : ''}${item.label}`, onSelect: () => void updateSettings({ appearance: item.id }) })), setting('appearance', '强调色与视觉效果', true), command('aether.preferences.openKeybindings', '键盘快捷键', true)]),
+    group('settings-appearance', '外观与键盘', [...appearance.map(item => ({ id: `appearance:${item.id}`, label: item.label, checked: settings.appearance === item.id, onSelect: () => void updateSettings({ appearance: item.id }) })), setting('appearance', '强调色与视觉效果', true), command('aether.preferences.openKeybindings', '键盘快捷键', true)]),
     group('settings-editor', '编辑与工作区', ['editor', 'terminal', 'files', 'search', 'git', 'browser'].map(id => setting(id, { editor: '文本编辑器', terminal: '终端', files: '文件', search: '搜索', git: '源代码管理', browser: '浏览器' }[id]!))),
     group('settings-ai', 'AI 与工具', [command('aether.view.models', '模型'), command('aether.view.security', '安全策略'), command('aether.view.codegraph', '代码图索引'), setting('mcp', 'MCP'), setting('skills', '技能'), setting('knowledge', '知识库'), setting('memory', '记忆')])
   ] })

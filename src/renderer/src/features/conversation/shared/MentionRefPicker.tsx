@@ -162,7 +162,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
         : option.kind === 'agent' ? <Icon name={agentReferenceIcon(option.agent.id, option.agent.builtinRole)} size={16} />
         : <ToolkitIcon id={option.toolkitId} />}</span>
       <span className="mention-ref-picker__copy"><strong>{name}</strong><small className={isFile ? 'file-palette__path' : undefined}>{description}</small></span>
-      {enabled ? <span className="mention-ref-picker__check" aria-hidden="true"><Icon name="check" size={14} /></span> : null}
+      {option.kind === 'toolkit' ? <span className="mention-ref-picker__check" aria-hidden="true">{enabled ? <Icon name="check" size={14} /> : null}</span> : null}
     </button>
   }
   const hasFileScope = agentAlias === null && Boolean(root || sessionId)

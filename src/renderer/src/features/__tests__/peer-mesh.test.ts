@@ -60,13 +60,37 @@ describe('peer-mesh client', () => {
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
-  it('surfaces business error codes from mesh API envelope', async () => {
-    requestOrThrowMock.mockResolvedValueOnce({ code: 40311, message: '设备权限不足' })
+  it('surfaces errors when requestOrThrow rejects or returns empty payload', async () => {
+    requestOrThrowMock.mockRejectedValueOnce(new Error('设备权限不足'))
     await expect(getPeerMeshStatus()).rejects.toThrow('设备权限不足')
+
+    requestOrThrowMock.mockResolvedValueOnce(null)
+    await expect(getPeerMeshStatus()).rejects.toThrow('引擎未返回设备协同数据')
+  })
+
+  it('returns unwrapped data directly from requestOrThrow without double unwrapping', async () => {
+    requestOrThrowMock.mockResolvedValueOnce({
+      enabled: false,
+      running: false,
+      nodeId: 'node-1',
+      displayName: 'Dev-PC',
+      deviceClass: 'desktop',
+      publicKeyFingerprint: 'abcd',
+      listenHost: '0.0.0.0',
+      listenPort: 41235,
+      endpoints: [],
+      tags: [],
+      trustedPeerCount: 0,
+      discoveredPeerCount: 0,
+      activePairing: null
+    })
+    const status = await getPeerMeshStatus()
+    expect(status.nodeId).toBe('node-1')
+    expect(status.enabled).toBe(false)
   })
 
   it('forwards registered local project paths for Git affinity catalog diff', async () => {
-    requestOrThrowMock.mockResolvedValueOnce({ code: 200, data: { entries: [], counts: { total: 0 } } })
+    requestOrThrowMock.mockResolvedValueOnce({ entries: [], counts: { total: 0 } })
     await diffPeerSessions('peer-1')
     expect(requestOrThrowMock).toHaveBeenCalledWith(expect.objectContaining({
       method: 'POST',
@@ -78,33 +102,30 @@ describe('peer-mesh client', () => {
   it('captures rollback snapshot on pull, refreshes client shell, and shows undo toast', async () => {
     captureSnapshotMock.mockResolvedValueOnce({ sessionId: 's-1', previousTask: null, previousCanvasSerialized: null })
     requestOrThrowMock.mockResolvedValueOnce({
-      code: 200,
-      data: {
-        peerNodeId: 'peer-1',
+      peerNodeId: 'peer-1',
+      direction: 'pull',
+      workspaceMode: 'delta',
+      total: 1,
+      succeeded: 1,
+      failed: 0,
+      totalTransferredBytes: 2048,
+      durationMs: 42,
+      results: [{
+        sessionId: 's-1',
+        importedSessionId: 's-1',
         direction: 'pull',
+        ok: true,
+        txId: 'tx-99',
+        backupAvailable: true,
+        overwroteExisting: true,
         workspaceMode: 'delta',
-        total: 1,
-        succeeded: 1,
-        failed: 0,
-        totalTransferredBytes: 2048,
-        durationMs: 42,
-        results: [{
-          sessionId: 's-1',
-          importedSessionId: 's-1',
-          direction: 'pull',
-          ok: true,
-          txId: 'tx-99',
-          backupAvailable: true,
-          overwroteExisting: true,
-          workspaceMode: 'delta',
-          workspacePath: '/repo/demo',
-          restoredMessages: 10,
-          restoredWorkspaceFiles: 2,
-          transferredBytes: 2048,
-          durationMs: 40,
-          warnings: []
-        }]
-      }
+        workspacePath: '/repo/demo',
+        restoredMessages: 10,
+        restoredWorkspaceFiles: 2,
+        transferredBytes: 2048,
+        durationMs: 40,
+        warnings: []
+      }]
     })
 
     const onOpen = vi.fn()
@@ -127,9 +148,9 @@ describe('peer-mesh client', () => {
 
   it('calls Phase 3B capability scheduler, remote dispatch and approval passthrough routes', async () => {
     requestOrThrowMock
-      .mockResolvedValueOnce({ code: 200, data: { recommended: { nodeId: 'gpu-1', score: 92 }, candidates: [] } })
-      .mockResolvedValueOnce({ code: 200, data: { selectedPeerNodeId: 'gpu-1', run: { runId: 'mrun_1', status: 'running' } } })
-      .mockResolvedValueOnce({ code: 200, data: { approvalId: 'appr_1', status: 'approved' } })
+      .mockResolvedValueOnce({ recommended: { nodeId: 'gpu-1', score: 92 }, candidates: [] })
+      .mockResolvedValueOnce({ selectedPeerNodeId: 'gpu-1', run: { runId: 'mrun_1', status: 'running' } })
+      .mockResolvedValueOnce({ approvalId: 'appr_1', status: 'approved' })
 
     const sched = await scheduleMeshPeer({ requiredTags: ['gpu'] })
     expect(sched.recommended?.nodeId).toBe('gpu-1')
@@ -157,9 +178,9 @@ describe('peer-mesh client', () => {
 
   it('calls Phase 3C reverse WSS relay, offline queue drain and wakeup hook routes', async () => {
     requestOrThrowMock
-      .mockResolvedValueOnce({ code: 200, data: { enabled: true, connected: true, url: 'wss://relay.example.com/mesh-relay', onlinePeersViaRelay: ['iot-1'], reconnectAttempts: 0 } })
-      .mockResolvedValueOnce({ code: 200, data: { attempted: 2, delivered: 2, failed: 0 } })
-      .mockResolvedValueOnce({ code: 200, data: { peerNodeId: 'iot-1', triggered: ['wol'], wolSent: true, message: 'ok' } })
+      .mockResolvedValueOnce({ enabled: true, connected: true, url: 'wss://relay.example.com/mesh-relay', onlinePeersViaRelay: ['iot-1'], reconnectAttempts: 0 })
+      .mockResolvedValueOnce({ attempted: 2, delivered: 2, failed: 0 })
+      .mockResolvedValueOnce({ peerNodeId: 'iot-1', triggered: ['wol'], wolSent: true, message: 'ok' })
 
     const relay = await configureMeshRelay({ enabled: true, url: 'wss://relay.example.com/mesh-relay' })
     expect(relay.connected).toBe(true)

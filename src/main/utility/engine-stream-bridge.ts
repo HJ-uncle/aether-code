@@ -7,6 +7,7 @@ import type {
   StreamHttpRejectedDiagnostic,
   StreamRejectionSummary,
   UtilityPortToRendererMessage,
+  UtilityStreamEndDiagnostic,
   UtilityStreamMetrics,
   UtilityStreamStartMessage,
   UtilityToMainMessage
@@ -53,6 +54,16 @@ export interface EngineStreamBridgeOptions {
     clientId: number,
     event: StreamEvent,
     endpoint: { url: string; headers: Record<string, string> }
+  ) => unknown
+  /** Optional diagnostic hook when `onStreamEvent` throws or rejects. */
+  onStreamEventError?: (
+    error: unknown,
+    context: {
+      clientId: number
+      routeId: string
+      streamId: string
+      eventType: StreamEvent['type']
+    }
   ) => void
 }
 
@@ -60,6 +71,26 @@ const DEFAULT_BATCH_WINDOW_MS = 16
 const DEFAULT_MAX_BATCH_SIZE = 64
 
 const REQUEST_ID_PATTERN = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?:req|request)[_-][a-z0-9_-]{8,64})$/i
+const MAX_DIAGNOSTIC_ERROR_LENGTH = 240
+
+function extractSafePathname(url: string): string {
+  try {
+    return new URL(url).pathname
+  } catch {
+    return ''
+  }
+}
+
+function extractSafeRequestId(headers: Headers): string | undefined {
+  const requestId = headers.get('x-request-id')
+  return requestId && REQUEST_ID_PATTERN.test(requestId) ? requestId : undefined
+}
+
+function truncateDiagnosticMessage(message: string): string {
+  return message.length > MAX_DIAGNOSTIC_ERROR_LENGTH
+    ? `${message.slice(0, MAX_DIAGNOSTIC_ERROR_LENGTH)}…`
+    : message
+}
 
 function extractPortPayload(raw: unknown): unknown {
   if (raw && typeof raw === 'object' && 'data' in raw) {
@@ -94,6 +125,7 @@ export class EngineStreamBridge {
   private readonly batchWindowMs: number
   private readonly maxBatchSize: number
   private readonly onStreamEvent?: EngineStreamBridgeOptions['onStreamEvent']
+  private readonly onStreamEventError?: EngineStreamBridgeOptions['onStreamEventError']
   private readonly clients = new Map<number, AttachedClient>()
   private readonly streams = new Map<string, ActiveUtilityStream>()
   private readonly clientStreamRoutes = new Map<string, string>()
@@ -110,6 +142,7 @@ export class EngineStreamBridge {
         ? options.maxBatchSize
         : DEFAULT_MAX_BATCH_SIZE
     this.onStreamEvent = options.onStreamEvent
+    this.onStreamEventError = options.onStreamEventError
   }
 
   attachClient(clientId: number, port: UtilityClientPort): void {
@@ -295,8 +328,39 @@ export class EngineStreamBridge {
     }
   }
 
+  private reportStreamEventError(
+    error: unknown,
+    active: ActiveUtilityStream,
+    event: StreamEvent
+  ): void {
+    try {
+      this.onStreamEventError?.(error, {
+        clientId: active.clientId,
+        routeId: active.routeId,
+        streamId: active.streamId,
+        eventType: event.type
+      })
+    } catch {
+      // Diagnostic hooks must never interrupt live SSE delivery.
+    }
+  }
+
+  private notifyStreamEventObserver(active: ActiveUtilityStream, event: StreamEvent): void {
+    if (!this.onStreamEvent) return
+    try {
+      const result = this.onStreamEvent(active.clientId, event, active.endpoint)
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        void Promise.resolve(result).catch((error) => {
+          this.reportStreamEventError(error, active, event)
+        })
+      }
+    } catch (error) {
+      this.reportStreamEventError(error, active, event)
+    }
+  }
+
   private emitToRenderer(active: ActiveUtilityStream, event: StreamEvent): void {
-    this.onStreamEvent?.(active.clientId, event, active.endpoint)
+    this.notifyStreamEventObserver(active, event)
     if (event.type === 'payload' && !active.acknowledgement) {
       this.emitPayloadEvent(active, event)
       return
@@ -312,8 +376,24 @@ export class EngineStreamBridge {
   }
 
   private async runStream(req: UtilityStreamStartMessage, active: ActiveUtilityStream): Promise<void> {
+    const startedAt = Date.now()
+    const safePath = extractSafePathname(req.url)
+    let eventCount = 0
     let rejection: StreamRejectionSummary | undefined
     let httpRejected: StreamHttpRejectedDiagnostic | undefined
+    let diagnostic: UtilityStreamEndDiagnostic | undefined
+    const makeDiagnostic = (
+      outcome: UtilityStreamEndDiagnostic['outcome'],
+      extra: Partial<Omit<UtilityStreamEndDiagnostic, 'mode' | 'method' | 'path' | 'outcome' | 'durationMs' | 'eventCount'>> = {}
+    ): UtilityStreamEndDiagnostic => ({
+      mode: req.mode,
+      method: req.method,
+      path: safePath,
+      outcome,
+      durationMs: Math.max(0, Date.now() - startedAt),
+      eventCount,
+      ...extra
+    })
 
     try {
       const res = await this.fetchImpl(req.url, {
@@ -325,8 +405,15 @@ export class EngineStreamBridge {
       })
 
       if (!res.ok || !res.body) {
+        const safeRequestId = extractSafeRequestId(res.headers)
         const envelope = (await res.json().catch(() => ({}))) as { code?: number; message?: string }
         if (res.status === 409 && envelope.code === 40902) {
+          diagnostic = makeDiagnostic('snapshot-required-http', {
+            status: res.status,
+            code: envelope.code,
+            reason: 'retention-gap',
+            requestId: safeRequestId
+          })
           this.emitToRenderer(active, {
             streamId: req.streamId,
             type: 'snapshot-required',
@@ -334,10 +421,12 @@ export class EngineStreamBridge {
           })
           return
         }
-        const requestId = res.headers.get('x-request-id')
-        const safeRequestId =
-          requestId && REQUEST_ID_PATTERN.test(requestId) ? requestId : undefined
         httpRejected = { mode: req.mode, status: res.status, requestId: safeRequestId }
+        diagnostic = makeDiagnostic('http-rejected', {
+          status: res.status,
+          code: envelope.code,
+          requestId: safeRequestId
+        })
         const baseMessage = envelope.message || `引擎流式请求失败：HTTP ${res.status}`
         const message = safeRequestId
           ? `${baseMessage}\n引擎响应请求 ID：${safeRequestId}`
@@ -359,6 +448,7 @@ export class EngineStreamBridge {
 
       const contentType = res.headers.get('content-type') ?? ''
       if (!contentType.includes('text/event-stream')) {
+        const safeRequestId = extractSafeRequestId(res.headers)
         const text = await res.text()
         let message = `引擎返回了非流式响应（HTTP ${res.status}）`
         let code: number | undefined
@@ -369,6 +459,11 @@ export class EngineStreamBridge {
         } catch {
           // Non-JSON payload keeps default error message.
         }
+        diagnostic = makeDiagnostic('non-sse', {
+          status: res.status,
+          code,
+          requestId: safeRequestId
+        })
         const requestRejected = isExplicitRequestRejection(res.status, code)
         if (requestRejected) {
           rejection = { message, status: res.status, code }
@@ -398,6 +493,7 @@ export class EngineStreamBridge {
         for (const block of blocks) {
           const parsed = parseSseBlock(block)
           if (!parsed) continue
+          if (parsed.type === 'payload') eventCount += 1
           if (parsed.type === 'payload' && active.acknowledgement) {
             await active.acknowledgement.deliver((ackId) => {
               this.emitToRenderer(active, {
@@ -413,6 +509,9 @@ export class EngineStreamBridge {
             } satisfies StreamEvent)
           }
           if (parsed.type === 'snapshot-required') {
+            diagnostic = makeDiagnostic('snapshot-required-sse', {
+              reason: parsed.reason
+            })
             void reader.cancel().catch(() => {})
             return
           }
@@ -424,6 +523,7 @@ export class EngineStreamBridge {
       if (buffer.trim()) {
         const parsed = parseSseBlock(buffer)
         if (parsed) {
+          if (parsed.type === 'payload') eventCount += 1
           if (parsed.type === 'payload' && active.acknowledgement) {
             await active.acknowledgement.deliver((ackId) => {
               this.emitToRenderer(active, {
@@ -438,10 +538,17 @@ export class EngineStreamBridge {
               ...parsed
             } satisfies StreamEvent)
           }
-          if (parsed.type === 'done' || parsed.type === 'snapshot-required') return
+          if (parsed.type === 'snapshot-required') {
+            diagnostic = makeDiagnostic('snapshot-required-sse', {
+              reason: parsed.reason
+            })
+            return
+          }
+          if (parsed.type === 'done') return
         }
       }
 
+      diagnostic = makeDiagnostic('premature-eof')
       this.emitToRenderer(active, {
         streamId: req.streamId,
         type: 'error',
@@ -453,6 +560,9 @@ export class EngineStreamBridge {
         return
       }
       const raw = error instanceof Error ? error.message : String(error)
+      diagnostic = makeDiagnostic('error', {
+        errorMessage: truncateDiagnosticMessage(raw)
+      })
       const message = /terminated/i.test(raw)
         ? '生成中断：与引擎的连接被意外断开，请点击「继续」恢复'
         : raw
@@ -478,6 +588,7 @@ export class EngineStreamBridge {
         clientId: req.clientId,
         ...(rejection ? { rejection } : {}),
         ...(httpRejected ? { httpRejected } : {}),
+        ...(diagnostic ? { diagnostic } : {}),
         metrics: { ...active.metrics }
       })
     }

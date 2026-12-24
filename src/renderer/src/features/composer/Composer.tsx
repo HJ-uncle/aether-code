@@ -263,7 +263,14 @@ function ComposerView({
   }, [insertQuoteRef, controller.workspaceSelectionBusy, setScopedQuotes])
   const references = useSessionReferenceNavigation()
   const imageConversation = useImageConversation()
-  const draftState = useSessionDraft(controller.draftSource, controller.activeTask?.id ?? null)
+  const rawDraftState = useSessionDraft(controller.draftSource, controller.activeTask?.id ?? null)
+  const suppressInitialDraft = Boolean(!home && controller.suppressInitialDraft)
+  const draftState = useMemo(() => suppressInitialDraft ? {
+    text: '',
+    mentions: [],
+    ...(rawDraftState.imageEditBase !== undefined ? { imageEditBase: rawDraftState.imageEditBase } : {}),
+    mediaTurnDraft: undefined
+  } : rawDraftState, [suppressInitialDraft, rawDraftState])
   const restoredToolkitDraftScopes = useRef(new Set<string>())
   const mentionsRef = useRef<Mention[]>(draftState.mentions)
   const [mentionRevision, refreshMentionLabels] = useState(0)
@@ -549,8 +556,9 @@ function ComposerView({
       ? '附件正在上传，完成后可发送。'
       : ''
   const referencedAttachments = controller.attachmentsForMentions(draftState.mentions)
+  const visibleDraftAttachments = suppressInitialDraft ? [] : controller.attachments
   const currentAttachmentReferences = attachmentReferences(mergeSessionAttachments(
-    controller.attachments.filter(file => !file.inlineReference || !file.type.startsWith('image/') ||
+    visibleDraftAttachments.filter(file => !file.inlineReference || !file.type.startsWith('image/') ||
       referencedAttachments.some(selected => selected.path === file.path)), referencedAttachments))
   // Keep still-owned session receipts available for same-session cut→paste of
   // inline or history image chips that temporarily leave currentAttachmentReferences.

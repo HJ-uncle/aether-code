@@ -39,7 +39,11 @@ export function transitionWaitingStream(input: {
   }
   return {
     waitingStreamId: currentWaitingStreamId === streamId ? null : currentWaitingStreamId,
-    streaming: null
+    // A terminal __run__ frame is authoritative even when the trailing SSE
+    // `done` frame is delayed (for example while the engine runs post-turn
+    // auto-compaction). Release `streaming` immediately so sending and next-step
+    // recommendations are not blocked by transport tail latency.
+    streaming: isActiveStream ? false : null
   }
 }
 

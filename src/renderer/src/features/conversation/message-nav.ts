@@ -22,18 +22,114 @@ export function sessionConversationCatalog<T extends SessionNavigationGroup>(gro
     return user ? [[user.id, group] as const] : []
   }))
   const visibleIndex = sessionGroupedDisplayTurns(groups, index)
-  const known = new Set(visibleIndex?.map(turn => turn.userMessageId))
-  return [
-    ...(visibleIndex ?? []).map(turn => ({ id: `message:${turn.userMessageId}`, userMessageId: turn.userMessageId,
-      preview: turn.preview, group: byUser.get(turn.userMessageId) })),
-    ...groups.flatMap(group => {
-      const user = primaryUserMessage(group.messages)
-      if (user && known.has(user.id)) return []
-      const preview = group.messages.map(message => userMessageText(message.content).trim()).find(Boolean) ??
-        group.messages.flatMap(message => message.attachments ?? [])[0]?.name ?? '附件消息'
-      return [{ id: group.id, userMessageId: user?.id ?? '', preview, group }]
+  const toEntry = (group: T): ConversationCatalogEntry<T> => {
+    const user = primaryUserMessage(group.messages)
+    const preview = group.messages.map(message => userMessageText(message.content).trim()).find(Boolean) ??
+      group.messages.flatMap(message => message.attachments ?? [])[0]?.name ?? '附件消息'
+    return { id: group.id, userMessageId: user?.id ?? '', preview, group }
+  }
+  if (!visibleIndex?.length) return groups.map(toEntry)
+
+  const indexPos = new Map<string, number>()
+  const indexPosByConversation = new Map<string, number>()
+  for (let i = 0; i < visibleIndex.length; i++) {
+    const turn = visibleIndex[i]
+    indexPos.set(turn.userMessageId, i)
+    if (turn.conversationId) {
+      // Only use conversationId when it uniquely identifies one indexed turn.
+      indexPosByConversation.set(
+        turn.conversationId,
+        indexPosByConversation.has(turn.conversationId) ? -1 : i
+      )
+    }
+  }
+
+  const nextIndexedPos: Array<number | undefined> = Array.from({ length: groups.length })
+  let upcoming: number | undefined
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const user = primaryUserMessage(groups[i].messages)
+    const pos = user ? indexPos.get(user.id) : undefined
+    if (pos !== undefined) upcoming = pos
+    nextIndexedPos[i] = upcoming
+  }
+
+  const leading: ConversationCatalogEntry<T>[] = []
+  const before: Array<ConversationCatalogEntry<T>[] | undefined> = []
+  const after: Array<ConversationCatalogEntry<T>[] | undefined> = []
+  const trailing: ConversationCatalogEntry<T>[] = []
+  const push = (buckets: Array<ConversationCatalogEntry<T>[] | undefined>, pos: number, entry: ConversationCatalogEntry<T>): void => {
+    const list = buckets[pos]
+    if (list) list.push(entry)
+    else buckets[pos] = [entry]
+  }
+  const uniqueConversationPos = (group: T): number | undefined => {
+    let cid: string | undefined
+    for (const message of group.messages) {
+      if (!message.conversationId) continue
+      if (cid !== undefined && cid !== message.conversationId) return undefined
+      cid = message.conversationId
+    }
+    if (!cid) return undefined
+    const pos = indexPosByConversation.get(cid)
+    return pos !== undefined && pos >= 0 ? pos : undefined
+  }
+
+  let prevIndexedPos: number | undefined
+  let seenUnindexedUser = false
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i]
+    const user = primaryUserMessage(group.messages)
+    const indexed = user ? indexPos.get(user.id) : undefined
+    if (indexed !== undefined) {
+      prevIndexedPos = indexed
+      seenUnindexedUser = false
+      continue
+    }
+    const entry = toEntry(group)
+    if (!user) {
+      // Keep unhydrated/orphan segments near their owning or adjacent position
+      // instead of appending them past later indexed turns (and below recommendations).
+      const convPos = uniqueConversationPos(group)
+      if (convPos !== undefined) {
+        push(after, convPos, entry)
+        continue
+      }
+      if (seenUnindexedUser) {
+        trailing.push(entry)
+        continue
+      }
+      if (prevIndexedPos !== undefined) {
+        push(after, prevIndexedPos, entry)
+        continue
+      }
+      const nextPos = nextIndexedPos[i]
+      if (nextPos !== undefined) {
+        push(before, nextPos, entry)
+        continue
+      }
+      leading.push(entry)
+      continue
+    }
+    seenUnindexedUser = true
+    trailing.push(entry)
+  }
+
+  const result: ConversationCatalogEntry<T>[] = [...leading]
+  for (let i = 0; i < visibleIndex.length; i++) {
+    const turn = visibleIndex[i]
+    const beforeItems = before[i]
+    if (beforeItems) result.push(...beforeItems)
+    result.push({
+      id: `message:${turn.userMessageId}`,
+      userMessageId: turn.userMessageId,
+      preview: turn.preview,
+      group: byUser.get(turn.userMessageId)
     })
-  ]
+    const afterItems = after[i]
+    if (afterItems) result.push(...afterItems)
+  }
+  result.push(...trailing)
+  return result
 }
 
 export interface ConversationLayoutEntry<T extends SessionNavigationGroup> {

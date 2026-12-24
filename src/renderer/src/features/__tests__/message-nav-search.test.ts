@@ -1,7 +1,7 @@
 /** Pure navigation search: preserve ordered-prefix selection while bounding
  * geometry reads for large transcripts; no Electron or engine is launched. */
 import { expect, test } from 'vitest'
-import { resolveActiveNavId, resolveOrderedNavIndex, resolveScrubNavIndex } from '../conversation/shared/message-nav'
+import { resolveActiveNavId, resolveOrderedNavIndex, resolveScrubNavIndex, navWaveWindow } from '../conversation/shared/message-nav'
 
 test('ordered search preserves the linear prefix rule at boundaries and equal tops', () => {
   const anchors = [-18.5, 0, 0, 35.25, 190, 190, 740].map((top, index) => ({ id: `turn-${index}`, top }))
@@ -30,6 +30,22 @@ test('a fresh search follows disclosure height changes and does not reuse stale 
   for (let index = 1; index < tops.length; index++) tops[index] += 350
   expect(resolveOrderedNavIndex(tops.length, 200, index => tops[index])).toBe(0)
   expect(resolveOrderedNavIndex(tops.length, 800, index => tops[index])).toBe(3)
+})
+
+test('long navigation keeps a bounded window while preserving absolute offsets and edge reachability', () => {
+  for (const count of [0, 2, 26, 40, 41, 5000]) {
+    for (const offset of [-20, 0, 299, 460.5, 480, 5100, 60001.5, 119520, 300000]) {
+      const top = Math.min(Math.max(offset, 0), Math.max(0, count * 24 - 480))
+      const { start, end, before, after } = navWaveWindow(count, offset)
+      expect(start).toBeGreaterThanOrEqual(0)
+      expect(end).toBeLessThanOrEqual(count)
+      expect(end - start).toBe(Math.min(count, 40))
+      expect(start).toBeLessThanOrEqual(Math.floor(top / 24))
+      expect(end).toBeGreaterThanOrEqual(Math.min(count, Math.ceil((top + 480) / 24)))
+      expect(before).toBe(24 * start)
+      expect(before + 24 * (end - start) + after).toBe(count * 24)
+    }
+  }
 })
 
 test('scrub index maps vertical pointer position with scroll offset and clamps bounds', () => {

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
-import { getEngineSource, getEngineStorageKey, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { getModelState } from '@renderer/core/engine/model-store'
 import { resolveUtilityChatModel } from '@renderer/core/engine/model-selection'
 import type { EngineRequestInput, NextStepCacheItem, NextStepCacheReadResult, NextStepCacheTarget } from '@shared/ipc'
@@ -91,23 +91,35 @@ function getCacheBridge(): NextStepCacheBridge | null {
   return bridge ?? null
 }
 
+const EMBEDDED_ENGINE_SCOPE = 'embedded'
+
+/** 规范化持久化缓存的 engineScope；内置无账号引擎为空串时使用稳定非空标识。 */
+export function nextStepEngineScope(source: string): string {
+  return source || EMBEDDED_ENGINE_SCOPE
+}
+
 function parseScopeKey(scopeKey: string): { source: string; sessionId: string } | null {
   const first = scopeKey.indexOf(':')
   if (first < 0) return null
   const second = scopeKey.indexOf(':', first + 1)
   if (second < 0) return null
-  const source = scopeKey.slice(first + 1, second)
-  const sessionId = scopeKey.slice(second + 1)
-  if (!source || !sessionId) return null
-  return { source, sessionId }
+  const rawSource = scopeKey.slice(first + 1, second)
+  const rawSessionId = scopeKey.slice(second + 1)
+  if (!rawSessionId) return null
+  try {
+    const source = decodeURIComponent(rawSource)
+    const sessionId = decodeURIComponent(rawSessionId)
+    if (!sessionId) return null
+    return { source, sessionId }
+  } catch {
+    return null
+  }
 }
 
 function resolveCacheSession(scopeKey: string): { engineScope: string; sessionId: string } | null {
   const parsed = parseScopeKey(scopeKey)
   if (!parsed) return null
-  const storageKey = getEngineStorageKey()
-  if (!storageKey) return null
-  return { engineScope: `${storageKey}:${parsed.source}`, sessionId: parsed.sessionId }
+  return { engineScope: nextStepEngineScope(parsed.source), sessionId: parsed.sessionId }
 }
 
 function resolveCacheTarget(scopeKey: string, answerKey: string): NextStepCacheTarget | null {
@@ -118,7 +130,7 @@ function resolveCacheTarget(scopeKey: string, answerKey: string): NextStepCacheT
 }
 
 export function nextStepScopeKey(source: string, taskId: string, epoch = getEngineSource()): string {
-  return `${epoch}:${source}:${taskId}`
+  return `${epoch}:${encodeURIComponent(source)}:${encodeURIComponent(taskId)}`
 }
 
 function emit(): void {
@@ -409,6 +421,14 @@ export function requestNextStepRecommendations(
           emit()
           return
         }
+      }
+      // Cache miss confirmed: reveal the loading indicator immediately instead of
+      // leaving a blank 300ms gap before the generation request completes.
+      clearPendingTimer(entry)
+      if (!entry.loadingVisible) {
+        entry.loadingVisible = true
+        refreshSnapshot(entry)
+        emit()
       }
       const response = await generator({
         model,

@@ -131,6 +131,7 @@ export interface NativeApplicationMenuSourceItem {
   id: string
   label: string
   disabled?: boolean
+  checked?: boolean
   separatorBefore?: boolean
   children?: NativeApplicationMenuSourceItem[]
   command?: string
@@ -158,9 +159,10 @@ export function buildMacNativeMenuSnapshot(
     const itemPath = [...path, index]
     const roleId = roleReplacements[item.id]
     if (roleId) return [{ label: item.label, id: roleId, separatorBefore: item.separatorBefore }]
-    const checked = item.label.startsWith('✓ ')
+    const hasPrefix = item.label.startsWith('✓ ')
+    const checked = Boolean(item.checked) || hasPrefix
     return [{
-      label: checked ? item.label.slice(2) : item.label, id: nativeMenuActionId(itemPath),
+      label: hasPrefix ? item.label.slice(2) : item.label, id: nativeMenuActionId(itemPath),
       disabled: item.disabled, checked: checked || undefined, separatorBefore: item.separatorBefore,
       accelerator: item.command && !item.disabled ? accelerator(item.command) : undefined,
       children: item.children?.map((child, childIndex) => convert([child], [...itemPath, childIndex])[0])

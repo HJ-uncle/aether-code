@@ -17,6 +17,7 @@ import { allowRoot, invalidateSessionFileTarget } from '@renderer/core/workspace
 import { canvasStorageKey, forgetCanvasBoard } from '../canvas/canvas-board'
 import { forgetSubagentPanelMemory } from '../collaboration/SubagentsPanel'
 import { forgetConversationViewCache } from '../conversation/ConversationView'
+import { nextStepEngineScope } from '../conversation/next-step-store'
 import { removePendingSession } from '../history/pending-sessions'
 import {
   normalizeProjectPath,
@@ -148,7 +149,7 @@ export function invalidateRendererSessionCaches(source: string, sessionId: strin
       forgetCanvasBoard(localStorage, source, sessionId)
     } catch { /* ignore */ }
   }
-  void window.aether?.nextStepCache?.deleteSession(source, sessionId).catch(() => undefined)
+  void window.aether?.nextStepCache?.deleteSession(nextStepEngineScope(source), sessionId).catch(() => undefined)
 }
 
 export interface ClientSessionRollbackSnapshot {

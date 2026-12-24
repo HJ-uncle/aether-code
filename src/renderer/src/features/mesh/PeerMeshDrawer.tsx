@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { Component, useCallback, useEffect, useMemo, useState, type ErrorInfo, type JSX, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
 import { pickFolder } from '@renderer/core/workspace/fs-client'
 import { Icon } from '@renderer/ui/icons'
+import { Select, type SelectOption } from '@renderer/ui/Select'
 import type {
   CatalogDiffEntry,
   CatalogDiffSummary,
@@ -50,10 +53,49 @@ import {
 import './peer-mesh-drawer.css'
 
 const DEVICE_CLASS_LABEL: Record<DeviceClass, string> = {
-  desktop: '桌面端',
+  desktop: '个人电脑',
   server: '服务器',
-  'iot-edge': '物联网/边缘'
+  'iot-edge': '边缘设备'
 }
+
+const DEVICE_CLASS_OPTIONS: SelectOption[] = [
+  {
+    value: 'desktop',
+    label: '个人电脑',
+    icon: 'layout-panel-left',
+    description: '日常办公电脑，适合发起同步或交办任务。'
+  },
+  {
+    value: 'server',
+    label: '服务器',
+    icon: 'engine',
+    description: '长期开机的云主机或高配机，适合接手耗时任务。'
+  },
+  {
+    value: 'iot-edge',
+    label: '边缘 / 物联网设备',
+    icon: 'globe',
+    description: '树莓派等低功耗设备，弱网可通过中继连接。'
+  }
+]
+
+const TRUST_LEVEL_OPTIONS: SelectOption[] = [
+  {
+    value: 'view',
+    label: '仅查看',
+    description: '对方只能看到会话目录，不能同步或执行任务。'
+  },
+  {
+    value: 'sync',
+    label: '可同步会话',
+    description: '允许双方拉取或推送对话与项目文件。'
+  },
+  {
+    value: 'dispatch',
+    label: '可同步并调度',
+    description: '除同步外，还允许把任务交给这台设备远程执行。'
+  }
+]
 
 const DIFF_STATUS_LABEL: Record<CatalogDiffEntry['status'], string> = {
   'remote-only': '仅对端',
@@ -71,11 +113,106 @@ const AFFINITY_LABEL: Record<CatalogDiffEntry['workspaceAffinity'], string> = {
   'scratch-only': '仅临时区'
 }
 
+const DEFAULT_ENGINE_PORT = 12323
+
+function derivePeerEngineUrl(peer: TrustedPeerRecord, preferredPort: number): string {
+  const endpoint = (peer.endpoints ?? []).find(Boolean) ?? ''
+  const fallbackPort = Number.isInteger(preferredPort) && preferredPort > 0 && preferredPort <= 65535
+    ? preferredPort
+    : DEFAULT_ENGINE_PORT
+  if (!endpoint) return `http://127.0.0.1:${fallbackPort}`
+  try {
+    const parsed = new URL(endpoint)
+    const protocol = parsed.protocol === 'https:' ? 'https:' : 'http:'
+    return `${protocol}//${parsed.hostname}:${fallbackPort}`
+  } catch {
+    return endpoint
+  }
+}
+
+function peerMatchesEngineTarget(
+  peer: TrustedPeerRecord,
+  currentTarget: string,
+  engineMode: 'embedded' | 'remote'
+): boolean {
+  if (engineMode !== 'remote' || !currentTarget.trim()) return false
+  try {
+    const targetUrl = new URL(currentTarget)
+    return (peer.endpoints ?? []).some(endpoint => {
+      try {
+        const peerUrl = new URL(endpoint)
+        return peerUrl.hostname.toLowerCase() === targetUrl.hostname.toLowerCase()
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return false
+  }
+}
+
+class PeerMeshErrorBoundary extends Component<
+  { onClose: () => void; children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null }
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('[peer-mesh] 设备协同抽屉渲染异常', error, info.componentStack)
+  }
+
+  render(): ReactNode {
+    if (this.state.error) {
+      return (
+        <div className="peer-mesh-backdrop" onClick={this.props.onClose}>
+          <div className="peer-mesh-drawer" role="dialog" aria-label="局域网设备协同" onClick={e => e.stopPropagation()}>
+            <div className="peer-mesh-header">
+              <div className="peer-mesh-header__title">
+                <Icon name="globe" size={16} />
+                <span>设备协同与会话同步</span>
+              </div>
+              <button type="button" className="peer-mesh-btn peer-mesh-btn--ghost" aria-label="关闭" onClick={this.props.onClose}>
+                <Icon name="close" size={15} />
+              </button>
+            </div>
+            <div className="peer-mesh-off">
+              <div style={{ fontSize: 15, fontWeight: 600 }}>设备协同面板加载遇到异常</div>
+              <div style={{ maxWidth: 460, fontSize: 13, color: 'var(--fg-muted)', lineHeight: 1.6 }}>
+                {this.state.error.message || '请确认已重启应用加载最新内嵌引擎后重试。'}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="peer-mesh-btn peer-mesh-btn--primary"
+                  onClick={() => this.setState({ error: null })}
+                >
+                  重试
+                </button>
+                <button type="button" className="peer-mesh-btn" onClick={this.props.onClose}>
+                  关闭
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 export function PeerMeshDrawer({
   onOpenSession
 }: {
   onOpenSession: (sessionId: string) => void
 }): JSX.Element | null {
+  const { engine, userSettings, refreshSettings } = useApp()
+  const currentEngineMode = engine.snapshot.mode === 'remote' ? 'remote' : userSettings.engineMode
+  const currentEngineTarget = engine.snapshot.baseUrl || (userSettings.engineMode === 'remote' ? userSettings.remoteBaseUrl : '')
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [status, setStatus] = useState<PeerMeshStatus | null>(null)
@@ -96,6 +233,84 @@ export function PeerMeshDrawer({
   const [pairCode, setPairCode] = useState('')
   const [pairingBusy, setPairingBusy] = useState(false)
 
+  // Switch active engine to a paired peer
+  const [switchPeer, setSwitchPeer] = useState<TrustedPeerRecord | null>(null)
+  const [switchUrl, setSwitchUrl] = useState('')
+  const [switchToken, setSwitchToken] = useState('')
+  const [switchBusy, setSwitchBusy] = useState(false)
+  const [switchError, setSwitchError] = useState('')
+
+  const openSwitchEngineDialog = useCallback((peer: TrustedPeerRecord): void => {
+    setSwitchPeer(peer)
+    setSwitchUrl(derivePeerEngineUrl(peer, userSettings.preferredPort))
+    setSwitchToken('')
+    setSwitchError('')
+  }, [userSettings.preferredPort])
+
+  const handleConfirmSwitchEngine = useCallback(async (): Promise<void> => {
+    if (!switchPeer || switchBusy) return
+    const trimmedUrl = switchUrl.trim().replace(/\/+$/, '')
+    if (!trimmedUrl) {
+      setSwitchError('请输入对方的引擎服务地址，例如 http://192.168.1.20:12323。')
+      return
+    }
+    try {
+      const parsed = new URL(trimmedUrl)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        setSwitchError('引擎地址必须以 http:// 或 https:// 开头。')
+        return
+      }
+    } catch {
+      setSwitchError('引擎地址格式不正确，例如 http://192.168.1.20:12323。')
+      return
+    }
+    setSwitchBusy(true)
+    setSwitchError('')
+    try {
+      const result = await window.aether.engine.applyConnection({
+        engineMode: 'remote',
+        preferredPort: userSettings.preferredPort,
+        remoteBaseUrl: trimmedUrl,
+        autoStartEngine: userSettings.autoStartEngine,
+        ...(switchToken.trim() ? { instanceToken: switchToken.trim() } : {})
+      })
+      await refreshSettings()
+      if (result.phase === 'error') {
+        throw new Error(result.error || '无法连接到该设备引擎，请检查地址、端口和访问令牌。')
+      }
+      toast.success(`已切换为「${switchPeer.displayName}」的引擎`)
+      setSwitchPeer(null)
+      setOpen(false)
+    } catch (err) {
+      setSwitchError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSwitchBusy(false)
+    }
+  }, [switchPeer, switchBusy, switchUrl, switchToken, userSettings.preferredPort, userSettings.autoStartEngine, refreshSettings])
+
+  const handleSwitchBackLocal = useCallback(async (): Promise<void> => {
+    if (switchBusy) return
+    setSwitchBusy(true)
+    try {
+      const result = await window.aether.engine.applyConnection({
+        engineMode: 'embedded',
+        preferredPort: userSettings.preferredPort,
+        remoteBaseUrl: userSettings.remoteBaseUrl,
+        autoStartEngine: userSettings.autoStartEngine
+      })
+      await refreshSettings()
+      if (result.phase === 'error') {
+        throw new Error(result.error || '切回本机引擎失败')
+      }
+      toast.success('已切回本机引擎')
+      setOpen(false)
+    } catch (err) {
+      toast.error(`切回本机引擎失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setSwitchBusy(false)
+    }
+  }, [switchBusy, userSettings.preferredPort, userSettings.remoteBaseUrl, userSettings.autoStartEngine, refreshSettings])
+
   // Diff & sync selection UI
   const [diff, setDiff] = useState<CatalogDiffSummary | null>(null)
   const [diffLoading, setDiffLoading] = useState(false)
@@ -106,8 +321,9 @@ export function PeerMeshDrawer({
   const [asCopy, setAsCopy] = useState(false)
   const [syncing, setSyncing] = useState(false)
 
-  // Phase 3B & 3C main tabs: sync | dispatch | iot
-  const [activeTab, setActiveTab] = useState<'sync' | 'dispatch' | 'iot'>('sync')
+  // Default view is simple session sync; power-user 3B/3C controls live behind Advanced.
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [handoffingId, setHandoffingId] = useState<string | null>(null)
 
   // Phase 3B: capability scheduler, handoff & live remote runs / approval passthrough
   const [scheduleTags, setScheduleTags] = useState('')
@@ -136,11 +352,16 @@ export function PeerMeshDrawer({
     setLoading(true)
     try {
       const [s, peers] = await Promise.all([getPeerMeshStatus(), listMeshPeers()])
+      if (!s || typeof s !== 'object') {
+        throw new Error('引擎未返回有效的设备协同状态')
+      }
+      const nextTrusted = Array.isArray(peers?.trusted) ? peers.trusted : []
+      const nextDiscovered = Array.isArray(peers?.discovered) ? peers.discovered : []
       setStatus(s)
-      setDraftName(prev => prev || s.displayName)
-      setDraftClass(s.deviceClass)
-      setTrusted(peers.trusted)
-      setDiscovered(peers.discovered)
+      setDraftName(prev => prev || s.displayName || '')
+      setDraftClass(s.deviceClass ?? 'desktop')
+      setTrusted(nextTrusted)
+      setDiscovered(nextDiscovered)
       setTicket(s.activePairing ? {
         ...s.activePairing,
         nodeId: s.nodeId,
@@ -149,8 +370,8 @@ export function PeerMeshDrawer({
         createdAt: Date.now()
       } : null)
       setSelectedPeerId(prev => {
-        if (prev && peers.trusted.some(p => p.nodeId === prev)) return prev
-        return peers.trusted[0]?.nodeId ?? null
+        if (prev && nextTrusted.some(p => p.nodeId === prev)) return prev
+        return nextTrusted[0]?.nodeId ?? null
       })
     } catch (error) {
       toast.error(`读取设备协同状态失败：${error instanceof Error ? error.message : String(error)}`)
@@ -197,20 +418,27 @@ export function PeerMeshDrawer({
     if (!open || !status?.running) return
     const refreshLive = () => {
       void listMeshPeers().then(res => {
-        setTrusted(res.trusted)
-        setDiscovered(res.discovered)
+        if (Array.isArray(res?.trusted)) setTrusted(res.trusted)
+        if (Array.isArray(res?.discovered)) setDiscovered(res.discovered)
       }).catch(() => undefined)
-      void listMeshDispatchRuns().then(setRuns).catch(() => undefined)
-      void listMeshOfflineQueue().then(setOfflineQueue).catch(() => undefined)
+      void listMeshDispatchRuns().then(r => {
+        if (Array.isArray(r)) setRuns(r)
+      }).catch(() => undefined)
+      void listMeshOfflineQueue().then(q => {
+        if (Array.isArray(q)) setOfflineQueue(q)
+      }).catch(() => undefined)
       void getMeshRelayStatus().then(r => {
-        setRelayStatus(r)
-        setRelayUrlDraft(prev => prev || r.url || '')
+        if (r && typeof r === 'object') {
+          setRelayStatus(r)
+          setRelayUrlDraft(prev => prev || r.url || '')
+        }
       }).catch(() => undefined)
     }
     refreshLive()
-    const timer = window.setInterval(refreshLive, activeTab === 'dispatch' ? 1500 : 4000)
+    const hasActiveRun = runs.some(r => r.status === 'running' || r.status === 'waiting-approval' || (r.pendingApprovals ?? []).length > 0)
+    const timer = window.setInterval(refreshLive, showAdvanced || hasActiveRun ? 1500 : 4000)
     return () => window.clearInterval(timer)
-  }, [open, status?.running, activeTab])
+  }, [open, status?.running, showAdvanced, runs])
 
   // Countdown tick for active 6-digit pairing ticket
   useEffect(() => {
@@ -383,39 +611,84 @@ export function PeerMeshDrawer({
     }
   }
 
+  const handleQuickHandoff = async (entry: CatalogDiffEntry) => {
+    if (!selectedPeer || handoffingId) return
+    setHandoffingId(entry.sessionId)
+    try {
+      const res = await handoffSessionToPeer({
+        peerNodeId: selectedPeer.nodeId,
+        sessionId: entry.sessionId,
+        workspaceMode
+      })
+      toast.success(`已交给 ${res.targetDisplayName} 继续执行`)
+      setRuns(await listMeshDispatchRuns())
+    } catch (err) {
+      toast.error(`交办执行失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setHandoffingId(null)
+    }
+  }
+
   if (!open) return null
 
   const remainingSec = ticket ? Math.max(0, Math.ceil((ticket.expiresAt - nowTick) / 1000)) : 0
+  const activeRuns = runs.filter(
+    r => r.status === 'running' || r.status === 'waiting-approval' || (r.pendingApprovals ?? []).length > 0
+  )
+  const pendingQueueCount = offlineQueue.filter(t => t.status === 'pending' || t.status === 'retrying').length
+  const hasAdvancedActivity = pendingQueueCount > 0 || Boolean(relayStatus?.connected)
+  const canQuickHandoff = Boolean(selectedPeer && selectedPeer.trustLevel === 'dispatch' && diff?.peerOnline)
 
-  return (
+  const drawerContent = (
+    <PeerMeshErrorBoundary onClose={() => setOpen(false)}>
     <div className="peer-mesh-backdrop" onClick={() => setOpen(false)}>
       <div className="peer-mesh-drawer" role="dialog" aria-label="局域网设备协同" onClick={e => e.stopPropagation()}>
         <div className="peer-mesh-header">
-          <div>
-            <div className="peer-mesh-header__title">
+          <div className="peer-mesh-header__lead">
+            <div className="peer-mesh-header__icon" aria-hidden="true">
               <Icon name="globe" size={16} />
-              <span>设备协同与会话同步</span>
+            </div>
+            <div className="peer-mesh-header__title-group">
+              <div className="peer-mesh-header__title">设备协同</div>
               {status?.running && (
-                <span className="peer-mesh-tag">
-                  {status.displayName} · {DEVICE_CLASS_LABEL[status.deviceClass]}
-                </span>
+                <div
+                  className="peer-mesh-header__meta"
+                  title={status.publicKeyFingerprint ? `设备指纹：${status.publicKeyFingerprint}` : undefined}
+                >
+                  {status.displayName} · {DEVICE_CLASS_LABEL[status.deviceClass] ?? status.deviceClass} · {(status.endpoints ?? [])[0] ?? `端口 ${status.listenPort}`}
+                </div>
               )}
             </div>
-            {status?.running && (
-              <div className="peer-mesh-header__meta">
-                指纹 {status.publicKeyFingerprint} · {status.endpoints[0] ?? `端口 ${status.listenPort}`}
-              </div>
-            )}
           </div>
           <div className="peer-mesh-header__actions">
             {status?.enabled && (
               <>
                 <button type="button" className="peer-mesh-btn peer-mesh-btn--primary" onClick={handleOpenPairing}>
-                  <Icon name="shield" size={14} />
+                  <Icon name="shield" size={13} />
                   <span>生成配对码</span>
                 </button>
-                <button type="button" className="peer-mesh-btn" disabled={loading} onClick={() => void refreshState()}>
-                  <Icon name="refresh" size={14} />
+                <button
+                  type="button"
+                  className={`peer-mesh-btn ${showAdvanced ? 'peer-mesh-btn--active' : ''}`}
+                  aria-pressed={showAdvanced}
+                  title="跨外网中继、离线队列、远程唤醒与高级节点调度"
+                  onClick={() => setShowAdvanced(prev => !prev)}
+                >
+                  <Icon name="settings" size={13} />
+                  <span>{showAdvanced ? '返回同步' : pendingQueueCount > 0 ? `高级 (${pendingQueueCount})` : '高级'}</span>
+                  {!showAdvanced && hasAdvancedActivity && pendingQueueCount === 0 && (
+                    <span className="peer-mesh-dot peer-mesh-dot--online" aria-hidden="true" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="peer-mesh-btn peer-mesh-btn--icon"
+                  disabled={loading}
+                  title="刷新设备状态"
+                  aria-label="刷新设备状态"
+                  onClick={() => void refreshState()}
+                >
+                  <Icon name="refresh" size={13} />
                 </button>
                 <button
                   type="button"
@@ -428,7 +701,7 @@ export function PeerMeshDrawer({
               </>
             )}
             <button type="button" className="peer-mesh-btn peer-mesh-btn--ghost" aria-label="关闭" onClick={() => setOpen(false)}>
-              <Icon name="close" size={15} />
+              <Icon name="close" size={14} />
             </button>
           </div>
         </div>
@@ -438,7 +711,7 @@ export function PeerMeshDrawer({
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <span>一次性配对码（{remainingSec}s 后失效）：</span>
               <span className="peer-mesh-code">{ticket.code}</span>
-              <span style={{ color: 'var(--text-secondary)' }}>{ticket.endpoint}</span>
+              <span style={{ color: 'var(--fg-muted)' }}>{ticket.endpoint}</span>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <button
@@ -461,37 +734,43 @@ export function PeerMeshDrawer({
 
         {!status?.enabled ? (
           <div className="peer-mesh-off">
-            <Icon name="globe" size={34} />
-            <div style={{ fontSize: 16, fontWeight: 600 }}>局域网与物联网设备协同（默认关闭，零后台开销）</div>
-            <div style={{ maxWidth: 460, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-              开启后，本机将启动独立的 Ed25519 签名协同端口并支持局域网自动发现，仅通过一次性 6 位配对码建立双向信任。
-              可按需多选会话拉取或推送，并自由选择「仅上下文 / 增量工作区 / 完整工作区」。
+            <div className="peer-mesh-off__icon">
+              <Icon name="globe" size={28} />
+            </div>
+            <div className="peer-mesh-off__title">多设备协同（默认关闭，不占后台资源）</div>
+            <div className="peer-mesh-off__desc">
+              开启后，就能在多台电脑、服务器或树莓派等小设备之间互相传会话。
+              只有双方输入一次性 6 位配对码确认后才会连接；同步时可自由选「只传对话」或「连同项目文件一起传」。
             </div>
             <div className="peer-mesh-off__card">
-              <label className="peer-mesh-field">
-                <span>本机显示名称</span>
+              <label className="peer-mesh-field" htmlFor="peer-mesh-device-name">
+                <span>这台设备叫什么</span>
                 <input
+                  id="peer-mesh-device-name"
                   className="peer-mesh-input"
                   value={draftName}
                   placeholder="例如：办公室台式机 / 客厅树莓派"
                   onChange={e => setDraftName(e.target.value)}
                 />
               </label>
-              <label className="peer-mesh-field">
-                <span>设备形态</span>
-                <select
-                  className="peer-mesh-select"
+              <div className="peer-mesh-field">
+                <span>这台设备是什么类型</span>
+                <Select
+                  ariaLabel="设备类型"
                   value={draftClass}
-                  onChange={e => setDraftClass(e.target.value as DeviceClass)}
-                >
-                  <option value="desktop">桌面端（Desktop）</option>
-                  <option value="server">服务器（Server）</option>
-                  <option value="iot-edge">物联网 / 边缘设备（IoT Edge）</option>
-                </select>
-              </label>
+                  options={DEVICE_CLASS_OPTIONS}
+                  onChange={value => setDraftClass(value as DeviceClass)}
+                  className="peer-mesh-select-wrap"
+                  panelClassName="peer-mesh-select-panel"
+                  width={398}
+                />
+                <div className="peer-mesh-field__hint">
+                  {DEVICE_CLASS_OPTIONS.find(opt => opt.value === draftClass)?.description}
+                </div>
+              </div>
               <button
                 type="button"
-                className="peer-mesh-btn peer-mesh-btn--primary"
+                className="peer-mesh-btn peer-mesh-btn--primary peer-mesh-btn--lg"
                 disabled={savingConfig}
                 onClick={() => void handleToggleEnabled(true)}
               >
@@ -504,19 +783,21 @@ export function PeerMeshDrawer({
           <div className="peer-mesh-body">
             {/* Left sidebar: trusted peers, LAN discovery, manual pairing */}
             <aside className="peer-mesh-sidebar">
-              <div>
+              <div className="peer-mesh-sidebar-section">
                 <div className="peer-mesh-section-title">
-                  <span>已配对设备 ({trusted.length})</span>
+                  <span>已配对设备</span>
+                  <span className="peer-mesh-section-count">{trusted.length}</span>
                 </div>
                 <div className="peer-mesh-peer-list">
                   {trusted.length === 0 && (
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '6px 2px' }}>
-                      暂无已配对设备，点击上方「生成配对码」或从下方配对新设备。
+                    <div className="peer-mesh-inset-note">
+                      还没有已配对设备。点击「生成配对码」或从下方添加。
                     </div>
                   )}
                   {trusted.map(peer => {
                     const probe = probes[peer.nodeId]
                     const active = peer.nodeId === selectedPeerId
+                    const isCurrentEngine = peerMatchesEngineTarget(peer, currentEngineTarget, currentEngineMode)
                     return (
                       <div
                         key={peer.nodeId}
@@ -533,9 +814,39 @@ export function PeerMeshDrawer({
                           </div>
                           <span className="peer-mesh-tag">{DEVICE_CLASS_LABEL[peer.deviceClass]}</span>
                         </div>
-                        <div className="peer-mesh-peer-row" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                          <span>{probe?.online && probe.latencyMs !== undefined ? `在线 · ${probe.latencyMs}ms` : peer.endpoints[0] ?? '未知地址'}</span>
-                          <span>权限: {peer.trustLevel}</span>
+                        <div className="peer-mesh-peer-meta">
+                          <span>{probe?.online && probe.latencyMs !== undefined ? `在线 · ${probe.latencyMs}ms` : (peer.endpoints ?? [])[0] ?? '未知地址'}</span>
+                          <span>{isCurrentEngine ? '当前引擎' : `权限: ${peer.trustLevel}`}</span>
+                        </div>
+                        <div className="peer-mesh-peer-actions">
+                          {isCurrentEngine ? (
+                            <button
+                              type="button"
+                              className="peer-mesh-btn peer-mesh-btn--xs"
+                              disabled={switchBusy}
+                              onClick={e => {
+                                e.stopPropagation()
+                                void handleSwitchBackLocal()
+                              }}
+                            >
+                              <Icon name="engine" size={11} />
+                              <span>切回本机引擎</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="peer-mesh-btn peer-mesh-btn--xs"
+                              title="把客户端直接切换到这台设备的引擎（使用它的配置、会话和项目）"
+                              disabled={switchBusy}
+                              onClick={e => {
+                                e.stopPropagation()
+                                openSwitchEngineDialog(peer)
+                              }}
+                            >
+                              <Icon name="plug" size={11} />
+                              <span>切换为该设备引擎</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     )
@@ -543,14 +854,15 @@ export function PeerMeshDrawer({
                 </div>
               </div>
 
-              <div>
+              <div className="peer-mesh-sidebar-section">
                 <div className="peer-mesh-section-title">
-                  <span>局域网附近发现 ({discovered.filter(d => !d.paired).length})</span>
+                  <span>局域网发现</span>
+                  <span className="peer-mesh-section-count">{discovered.filter(d => !d.paired).length}</span>
                 </div>
                 <div className="peer-mesh-peer-list">
                   {discovered.filter(d => !d.paired).length === 0 && (
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '4px 2px' }}>
-                      正在安静监听局域网设备广播…
+                    <div className="peer-mesh-inset-note">
+                      正在安静搜索同一局域网内的设备…
                     </div>
                   )}
                   {discovered.filter(d => !d.paired).map(d => (
@@ -559,328 +871,134 @@ export function PeerMeshDrawer({
                         <span className="peer-mesh-peer-name">{d.displayName}</span>
                         <span className="peer-mesh-tag">{d.pairingOpen ? '等待配对' : DEVICE_CLASS_LABEL[d.deviceClass]}</span>
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                        {d.endpoint} · 点击填入地址
+                      <div className="peer-mesh-peer-meta">
+                        <span>{d.endpoint} · 点击填入地址</span>
                       </div>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div className="peer-mesh-pair-box">
-                <div className="peer-mesh-section-title" style={{ marginBottom: 2 }}>
-                  <span>配对新设备（局域网 / 服务器）</span>
+              <div className="peer-mesh-sidebar-section peer-mesh-pair-box">
+                <div className="peer-mesh-section-title">
+                  <span>添加设备</span>
                 </div>
-                <input
-                  className="peer-mesh-input"
-                  placeholder="http://192.168.x.x:41235 或粘贴配对链接"
-                  value={pairEndpoint}
-                  onChange={e => setPairEndpoint(e.target.value)}
-                />
-                {!pairEndpoint.trim().toLowerCase().startsWith('aether://pair') && (
+                <div className="peer-mesh-input-group">
                   <input
                     className="peer-mesh-input"
-                    placeholder="对方显示的 6 位配对码"
-                    value={pairCode}
-                    maxLength={8}
-                    onChange={e => setPairCode(e.target.value)}
+                    placeholder="地址或配对链接"
+                    title="支持 http://192.168.x.x:41235 或粘贴 aether://pair?... 配对链接"
+                    value={pairEndpoint}
+                    onChange={e => setPairEndpoint(e.target.value)}
                   />
-                )}
+                  {!pairEndpoint.trim().toLowerCase().startsWith('aether://pair') && (
+                    <input
+                      className="peer-mesh-input"
+                      placeholder="6 位配对码"
+                      value={pairCode}
+                      maxLength={8}
+                      onChange={e => setPairCode(e.target.value)}
+                    />
+                  )}
+                </div>
                 <button
                   type="button"
-                  className="peer-mesh-btn peer-mesh-btn--primary"
+                  className="peer-mesh-btn peer-mesh-btn--primary peer-mesh-btn--block"
                   disabled={pairingBusy || !pairEndpoint.trim()}
                   onClick={() => void handlePairSubmit()}
                 >
-                  <Icon name="plus" size={14} />
-                  <span>{pairingBusy ? '正在握手配对…' : '立即配对'}</span>
+                  <Icon name="plus" size={13} />
+                  <span>{pairingBusy ? '正在配对…' : '立即配对'}</span>
                 </button>
               </div>
             </aside>
 
-            {/* Right main: Phase 3A sync + Phase 3B handoff/dispatch/approval + Phase 3C relay/queue/wakeup */}
+            {/* Right main: simple session sync by default; live runs banner only when active; 3B/3C controls inside Advanced */}
             <section className="peer-mesh-main">
-              <div className="peer-mesh-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'sync'}
-                  className={`peer-mesh-tab ${activeTab === 'sync' ? 'peer-mesh-tab--active' : ''}`}
-                  onClick={() => setActiveTab('sync')}
-                >
-                  <Icon name="source-pull" size={13} />
-                  <span>会话同步</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'dispatch'}
-                  className={`peer-mesh-tab ${activeTab === 'dispatch' ? 'peer-mesh-tab--active' : ''}`}
-                  onClick={() => setActiveTab('dispatch')}
-                >
-                  <Icon name="sparkles" size={13} />
-                  <span>
-                    接力与远程调度
-                    {runs.some(r => r.pendingApprovals.length > 0) ? ' · 待审批' : runs.some(r => r.status === 'running') ? ` (${runs.filter(r => r.status === 'running').length})` : ''}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'iot'}
-                  className={`peer-mesh-tab ${activeTab === 'iot' ? 'peer-mesh-tab--active' : ''}`}
-                  onClick={() => setActiveTab('iot')}
-                >
-                  <Icon name="refresh" size={13} />
-                  <span>
-                    中继、队列与唤醒
-                    {offlineQueue.filter(t => t.status === 'pending' || t.status === 'retrying').length > 0
-                      ? ` (${offlineQueue.filter(t => t.status === 'pending' || t.status === 'retrying').length})`
-                      : ''}
-                  </span>
-                </button>
-              </div>
-
-              {activeTab === 'dispatch' ? (
-                <div className="peer-mesh-panel">
-                  <div className="peer-mesh-card">
-                    <div className="peer-mesh-card-head">
-                      <span className="peer-mesh-card-title">能力打分调度推荐</span>
-                      <button
-                        type="button"
-                        className="peer-mesh-btn"
-                        disabled={scheduling}
-                        onClick={async () => {
-                          setScheduling(true)
-                          try {
-                            const tags = scheduleTags.split(',').map(s => s.trim()).filter(Boolean)
-                            const res = await scheduleMeshPeer(tags.length ? { requiredTags: tags } : {})
-                            setScheduleResult(res)
-                          } catch (err) {
-                            toast.error(`调度评估失败：${err instanceof Error ? err.message : String(err)}`)
-                          } finally {
-                            setScheduling(false)
-                          }
-                        }}
-                      >
-                        <Icon name="refresh" size={13} />
-                        <span>{scheduling ? '正在评估节点…' : '评估最优节点'}</span>
-                      </button>
-                    </div>
-                    <div className="peer-mesh-form-grid">
-                      <input
-                        className="peer-mesh-input"
-                        placeholder="必需标签（可选，逗号分隔，如 gpu,docker）"
-                        value={scheduleTags}
-                        onChange={e => setScheduleTags(e.target.value)}
-                      />
-                    </div>
-                    {scheduleResult && (
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <div>
-                          最优推荐：
-                          <strong style={{ color: 'var(--text-primary)' }}>
-                            {scheduleResult.recommended
-                              ? `${scheduleResult.recommended.displayName}（得分 ${scheduleResult.recommended.score}）`
-                              : '暂无可用 dispatch 节点（请将目标设备权限调整为 dispatch）'}
-                          </strong>
-                        </div>
-                        {scheduleResult.candidates.map(c => (
-                          <div key={c.nodeId}>
-                            · {c.displayName} [{DEVICE_CLASS_LABEL[c.deviceClass]}] — {c.eligible ? `得分 ${c.score}（${c.reasons.join('，')}）` : `不可用：${c.disqualifyReason}`}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="peer-mesh-card">
-                    <div className="peer-mesh-card-head">
-                      <span className="peer-mesh-card-title">发起会话接力 / 远程子代理委派</span>
-                    </div>
-                    <div className="peer-mesh-form-grid">
-                      <input
-                        className="peer-mesh-input"
-                        placeholder="会话 ID（可填当前会话或从左侧同步页勾选）"
-                        value={dispatchSessionId}
-                        onChange={e => setDispatchSessionId(e.target.value)}
-                      />
-                      <input
-                        className="peer-mesh-input"
-                        placeholder="子代理角色（可选，如 executor / research）"
-                        value={dispatchRole}
-                        onChange={e => setDispatchRole(e.target.value)}
-                      />
-                    </div>
-                    <input
-                      className="peer-mesh-input"
-                      placeholder="远端执行指令 / 任务目标（如：在 GPU 服务器上运行完整测试并汇报结果）"
-                      value={dispatchPrompt}
-                      onChange={e => setDispatchPrompt(e.target.value)}
-                    />
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12 }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                        <input type="checkbox" checked={dispatchAutoSelect} onChange={e => setDispatchAutoSelect(e.target.checked)} />
-                        <span>自动按能力调度选节点</span>
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                        <input type="checkbox" checked={dispatchWakeOffline} onChange={e => setDispatchWakeOffline(e.target.checked)} />
-                        <span>离线先尝试唤醒</span>
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                        <input type="checkbox" checked={dispatchEnqueueOffline} onChange={e => setDispatchEnqueueOffline(e.target.checked)} />
-                        <span>离线自动进入队列</span>
-                      </label>
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="peer-mesh-btn peer-mesh-btn--primary"
-                        disabled={dispatching || !dispatchSessionId.trim() || !dispatchPrompt.trim()}
-                        onClick={async () => {
-                          setDispatching(true)
-                          try {
-                            const tags = scheduleTags.split(',').map(s => s.trim()).filter(Boolean)
-                            const res = await dispatchRemoteMeshTask({
-                              peerNodeId: dispatchAutoSelect ? undefined : (selectedPeer?.nodeId ?? undefined),
-                              constraints: tags.length ? { requiredTags: tags } : undefined,
-                              kind: dispatchRole.trim() ? 'subagent-offload' : 'remote-turn',
-                              sessionId: dispatchSessionId.trim(),
-                              prompt: dispatchPrompt.trim(),
-                              agentRole: dispatchRole.trim() || undefined,
-                              workspaceMode,
-                              enqueueIfOffline: dispatchEnqueueOffline,
-                              wakeIfOffline: dispatchWakeOffline
-                            })
-                            if (res.queuedTask) {
-                              toast.info(`目标节点离线，任务已进入离线队列（${res.queuedTask.taskId}）`)
-                            } else if (res.run) {
-                              toast.success(`已委派至 ${res.run.targetDisplayName}（runId=${res.run.runId}）`)
-                            }
-                            setDispatchPrompt('')
-                            const latest = await listMeshDispatchRuns()
-                            setRuns(latest)
-                          } catch (err) {
-                            toast.error(`远程委派失败：${err instanceof Error ? err.message : String(err)}`)
-                          } finally {
-                            setDispatching(false)
-                          }
-                        }}
-                      >
-                        <Icon name="sparkles" size={13} />
-                        <span>{dispatching ? '正在委派…' : '远程委派执行'}</span>
-                      </button>
-                      {selectedPeer && (
+              {!showAdvanced && activeRuns.length > 0 && (
+                <div className="peer-mesh-live-banner" role="region" aria-label="远程执行中">
+                  {activeRuns.map(run => (
+                    <div key={run.runId} className="peer-mesh-live-banner__item">
+                      <div className="peer-mesh-card-head">
+                        <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                          {run.targetDisplayName} 正在运行 · {run.sessionId}
+                        </span>
                         <button
                           type="button"
-                          className="peer-mesh-btn"
-                          disabled={dispatching || !dispatchSessionId.trim()}
+                          className="peer-mesh-btn peer-mesh-btn--xs peer-mesh-btn--danger"
                           onClick={async () => {
-                            setDispatching(true)
-                            try {
-                              const res = await handoffSessionToPeer({
-                                peerNodeId: selectedPeer.nodeId,
-                                sessionId: dispatchSessionId.trim(),
-                                workspaceMode,
-                                continuePrompt: dispatchPrompt.trim() || undefined
-                              })
-                              toast.success(`已接力至 ${res.targetDisplayName}（租约 epoch=${res.lease.epoch}）`)
-                              const latest = await listMeshDispatchRuns()
-                              setRuns(latest)
-                            } catch (err) {
-                              toast.error(`会话接力失败：${err instanceof Error ? err.message : String(err)}`)
-                            } finally {
-                              setDispatching(false)
-                            }
+                            await cancelMeshDispatchRun(run.runId)
+                            setRuns(await listMeshDispatchRuns())
                           }}
                         >
-                          <span>整会话接力到 {selectedPeer.displayName}</span>
+                          取消
                         </button>
-                      )}
+                      </div>
+                      {(run.pendingApprovals ?? []).map(appr => (
+                        <div key={appr.approvalId} className="peer-mesh-approval-box">
+                          <div style={{ fontSize: 12, fontWeight: 600 }}>
+                            需要确认操作：{appr.toolName}（{appr.summary}）
+                          </div>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="peer-mesh-btn peer-mesh-btn--xs peer-mesh-btn--primary"
+                              onClick={async () => {
+                                await respondMeshApproval({ runId: run.runId, approvalId: appr.approvalId, approved: true })
+                                toast.success('已允许远端执行该操作')
+                                setRuns(await listMeshDispatchRuns())
+                              }}
+                            >
+                              同意
+                            </button>
+                            <button
+                              type="button"
+                              className="peer-mesh-btn peer-mesh-btn--xs peer-mesh-btn--danger"
+                              onClick={async () => {
+                                await respondMeshApproval({ runId: run.runId, approvalId: appr.approvalId, approved: false, reason: '桌面端拒绝' })
+                                toast.info('已拒绝该审批请求')
+                                setRuns(await listMeshDispatchRuns())
+                              }}
+                            >
+                              拒绝
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      {run.outputText && <pre className="peer-mesh-run-output">{run.outputText}</pre>}
                     </div>
+                  ))}
+                </div>
+              )}
+
+              {showAdvanced ? (
+                <div className="peer-mesh-panel" role="region" aria-label="高级设置">
+                  <div className="peer-mesh-advanced-head">
+                    <div>
+                      <div className="peer-mesh-card-title">高级设置</div>
+                      <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 2 }}>
+                        仅在跨外网连接、弱网离线队列、远程唤醒或手动指定节点调度时需要配置。
+                      </div>
+                    </div>
+                    <button type="button" className="peer-mesh-btn" onClick={() => setShowAdvanced(false)}>
+                      返回会话同步
+                    </button>
                   </div>
 
                   <div className="peer-mesh-card">
                     <div className="peer-mesh-card-head">
-                      <span className="peer-mesh-card-title">实时观测与跨设备审批透传 ({runs.length})</span>
-                    </div>
-                    {runs.length === 0 ? (
-                      <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>暂无远程执行记录。</div>
-                    ) : (
-                      runs.map(run => (
-                        <div key={run.runId} style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                          <div className="peer-mesh-card-head">
-                            <span style={{ fontSize: 12.5, fontWeight: 500 }}>
-                              {run.targetDisplayName} · {run.sessionId} ({run.status})
-                            </span>
-                            {(run.status === 'running' || run.status === 'waiting-approval') && (
-                              <button
-                                type="button"
-                                className="peer-mesh-btn peer-mesh-btn--danger"
-                                onClick={async () => {
-                                  await cancelMeshDispatchRun(run.runId)
-                                  setRuns(await listMeshDispatchRuns())
-                                }}
-                              >
-                                取消
-                              </button>
-                            )}
-                          </div>
-                          {run.pendingApprovals.map(appr => (
-                            <div key={appr.approvalId} className="peer-mesh-approval-box">
-                              <div style={{ fontSize: 12.5, fontWeight: 600 }}>
-                                待审批 [{appr.riskLevel}] · 工具：{appr.toolName}
-                              </div>
-                              <div style={{ fontSize: 12 }}>{appr.summary}</div>
-                              <div style={{ display: 'flex', gap: 8 }}>
-                                <button
-                                  type="button"
-                                  className="peer-mesh-btn peer-mesh-btn--primary"
-                                  onClick={async () => {
-                                    await respondMeshApproval({ runId: run.runId, approvalId: appr.approvalId, approved: true })
-                                    toast.success('已允许远端执行该操作')
-                                    setRuns(await listMeshDispatchRuns())
-                                  }}
-                                >
-                                  允许执行
-                                </button>
-                                <button
-                                  type="button"
-                                  className="peer-mesh-btn peer-mesh-btn--danger"
-                                  onClick={async () => {
-                                    await respondMeshApproval({ runId: run.runId, approvalId: appr.approvalId, approved: false, reason: '桌面端拒绝' })
-                                    toast.info('已拒绝该审批请求')
-                                    setRuns(await listMeshDispatchRuns())
-                                  }}
-                                >
-                                  拒绝
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                          {run.outputText && <pre className="peer-mesh-run-output">{run.outputText}</pre>}
-                          {run.error && <div style={{ fontSize: 12, color: 'var(--status-danger, #e5484d)' }}>错误：{run.error}</div>}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              ) : activeTab === 'iot' ? (
-                <div className="peer-mesh-panel">
-                  <div className="peer-mesh-card">
-                    <div className="peer-mesh-card-head">
-                      <span className="peer-mesh-card-title">反向 WSS 端到端加密中继（NAT / 弱网穿透）</span>
+                      <span className="peer-mesh-card-title">跨外网加密中继（NAT / 弱网）</span>
                       <span className="peer-mesh-badge peer-mesh-badge--in-sync">
-                        {relayStatus?.connected ? `已连接 · 在线设备 ${relayStatus.onlinePeersViaRelay.length}` : relayStatus?.enabled ? '重连中' : '未启用'}
+                        {relayStatus?.connected ? `已连接 · 在线设备 ${(relayStatus.onlinePeersViaRelay ?? []).length}` : relayStatus?.enabled ? '重连中' : '未启用'}
                       </span>
                     </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                      中继仅转发 X25519 + AES-256-GCM 密文信封与 Ed25519 签名，无法读取任何会话内容或工作区文件。
+                    <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                      设备不在同一局域网时，通过端到端加密中继转发消息，中继服务器无法读取会话或项目文件。
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <input
                         className="peer-mesh-input"
-                        style={{ flex: 1, minWidth: 240 }}
+                        style={{ flex: 1, minWidth: 220 }}
                         placeholder="wss://relay.example.com/mesh-relay"
                         value={relayUrlDraft}
                         onChange={e => setRelayUrlDraft(e.target.value)}
@@ -927,7 +1045,7 @@ export function PeerMeshDrawer({
 
                   <div className="peer-mesh-card">
                     <div className="peer-mesh-card-head">
-                      <span className="peer-mesh-card-title">离线异步存储转发队列 ({offlineQueue.length})</span>
+                      <span className="peer-mesh-card-title">离线待发队列 ({offlineQueue.length})</span>
                       <button
                         type="button"
                         className="peer-mesh-btn"
@@ -944,17 +1062,17 @@ export function PeerMeshDrawer({
                         }}
                       >
                         <Icon name="refresh" size={13} />
-                        <span>{drainingQueue ? '重放中…' : '立即重放'}</span>
+                        <span>{drainingQueue ? '重放中…' : '立即重试'}</span>
                       </button>
                     </div>
                     {offlineQueue.length === 0 ? (
-                      <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>当前没有待投递的离线任务。</div>
+                      <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>当前没有待发送的离线任务。</div>
                     ) : (
                       offlineQueue.map(task => (
-                        <div key={task.taskId} className="peer-mesh-card-head" style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 8, fontSize: 12 }}>
+                        <div key={task.taskId} className="peer-mesh-card-head peer-mesh-divider-row" style={{ fontSize: 12 }}>
                           <div>
                             <strong>[{task.status}]</strong> {task.type} → {task.peerDisplayName} · 尝试 {task.attempts}/{task.maxAttempts}
-                            {task.lastError ? <span style={{ color: 'var(--text-secondary)' }}> · {task.lastError}</span> : null}
+                            {task.lastError ? <span style={{ color: 'var(--fg-muted)' }}> · {task.lastError}</span> : null}
                           </div>
                           {(task.status === 'pending' || task.status === 'retrying') && (
                             <button
@@ -976,12 +1094,12 @@ export function PeerMeshDrawer({
                   {selectedPeer && (
                     <div className="peer-mesh-card">
                       <div className="peer-mesh-card-head">
-                        <span className="peer-mesh-card-title">设备唤醒配置（{selectedPeer.displayName}）</span>
+                        <span className="peer-mesh-card-title">远程唤醒（{selectedPeer.displayName}）</span>
                       </div>
                       <div className="peer-mesh-form-grid">
                         <input
                           className="peer-mesh-input"
-                          placeholder="WOL MAC（如 AA:BB:CC:DD:EE:FF）"
+                          placeholder="MAC 地址（如 AA:BB:CC:DD:EE:FF）"
                           value={wolMacDraft || selectedPeer.wakeup?.wolMac || ''}
                           onChange={e => setWolMacDraft(e.target.value)}
                         />
@@ -1009,7 +1127,7 @@ export function PeerMeshDrawer({
                             }
                           }}
                         >
-                          保存唤醒配置
+                          保存配置
                         </button>
                         <button
                           type="button"
@@ -1027,16 +1145,179 @@ export function PeerMeshDrawer({
                             }
                           }}
                         >
-                          <span>{waking ? '正在唤醒…' : '立即发送唤醒信号'}</span>
+                          <span>{waking ? '正在唤醒…' : '立即唤醒'}</span>
                         </button>
                       </div>
                     </div>
                   )}
+
+                  <details className="peer-mesh-advanced-details">
+                    <summary className="peer-mesh-card-title" style={{ cursor: 'pointer' }}>
+                      高级调度与远程委派记录 ({runs.length})
+                    </summary>
+                    <div className="peer-mesh-advanced-details__body">
+                      <div className="peer-mesh-card-head">
+                        <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>按设备标签自动评分推荐节点</span>
+                        <button
+                          type="button"
+                          className="peer-mesh-btn"
+                          disabled={scheduling}
+                          onClick={async () => {
+                            setScheduling(true)
+                            try {
+                              const tags = scheduleTags.split(',').map(s => s.trim()).filter(Boolean)
+                              const res = await scheduleMeshPeer(tags.length ? { requiredTags: tags } : {})
+                              setScheduleResult(res)
+                            } catch (err) {
+                              toast.error(`调度评估失败：${err instanceof Error ? err.message : String(err)}`)
+                            } finally {
+                              setScheduling(false)
+                            }
+                          }}
+                        >
+                          <Icon name="refresh" size={13} />
+                          <span>{scheduling ? '评估中…' : '评估最优节点'}</span>
+                        </button>
+                      </div>
+                      <input
+                        className="peer-mesh-input"
+                        placeholder="必需标签（可选，如 gpu,docker）"
+                        value={scheduleTags}
+                        onChange={e => setScheduleTags(e.target.value)}
+                      />
+                      {scheduleResult && (
+                        <div style={{ fontSize: 12, color: 'var(--fg-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <div>
+                            推荐：<strong style={{ color: 'var(--fg-strong)' }}>
+                              {scheduleResult.recommended
+                                ? `${scheduleResult.recommended.displayName}（得分 ${scheduleResult.recommended.score}）`
+                                : '暂无可用 dispatch 节点'}
+                            </strong>
+                          </div>
+                          {scheduleResult.candidates.map(c => (
+                            <div key={c.nodeId}>
+                              · {c.displayName} [{DEVICE_CLASS_LABEL[c.deviceClass]}] — {c.eligible ? `得分 ${c.score}（${c.reasons.join('，')}）` : `不可用：${c.disqualifyReason}`}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="peer-mesh-form-grid peer-mesh-divider-row">
+                        <input
+                          className="peer-mesh-input"
+                          placeholder="会话 ID"
+                          value={dispatchSessionId}
+                          onChange={e => setDispatchSessionId(e.target.value)}
+                        />
+                        <input
+                          className="peer-mesh-input"
+                          placeholder="子代理角色（可选）"
+                          value={dispatchRole}
+                          onChange={e => setDispatchRole(e.target.value)}
+                        />
+                      </div>
+                      <input
+                        className="peer-mesh-input"
+                        placeholder="远端执行指令"
+                        value={dispatchPrompt}
+                        onChange={e => setDispatchPrompt(e.target.value)}
+                      />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12 }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={dispatchAutoSelect} onChange={e => setDispatchAutoSelect(e.target.checked)} />
+                          <span>自动选节点</span>
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={dispatchWakeOffline} onChange={e => setDispatchWakeOffline(e.target.checked)} />
+                          <span>离线先唤醒</span>
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={dispatchEnqueueOffline} onChange={e => setDispatchEnqueueOffline(e.target.checked)} />
+                          <span>离线入队</span>
+                        </label>
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="peer-mesh-btn peer-mesh-btn--primary"
+                          disabled={dispatching || !dispatchSessionId.trim() || !dispatchPrompt.trim()}
+                          onClick={async () => {
+                            setDispatching(true)
+                            try {
+                              const tags = scheduleTags.split(',').map(s => s.trim()).filter(Boolean)
+                              const res = await dispatchRemoteMeshTask({
+                                peerNodeId: dispatchAutoSelect ? undefined : (selectedPeer?.nodeId ?? undefined),
+                                constraints: tags.length ? { requiredTags: tags } : undefined,
+                                kind: dispatchRole.trim() ? 'subagent-offload' : 'remote-turn',
+                                sessionId: dispatchSessionId.trim(),
+                                prompt: dispatchPrompt.trim(),
+                                agentRole: dispatchRole.trim() || undefined,
+                                workspaceMode,
+                                enqueueIfOffline: dispatchEnqueueOffline,
+                                wakeIfOffline: dispatchWakeOffline
+                              })
+                              if (res.queuedTask) {
+                                toast.info(`目标节点离线，任务已进入离线队列`)
+                              } else if (res.run) {
+                                toast.success(`已委派至 ${res.run.targetDisplayName}`)
+                              }
+                              setDispatchPrompt('')
+                              setRuns(await listMeshDispatchRuns())
+                            } catch (err) {
+                              toast.error(`远程委派失败：${err instanceof Error ? err.message : String(err)}`)
+                            } finally {
+                              setDispatching(false)
+                            }
+                          }}
+                        >
+                          <Icon name="sparkles" size={13} />
+                          <span>{dispatching ? '正在委派…' : '发起远程委派'}</span>
+                        </button>
+                      </div>
+
+                      {runs.length > 0 && (
+                        <div className="peer-mesh-divider-row" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {runs.map(run => (
+                            <div key={run.runId} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              <div className="peer-mesh-card-head">
+                                <span style={{ fontSize: 12, fontWeight: 500 }}>
+                                  {run.targetDisplayName} · {run.sessionId} ({run.status})
+                                </span>
+                                {(run.status === 'running' || run.status === 'waiting-approval') && (
+                                  <button
+                                    type="button"
+                                    className="peer-mesh-btn peer-mesh-btn--xs peer-mesh-btn--danger"
+                                    onClick={async () => {
+                                      await cancelMeshDispatchRun(run.runId)
+                                      setRuns(await listMeshDispatchRuns())
+                                    }}
+                                  >
+                                    取消
+                                  </button>
+                                )}
+                              </div>
+                              {run.outputText && <pre className="peer-mesh-run-output">{run.outputText}</pre>}
+                              {run.error && <div style={{ fontSize: 12, color: 'var(--danger-fg)' }}>错误：{run.error}</div>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </details>
                 </div>
               ) : !selectedPeer ? (
                 <div className="peer-mesh-empty">
-                  <Icon name="source-merge" size={28} />
-                  <div>请从左侧选择一台已配对设备，查看并勾选要同步的会话。</div>
+                  <div className="peer-mesh-empty__icon" aria-hidden="true">
+                    <Icon name="source-merge" size={22} />
+                  </div>
+                  <div className="peer-mesh-empty__title">选择一台设备</div>
+                  <div className="peer-mesh-empty__desc">
+                    配对后可同步会话、让对方代跑任务，或一键切换为该设备的引擎。
+                  </div>
+                  <button type="button" className="peer-mesh-btn peer-mesh-btn--primary" onClick={handleOpenPairing}>
+                    <Icon name="shield" size={13} />
+                    <span>生成配对码</span>
+                  </button>
                 </div>
               ) : (
                 <>
@@ -1066,17 +1347,40 @@ export function PeerMeshDrawer({
                       )}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <select
-                        className="peer-mesh-select"
-                        style={{ height: 28, fontSize: 12 }}
-                        aria-label="信任等级"
+                      {peerMatchesEngineTarget(selectedPeer, currentEngineTarget, currentEngineMode) ? (
+                        <button
+                          type="button"
+                          className="peer-mesh-btn"
+                          style={{ height: 28, fontSize: 12 }}
+                          disabled={switchBusy}
+                          onClick={() => void handleSwitchBackLocal()}
+                        >
+                          <Icon name="engine" size={12} />
+                          <span>切回本机引擎</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="peer-mesh-btn"
+                          style={{ height: 28, fontSize: 12 }}
+                          title="将当前客户端直接连接到这台设备的引擎"
+                          disabled={switchBusy}
+                          onClick={() => openSwitchEngineDialog(selectedPeer)}
+                        >
+                          <Icon name="plug" size={12} />
+                          <span>切换为该设备引擎</span>
+                        </button>
+                      )}
+                      <Select
+                        ariaLabel="信任等级"
                         value={selectedPeer.trustLevel}
-                        onChange={e => void handleChangeTrust(selectedPeer, e.target.value as PeerTrustLevel)}
-                      >
-                        <option value="view">权限：仅浏览 (view)</option>
-                        <option value="sync">权限：双向同步 (sync)</option>
-                        <option value="dispatch">权限：同步+调度 (dispatch)</option>
-                      </select>
+                        options={TRUST_LEVEL_OPTIONS}
+                        onChange={value => void handleChangeTrust(selectedPeer, value as PeerTrustLevel)}
+                        className="peer-mesh-trust-select"
+                        panelClassName="peer-mesh-select-panel"
+                        width={260}
+                        align="end"
+                      />
                       <button
                         type="button"
                         className="peer-mesh-btn"
@@ -1110,30 +1414,46 @@ export function PeerMeshDrawer({
                         const checked = selectedIds.has(entry.sessionId)
                         const meta = direction === 'pull' ? entry.remote : entry.local
                         return (
-                          <label
+                          <div
                             key={entry.sessionId}
                             className={`peer-mesh-session-row ${checked ? 'peer-mesh-session-row--selected' : ''}`}
                           >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleSelectSession(entry.sessionId)}
-                            />
-                            <div style={{ minWidth: 0 }}>
-                              <div className="peer-mesh-session-title">{entry.title}</div>
-                              <div className="peer-mesh-session-sub">
-                                <span>{meta?.messageCount ?? 0} 条消息</span>
-                                <span>· {AFFINITY_LABEL[entry.workspaceAffinity]}</span>
-                                {meta?.workspace.normalizedName && <span>· {meta.workspace.normalizedName}</span>}
-                                {meta && meta.workspace.totalBytes > 0 && (
-                                  <span>· {formatBundleBytes(meta.workspace.totalBytes)}</span>
-                                )}
+                            <label className="peer-mesh-session-pick">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleSelectSession(entry.sessionId)}
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div className="peer-mesh-session-title">{entry.title}</div>
+                                <div className="peer-mesh-session-sub">
+                                  <span>{meta?.messageCount ?? 0} 条消息</span>
+                                  <span>· {AFFINITY_LABEL[entry.workspaceAffinity]}</span>
+                                  {meta?.workspace.normalizedName && <span>· {meta.workspace.normalizedName}</span>}
+                                  {meta && meta.workspace.totalBytes > 0 && (
+                                    <span>· {formatBundleBytes(meta.workspace.totalBytes)}</span>
+                                  )}
+                                </div>
                               </div>
+                            </label>
+                            <div className="peer-mesh-session-actions">
+                              {canQuickHandoff && direction === 'push' && entry.local && (
+                                <button
+                                  type="button"
+                                  className="peer-mesh-btn peer-mesh-btn--xs"
+                                  disabled={handoffingId === entry.sessionId}
+                                  title={`把这条会话交给 ${selectedPeer.displayName} 继续运行`}
+                                  onClick={() => void handleQuickHandoff(entry)}
+                                >
+                                  <Icon name="sparkles" size={11} />
+                                  <span>{handoffingId === entry.sessionId ? '交办中…' : '让这台设备跑'}</span>
+                                </button>
+                              )}
+                              <span className={`peer-mesh-badge peer-mesh-badge--${entry.status}`}>
+                                {DIFF_STATUS_LABEL[entry.status]}
+                              </span>
                             </div>
-                            <span className={`peer-mesh-badge peer-mesh-badge--${entry.status}`}>
-                              {DIFF_STATUS_LABEL[entry.status]}
-                            </span>
-                          </label>
+                          </div>
                         )
                       })
                     )}
@@ -1142,7 +1462,7 @@ export function PeerMeshDrawer({
                   <div className="peer-mesh-footer">
                     <div className="peer-mesh-footer-row">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>工作区选项：</span>
+                        <span className="peer-mesh-footer-hint">工作区选项：</span>
                         <div className="peer-mesh-segmented">
                           <button
                             type="button"
@@ -1199,7 +1519,7 @@ export function PeerMeshDrawer({
                     )}
 
                     <div className="peer-mesh-footer-row">
-                      <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      <span className="peer-mesh-footer-hint">
                         已勾选 {selectedIds.size} 个会话 · 自动排除 .git / node_modules / .env 等敏感与缓存文件
                       </span>
                       <button
@@ -1223,6 +1543,84 @@ export function PeerMeshDrawer({
           </div>
         )}
       </div>
+
+      {switchPeer && (
+        <div
+          className="peer-mesh-modal-backdrop"
+          onClick={e => {
+            e.stopPropagation()
+            if (!switchBusy) setSwitchPeer(null)
+          }}
+        >
+          <div
+            className="peer-mesh-modal"
+            role="dialog"
+            aria-label={`切换为「${switchPeer.displayName}」的引擎`}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="peer-mesh-modal__title">
+              <Icon name="plug" size={16} />
+              <span>切换为「{switchPeer.displayName}」的引擎</span>
+            </div>
+            <div className="peer-mesh-modal__desc">
+              切换后，本机客户端将直接连接这台设备，使用它的配置、模型、会话和项目目录。随时可在这里或「设置 → 引擎」切回本机引擎。
+            </div>
+            <label className="peer-mesh-field" htmlFor="peer-mesh-switch-url">
+              <span>对方引擎服务地址</span>
+              <input
+                id="peer-mesh-switch-url"
+                className="peer-mesh-input"
+                value={switchUrl}
+                placeholder={`http://192.168.1.20:${DEFAULT_ENGINE_PORT}`}
+                disabled={switchBusy}
+                onChange={e => { setSwitchUrl(e.target.value); if (switchError) setSwitchError('') }}
+              />
+              <span className="peer-mesh-field__hint">
+                已按该设备局域网 IP 自动填入默认端口 {DEFAULT_ENGINE_PORT}；如对方改过端口或使用反向代理，请修改为实际地址。
+              </span>
+            </label>
+            <label className="peer-mesh-field" htmlFor="peer-mesh-switch-token">
+              <span>访问令牌（选填）</span>
+              <input
+                id="peer-mesh-switch-token"
+                type="password"
+                className="peer-mesh-input"
+                value={switchToken}
+                placeholder="若对方开启了实例令牌鉴权，请在此填入"
+                disabled={switchBusy}
+                onChange={e => { setSwitchToken(e.target.value); if (switchError) setSwitchError('') }}
+              />
+            </label>
+            {switchError && (
+              <div className="peer-mesh-modal__error" role="alert">
+                {switchError}
+              </div>
+            )}
+            <div className="peer-mesh-modal__actions">
+              <button
+                type="button"
+                className="peer-mesh-btn"
+                disabled={switchBusy}
+                onClick={() => setSwitchPeer(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="peer-mesh-btn peer-mesh-btn--primary"
+                disabled={switchBusy}
+                onClick={() => void handleConfirmSwitchEngine()}
+              >
+                <Icon name="plug" size={14} />
+                <span>{switchBusy ? '正在连接…' : '切换并连接'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+    </PeerMeshErrorBoundary>
   )
+
+  return typeof document !== 'undefined' ? createPortal(drawerContent, document.body) : drawerContent
 }

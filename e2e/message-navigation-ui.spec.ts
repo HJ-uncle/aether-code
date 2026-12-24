@@ -12,7 +12,7 @@ import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-hist
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
 type Mode = 'work'
-const root = resolve(__dirname, '..'), fixtures = join(root, '.e2e-tmp')
+const root = resolve(__dirname, '..'), fixtures = join(root, '.e2e-tmp', 'message-navigation')
 const sessionId = 'work-message-nav', model = 'message-nav-fixture'
 const token = 'disposable-message-navigation-token', workspaceRoot = '/remote/message-navigation'
 // 21 轮 = 阈值 20 的上一档，保证雷达面板流程仍被覆盖。
@@ -58,6 +58,8 @@ function appendServerTurn(id: string): number {
   ])
   return index
 }
+// A durable, disconnected stream can advance while there is no subscriber.
+let live: { cursor: number; text: string; resumes: (string | null)[]; stream?: ServerResponse } | undefined
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, id = url.searchParams.get('sessionId') ?? ''
   response.setHeader('content-type', 'application/json')
@@ -66,9 +68,28 @@ const server = createServer((request, response) => { void (async () => {
     response.writeHead(404).end(envelope(null)); return
   }
   const rows = histories.get(id) ?? [], ownRuns = runs.get(id) ?? [], current = ownRuns.at(-1) ?? null
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({ leaseRequired: false })); return }
   if (path === '/api/v1/workspace/bind') { response.end(envelope({ workspaceRoot })); return }
-  if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
+  if (path === '/api/v1/chat/stream' && request.method === 'GET') {
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (!live) { response.end('data: [DONE]\n\n'); return }
+    live.resumes.push(url.searchParams.get('lastEventId'))
+    live.stream = response
+    response.flushHeaders(); return
+  }
   if (request.method !== 'GET') { mutations.push(`${request.method} ${path}`); throw new Error(`Navigation must not mutate ${path}`) }
+  if (live && current && path === '/api/v1/chat/snapshot') {
+    if (url.searchParams.get('liveDisplay') !== '1' || url.searchParams.get('displayMode') !== 'window' ||
+      url.searchParams.get('initialDisplay') !== '1') throw new Error('Live window was not requested')
+    response.end(envelope({ schemaVersion: 1, sessionId: id, source: 'live', eventId: 'live:' + live.cursor,
+      finished: current.status === 'waiting', history: rows.slice(-2, -1), projection: [{ run: current }, { content: live.text }],
+      run: current, executionRun: current, runs: ownRuns.slice(-12), subagentRuns: [], todos: [], changes: [], commandJobs: [],
+      displayHistory: { schemaVersion: 1, grouping: 'root', turns: rows.filter(row => row.role === 'user').map(row => ({
+        userMessageId: row.id, conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })),
+        messagesFromHistory: true, pageTruncated: true, loadedTurnIds: [current.userMessageId],
+        revision: id + '-stable', mutationRevision: 'unchanged', backend: 'jsonl', completeness: 'complete' } }))
+    return
+  }
   if (path === '/api/v1/conversation/display') {
     const users = rows.filter(row => row.role === 'user'), anchor = url.searchParams.get('anchorMessageId')
     const limit = Number(url.searchParams.get('limit') ?? 2)
@@ -89,7 +110,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '消息导航测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
       history: id === sessionId ? rows.slice(-4) : rows, projection: [], run: current, runs: ownRuns, subagentRuns: [], todos: [], changes: [], commandJobs: [] }
-    : path === '/api/v1/chat/status' ? { running: false, finished: true, run: current, lastEventId: null }
+    : path === '/api/v1/chat/status' ? { running: current?.status === 'running', finished: current?.status !== 'running', run: current, lastEventId: live ? 'live:' + live.cursor : null }
     : path === '/api/v1/chat/runs' ? { runs: ownRuns }
     : path === '/api/v1/conversation/history' ? (id === sessionId ? rows.slice(-4) : rows)
     : path === '/api/v1/conversation/sessions' ? [{ sessionId, title: '消息导航', lastAt: now, messageCount: histories.get(sessionId)!.length }]
@@ -118,15 +139,22 @@ async function seed(mode: Mode, targetSessionId = session(mode), preserveReadHol
   releaseRead(undefined, preserveReadHold)
   await app!.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900) })
   await page.evaluate(({ key, id, model, workspaceRoot, now }) => {
-    localStorage.setItem(key, JSON.stringify({ tasks: [{ id, title: 'Work 消息导航', status: 'done', draft: '', mentions: [],
-      createdAt: now, updatedAt: now, workspacePath: workspaceRoot, modelId: model, attachments: [], sources: [] }], activeTaskId: id, homeSources: [] }))
+    window.dispatchEvent(new Event('blur'))
+    const state = { tasks: [{ id, title: 'Work 消息导航', status: 'done', draft: '', mentions: [],
+      createdAt: now, updatedAt: now, workspacePath: workspaceRoot, modelId: model, attachments: [], sources: [] }], activeTaskId: id, homeSources: [] }
+    if (!window.aether.storage.set(key, state)) throw new Error('Unable to seed the isolated session list')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: storageKey, id: sessionId, model, workspaceRoot, now })
+  await expect.poll(() => page.evaluate(async key => {
+    const stored = (await window.aether.storage.loadAll()).entries[key] as { activeTaskId?: string }
+    return stored?.activeTaskId
+  }, storageKey)).toBe(sessionId)
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
   const expectedCount = runs.get(targetSessionId)!.length
   await expect(nav(mode)).toHaveAttribute('data-variant', 'waves')
-  await expect(nav(mode).locator('[data-nav-index]')).toHaveCount(expectedCount)
-  await expect(scroller(mode)).toContainText(`ANSWER_${expectedCount}`)
+  await expect(nav(mode).locator('.chat__nav-waves')).toHaveAttribute('data-nav-count', String(expectedCount))
+  await expect(nav(mode).locator('[data-nav-index]')).toHaveCount(Math.min(40, expectedCount))
+  await expect(scroller(mode)).toContainText(live?.text ?? `ANSWER_${expectedCount}`, { useInnerText: true })
   await page.locator('html').evaluate(element => element.setAttribute('data-appearance', 'light'))
 }
 async function assertTarget(mode: Mode, index: number, targetSessionId = session(mode)): Promise<void> {
@@ -188,10 +216,12 @@ test.describe.serial('默认工作台消息导航', () => {
   test('Work 初次加载完整目录和尾部正文，导航按需读取未加载目标', async () => {
     const beforeSeed = reads.length
     await seed('work')
-    await expect(scroller('work').locator('.work-conversation-turn')).toHaveCount(count)
-    await expect(scroller('work').locator('.conversation-turn-window')).not.toHaveAttribute('data-virtualized', 'true')
-    // 尾部先回来，Canvas 再按需补齐较早轮次的正文：允许逐个读旧轮次，
-    // 但尾次只能读一次，同一目标也不能重复读。
+    const host = scroller('work').locator('.conversation-turn-window')
+    await expect(host).toHaveAttribute('data-window-count', String(count))
+    await expect(host).toHaveAttribute('data-virtualized', 'true')
+    // This legacy engine sends the two-row tail and a separate ten-turn display page.
+    await expect(host.locator('.work-conversation-turn').first()).toBeVisible()
+    expect(await host.locator('.work-conversation-turn').count()).toBeLessThan(count)
     await expect(scroller('work')).toContainText(`ANSWER_${count}：已检查。`)
     await expect.poll(() => reads.slice(beforeSeed).filter(read => read.sessionId === sessionId && read.anchor === null).length).toBe(1)
     expect(reads.slice(beforeSeed).filter(read => read.sessionId === sessionId)[0]).toEqual({ sessionId, anchor: null, limit: 10 })
@@ -201,39 +231,42 @@ test.describe.serial('默认工作台消息导航', () => {
       return new Set(anchors).size === anchors.length
     }).toBe(true)
     const cachedReadCount = reads.length
-    await select('work', 7)
-    for (const index of [6, 5, 4]) {
+    await select('work', 18)
+    for (const index of [17, 16, 15]) {
       await nav('work').getByRole('button', { name: '上一条', exact: true }).click(); await assertTarget('work', index)
     }
-    for (const index of [5, 6, 7]) {
+    for (const index of [16, 17, 18]) {
       await nav('work').getByRole('button', { name: '下一条', exact: true }).click(); await assertTarget('work', index)
     }
     expect(reads.length, 'cached tail navigation must not reread bodies').toBe(cachedReadCount)
     const firstNavigationReadCount = reads.filter(read => read.anchor === userId(sessionId, 0)).length
     await select('work', 0); await expect(nav('work').getByRole('button', { name: '上一条', exact: true })).toBeDisabled()
-    expect(reads.filter(read => read.anchor === userId(sessionId, 0)), 'selecting an already recovered publication must not reread its body')
-      .toHaveLength(firstNavigationReadCount)
+    expect(firstNavigationReadCount).toBe(0)
+    expect(reads.filter(read => read.anchor === userId(sessionId, 0))).toHaveLength(1)
     await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 0)}"]`)).toContainText('ANSWER_1：已检查。')
     await select('work', count - 1); await expect(nav('work').getByRole('button', { name: '下一条', exact: true })).toBeDisabled()
-    expect(reads.length, 'returning to the cached tail must not reread any body').toBe(cachedReadCount)
-    await expect(scroller('work').locator('.work-conversation-turn')).toHaveCount(count)
-    await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 1)}"]`)).not.toHaveClass(/conversation-turn-placeholder/)
+    await select('work', 0)
+    await expect(host.locator(`[data-turn-id="${turnId('work', 0)}"]`)).toContainText('ANSWER_1：已检查。')
+    expect(reads.filter(read => read.anchor === userId(sessionId, 0)), 'the cached first turn must not be read twice').toHaveLength(1)
+    expect(reads.slice(beforeSeed).filter(read => read.anchor === null), 'returning to the cached tail must not reread it').toHaveLength(1)
   })
 
   test('Work 未加载正文迟到返回时保留最新导航意图', async () => {
     heldAnchor = userId(sessionId, 0)
     await seed('work', sessionId, true)
-    await expect.poll(() => Boolean(held)).toBe(true)
     await row('work', 0).click()
-    // The click supersedes the held canvas read. It can reuse the response's
-    // published body without fetching the same page a second time.
-    await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 0)}"]`)).toContainText('此轮正文尚未加载')
+    await expect.poll(() => Boolean(held)).toBe(true)
+    await expect(row('work', 0)).toHaveAttribute('aria-current', 'true')
+    await expect(scroller('work')).not.toContainText('ANSWER_1：')
     await row('work', count - 1).click()
     await assertTarget('work', count - 1)
     releaseRead()
-    await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 0)}"]`)).toContainText('ANSWER_1：已检查。')
+    // Electron receives HTTP replies over IPC, not Playwright's network stack.
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     await assertTarget('work', count - 1)
     await expect(row('work', 0)).not.toHaveAttribute('aria-current', 'true')
+    await select('work', 0)
+    await expect(scroller('work')).toContainText('ANSWER_1：已检查。')
   })
 
   test('Work 21轮长正文按内容体量限制挂载并准确跳转', async () => {
@@ -248,7 +281,7 @@ test.describe.serial('默认工作台消息导航', () => {
         const sample = (): void => {
           const pane = document.querySelector<HTMLElement>('.work-conversation__scroll')
           const host = pane?.querySelector<HTMLElement>('[data-virtualized="true"]')
-          if (pane && host) samples.push([Number(host.dataset.windowStart), Number(host.dataset.windowEnd),
+          if (pane && host) samples.push([Number(host.dataset.windowCount), Number(host.dataset.layoutCount) - Number(host.dataset.windowEnd),
             Math.round(pane.scrollHeight - pane.clientHeight - pane.scrollTop), Number(host.textContent?.includes('ANSWER_21：'))])
           if (samples.length < 4) requestAnimationFrame(sample)
         }
@@ -259,8 +292,9 @@ test.describe.serial('默认工作台消息导航', () => {
       await expect.poll(async () => (await frames()).length).toBe(4)
       const opening = await frames()
       console.log('opening frames', opening)
-      for (const [, end, gap, answer] of opening) {
-        expect(end).toBe(count)
+      for (const [catalog, remaining, gap, answer] of opening) {
+        expect(catalog).toBe(count)
+        expect(remaining).toBe(0)
         expect(answer).toBe(1)
         expect(Math.abs(gap)).toBeLessThanOrEqual(3)
       }
@@ -281,7 +315,7 @@ test.describe.serial('默认工作台消息导航', () => {
 
   test('Work 140轮完整目录跨未挂载轮次导航，正文懒加载且DOM窗口有界', async () => {
     const originalHistory = histories.get(sessionId)!, originalRuns = runs.get(sessionId)!
-    const total = 140
+    const total = 140, before = reads.length
     while (runs.get(sessionId)!.length < total) appendServerTurn(sessionId)
     try {
       await seed('work')
@@ -298,27 +332,245 @@ test.describe.serial('默认工作台消息导航', () => {
       await expectBoundedWindow()
       await expect(window.locator(`[data-turn-id="${turnId('work', 0)}"]`)).toHaveCount(0)
       await expect(window.locator(`[data-turn-id="${turnId('work', total - 1)}"] .work-message`)).toHaveCount(2)
-      // Canvas may fill old publication bodies in the background, but that must
-      // not mount distant conversation DOM or make navigation reread cached data.
-      await expect.poll(() => reads.some(read => read.anchor === userId(sessionId, 70))).toBe(true)
-      await expect.poll(() => reads.filter(read => read.anchor === userId(sessionId, 120)).length).toBe(1)
-      await expectBoundedWindow()
-      for (const index of [0, 70, total - 1]) {
-        if (index !== 0) await expect(window.locator(`[data-turn-id="${turnId('work', index)}"]`)).toHaveCount(0)
-        const targetReadsBefore = reads.filter(read => read.anchor === userId(sessionId, index)).length
+      const rail = nav('work').locator('.chat__nav-waves')
+      await expect(row('work', 0)).toHaveCount(0)
+      await expect(row('work', total - 1)).toHaveAttribute('aria-current', 'true')
+      expect(await rail.evaluate(node => node.scrollHeight)).toBe(total * 24)
+      const lookups = (index: number): number => reads.slice(before).filter(read => read.anchor === userId(sessionId, index)).length
+      for (const index of [0, 70, total - 1, 70]) {
+        // Keep the pointer off the old row while we reposition the virtual rail.
+        await page.mouse.move(10, 100)
+        await rail.evaluate((node, index) => {
+          node.scrollTop = index * 24 - 96
+          return new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+        }, index)
+        await expect(row('work', index)).toBeInViewport()
+        await expect(rail.locator('[tabindex="0"]')).toBeInViewport()
+        await row('work', index).hover()
+        await expect(nav('work').getByRole('tooltip')).toContainText(prompt(index))
         await select('work', index)
         await expectBoundedWindow()
-        await expect(window.locator(`[data-turn-id="${turnId('work', index)}"]`)).not.toHaveClass(/conversation-turn-placeholder/)
-        await expect(window.locator(`[data-turn-id="${turnId('work', index)}"] .work-message`)).toHaveCount(2)
-        await expect(window.locator(`[data-turn-id="${turnId('work', index)}"]`)).toContainText(`ANSWER_${index + 1}`)
-        const targetReadsAfter = reads.filter(read => read.anchor === userId(sessionId, index)).length
-        expect(targetReadsAfter, `navigation must reuse recovered turn ${index + 1}`).toBe(targetReadsBefore)
+        await expect(rail.locator('[data-nav-index]')).toHaveCount(40)
+        const target = window.locator(`.work-conversation-turn[data-turn-id="${turnId('work', index)}"]`)
+        await expect(target.locator('.work-message')).toHaveCount(2)
+        await expect(target).toContainText(`ANSWER_${index + 1}：`)
+        expect(lookups(index)).toBe(index === total - 1 ? 0 : 1)
       }
-      await expect(window.locator(`[data-turn-id="${turnId('work', 0)}"]`)).toHaveCount(0)
+      expect(reads.slice(before).filter(read => read.anchor === null)).toHaveLength(1)
+      expect(lookups(40), 'jumping must not scan unrelated turns').toBe(0)
+      await row('work', 70).hover()
+      await page.mouse.wheel(0, 120)
+      await assertTarget('work', 71)
+      await row('work', 71).click({ button: 'right' })
+      await expect(page.getByText('添加标记', { exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      // Leave the old viewport before replacing its fixture underneath outstanding prefetches.
+      await page.locator('.work-breadcrumb').click()
+      await page.locator('.work-home h1').waitFor()
     } finally {
       releaseRead()
       histories.set(sessionId, originalHistory)
       runs.set(sessionId, originalRuns)
+    }
+  })
+
+  test('首页返回后正文跟随滚轮重新挂载，跳转后不会停在空白窗口', async () => {
+    const original = histories.get(sessionId)!
+    const body = '多行正文验证实际可见区域。'.repeat(220)
+    histories.set(sessionId, original.map(item => item.role === 'assistant'
+      ? { ...item, content: item.content + '\n\n' + body } : item))
+    try {
+      await seed('work')
+      const pane = scroller('work')
+      const list = pane.locator('.conversation-turn-window')
+      const goHome = async () => {
+        await page.locator('.work-breadcrumb').click()
+        await page.locator('.work-home h1').waitFor()
+      }
+      await goHome()
+      await page.locator('.work-sidebar__task-row[data-task-id="' + sessionId + '"] .work-sidebar__task').click()
+      await expect(list).toHaveAttribute('data-virtualized', 'true')
+      await expect(list).toContainText('ANSWER_21：')
+      const wheelUp = async () => {
+        // Prepending estimated turns can increase scrollTop during an upward wheel.
+        const previous = await pane.evaluate(node => {
+          const top = node.scrollTop
+          node.addEventListener('scroll', () => { node.dataset.wheelAck = 'yes' }, { once: true })
+          delete node.dataset.wheelAck
+          return top
+        })
+        expect(previous).toBeGreaterThan(0)
+        await pane.hover({ position: { x: 24, y: 120 } })
+        await page.mouse.wheel(0, -540)
+        await expect(pane).toHaveAttribute('data-wheel-ack', 'yes', { timeout: 2000 })
+        // Mounted rows outside the viewport do not count. Require multiple
+        // consecutive visible frames after the follow state has changed.
+        await expect.poll(() => pane.evaluate(async node => {
+          for (let n = 0; n < 4; n++) {
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+            const viewport = node.getBoundingClientRect()
+            if (!Array.from(node.querySelectorAll('.work-message')).some(message => {
+              const bounds = message.getBoundingClientRect()
+              return bounds.bottom > viewport.top && bounds.top < viewport.bottom && message.textContent?.trim()
+            })) return false
+          }
+          return true
+        }), { timeout: 3000 }).toBe(true)
+      }
+      await wheelUp()
+      await nav('work').getByRole('button', { name: '回到顶部', exact: true }).click()
+      await expect(list).toContainText('ANSWER_1：')
+      await nav('work').getByRole('button', { name: '回到底部', exact: true }).click()
+      await expect(list).toContainText('ANSWER_21：')
+      const before = reads.length
+      for (let i = 0; i < 32 && reads.length === before; i++) await wheelUp()
+      expect(reads.slice(before).some(read => read.anchor !== null)).toBe(true)
+      await goHome()
+    } finally { histories.set(sessionId, original) }
+  })
+
+  test('拖住滑块不连续追读历史，松手到顶只按目录补首段，迟到的正文不顶走视口', async () => {
+    const originalHistory = histories.get(sessionId)!, originalRuns = runs.get(sessionId)!
+    while (runs.get(sessionId)!.length < 140) appendServerTurn(sessionId)
+    histories.set(sessionId, histories.get(sessionId)!.map(row => row.role === 'assistant'
+      ? { ...row, content: row.content + '\n\n' + '确认落点和消息。'.repeat(360) } : row))
+    const pane = scroller('work')
+    try {
+      await seed('work')
+      await pane.hover({ position: { x: 20, y: 120 } })
+      const bar = page.locator('.overlay-scrollbar--y.is-visible'), grip = bar.locator('.overlay-scrollbar__thumb')
+      await grip.hover()
+      const box = await bar.boundingBox(), viewport = await pane.boundingBox()
+      if (!box || !viewport) throw new Error('消息区缺少可拖动的滑块')
+      expect(Math.abs(box.x + box.width - viewport.x - viewport.width)).toBeLessThanOrEqual(2)
+      const before = reads.length
+      releaseRead(userId(sessionId, 0))
+      await page.mouse.down()
+      try {
+        await expect(bar).toHaveClass(/is-dragging/)
+        await page.mouse.move(box.x + box.width / 2, box.y - 12, { steps: 12 })
+        await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBeLessThanOrEqual(1)
+        await pane.evaluate(async () => {
+          for (let i = 0; i < 24; i++) await new Promise<void>(done => requestAnimationFrame(() => done()))
+        })
+        expect(reads.slice(before), 'passing over gaps must not scan pages while dragging').toEqual([])
+      } finally { await page.mouse.up() }
+      await expect.poll(() => Boolean(held), { timeout: 3000 }).toBe(true)
+      expect(reads.slice(before).map(item => item.anchor)).toEqual([userId(sessionId, 0)])
+      releaseRead()
+      await expect(pane).toContainText('ANSWER_1：')
+      await expect(pane.locator('[data-turn-id="' + turnId('work', 0) + '"] .work-message--user')).toBeInViewport()
+      await pane.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      expect(await pane.evaluate(el => el.scrollTop)).toBeLessThanOrEqual(1)
+      await nav('work').getByRole('button', { name: '回到底部', exact: true }).click()
+      await expect(pane).toContainText('ANSWER_140：')
+    } finally {
+      releaseRead()
+      histories.set(sessionId, originalHistory); runs.set(sessionId, originalRuns)
+    }
+  })
+
+  test('长会话在末尾跟随新增正文，上翻阅读时保持位置，回到最新后继续跟随', async () => {
+    const originalHistory = histories.get(sessionId)!, originalRuns = runs.get(sessionId)!
+    while (runs.get(sessionId)!.length < 140) appendServerTurn(sessionId)
+    const roots = runs.get(sessionId)!, index = roots.length - 1
+    roots[index] = { ...roots[index], status: 'running', finishedAt: undefined }
+    const pane = scroller('work'), latest = surface('work').getByRole('button', { name: '回到最新', exact: true })
+    const lines = (label: string, n: number) => Array.from({ length: n }, (_, i) => label + '_' + (i + 1)).join('\n\n')
+    live = { cursor: 2, text: lines('LIVE', 70), resumes: [] }
+    const geometry = () => pane.evaluate(async node => {
+      // Wait through resize observations and any resulting scroll adjustments.
+      let stable = 0, previous = ''
+      for (let i = 0; i < 120; i++) {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        const key = [node.scrollTop, node.scrollHeight, node.clientHeight].join(':')
+        stable = key === previous ? stable + 1 : 0
+        previous = key
+        if (i >= 12 && stable >= 6) return { top: node.scrollTop, height: node.scrollHeight,
+          gap: node.scrollHeight - node.clientHeight - node.scrollTop }
+      }
+      throw new Error('滚动位置没有稳定')
+    })
+    const grow = async (label: string) => {
+      const before = await geometry()
+      const content = '\n\n' + lines(label, 8)
+      live!.stream!.write('id: live:' + ++live!.cursor + '\ndata: ' + JSON.stringify({ content }) + '\n\n')
+      live!.text += content
+      await expect(pane).toContainText(label + '_8')
+      const after = await geometry()
+      expect(after.height).toBeGreaterThan(before.height + 80)
+      return { before, after }
+    }
+    try {
+      await seed('work')
+      await expect.poll(() => live?.resumes).toEqual(['live:2'])
+      await expect(pane.locator('.conversation-turn-window')).toHaveAttribute('data-virtualized', 'true')
+      expect(Math.abs((await grow('FOLLOW')).after.gap)).toBeLessThanOrEqual(4)
+      await pane.hover({ position: { x: 32, y: 120 } })
+      await page.mouse.wheel(0, -540)
+      await expect(latest).toBeVisible()
+      const { before, after } = await grow('READ')
+      expect(before.gap).toBeGreaterThan(150)
+      expect(Math.abs(before.top - after.top)).toBeLessThanOrEqual(4)
+      await latest.click()
+      await expect(latest).toBeHidden()
+      expect(Math.abs((await grow('RESUME')).after.gap)).toBeLessThanOrEqual(4)
+      await page.locator('.work-breadcrumb').click()
+      await page.locator('.work-home h1').waitFor()
+    } finally {
+      live.stream?.destroy(); live = undefined
+      histories.set(sessionId, originalHistory); runs.set(sessionId, originalRuns)
+    }
+  })
+
+  test('运行中跨页定位与断线重连不丢输出，审批重新打开后仍可操作', async () => {
+    const originalHistory = histories.get(sessionId)!, originalRuns = runs.get(sessionId)!
+    while (runs.get(sessionId)!.length < 140) appendServerTurn(sessionId)
+    const roots = runs.get(sessionId)!, index = roots.length - 1
+    const active: RootRun = { ...roots[index], status: 'running', finishedAt: undefined }
+    roots[index] = active
+    const before = reads.length
+    live = { cursor: 2, text: 'VISIBLE_PREFIX', resumes: [] }
+    try {
+      await seed('work')
+      await expect.poll(() => live?.resumes).toEqual(['live:2'])
+      const tail = scroller('work').locator(`.work-conversation-turn[data-turn-id="${turnId('work', index)}"]`)
+      await expect(tail).not.toContainText('ANSWER_140')
+      live.stream!.write('id: live:3\ndata: {"content":"_BEFORE_DROP"}\n\n')
+      live.text += '_BEFORE_DROP'; live.cursor = 3
+      await expect(tail).toContainText(live.text)
+      // Drop TCP without DONE. The second snapshot includes a frame missed by the first reader.
+      live.text += '_OFFLINE'; live.cursor = 4
+      live.stream!.destroy()
+      await expect.poll(() => live?.resumes).toEqual(['live:2', 'live:4'])
+      live.stream!.write('id: live:5\ndata: {"content":"_RESUMED"}\n\n')
+      live.text += '_RESUMED'; live.cursor = 5
+      await expect(tail).toContainText(live.text)
+      await nav('work').getByRole('button', { name: '回到顶部' }).click()
+      await expect(scroller('work')).toContainText('ANSWER_1：')
+      await nav('work').getByRole('button', { name: '回到底部' }).click()
+      await expect(tail).toContainText(live.text)
+      expect((await tail.innerText()).match(/VISIBLE_PREFIX/g)).toHaveLength(1)
+      expect(reads.slice(before).filter(read => read.anchor === null), 'a live window already includes its catalog').toHaveLength(0)
+      const waiting: RootRun = { ...active, status: 'waiting', version: active.version + 1, pending: [{ requestId: 'approval',
+        toolCallId: 'cmd', toolName: 'execute_command', kind: 'permission', args: { command: 'fixture-only' },
+        description: '隔离测试，不执行任何命令', status: 'pending' }] }
+      roots[index] = waiting
+      live.cursor++
+      live.stream!.end('id: live:6\ndata: ' + JSON.stringify({ run: waiting }) + '\n\ndata: [DONE]\n\n')
+      const cards = surface('work').locator('.work-pending')
+      await expect(cards).toHaveCount(1)
+      await seed('work')
+      await expect(cards).toHaveCount(1)
+      await expect(cards.locator('.work-permission__command')).toHaveText('fixture-only')
+      await expect(cards.getByRole('button', { name: '拒绝', exact: true })).toBeEnabled()
+      await expect(tail).toContainText(live.text)
+      expect(live.resumes).toEqual(['live:2', 'live:4'])
+      await page.locator('.work-breadcrumb').click()
+      await page.locator('.work-home h1').waitFor()
+    } finally {
+      live.stream?.destroy(); live = undefined
+      histories.set(sessionId, originalHistory); runs.set(sessionId, originalRuns)
     }
   })
 
@@ -329,7 +581,7 @@ test.describe.serial('默认工作台消息导航', () => {
       const twelve = originalRuns.slice(0, 12)
       const twelveIds = new Set(twelve.map(run => run.turnId))
       runs.set(sessionId, twelve)
-      histories.set(sessionId, originalHistory.filter(row => twelveIds.has(row.conversationId)))
+      histories.set(sessionId, originalHistory.filter(row => row.conversationId && twelveIds.has(row.conversationId)))
       await seed('work', sessionId, false)
       const wrap = nav('work').locator('.chat__nav-waves-wrap')
       const waves = nav('work').locator('.chat__nav-waves')

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type HTMLAttributes, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type RefObject } from 'react'
 import { sessionConversationAwayFromBottom } from './conversation-scroll'
 
 /** A nested log/editor owns its scrolling; portals also bubble React events here. */
@@ -21,10 +21,16 @@ export function useSessionConversationScrollIntent(
 ) {
   const gesture = useRef<{ direction: number; top: number; until: number } | null>(null)
   const pointer = useRef<{ id: number; y: number; scrollbar: boolean } | null>(null)
-  const reset = useCallback((): void => { gesture.current = null; pointer.current = null }, [])
+  const [scrollbar, setScrollbar] = useState<'dragging' | 'top' | null>(null)
+  const reset = useCallback((): void => {
+    gesture.current = null
+    pointer.current = null
+    setScrollbar(null)
+  }, [])
   const begin = (delta: number): void => {
     const element = scrollRef.current
     if (!element || !delta) return
+    if (scrollbar === 'top') setScrollbar(null)
     if (delta < 0 && element.scrollTop > 0) pause()
     gesture.current = { direction: delta, top: element.scrollTop, until: performance.now() + 1000 }
     // A downward gesture at the bottom can resume after inspecting a disclosure,
@@ -37,16 +43,18 @@ export function useSessionConversationScrollIntent(
       if (!drag || drag.id !== event.pointerId) return
       pointer.current = null
       if (gesture.current) gesture.current.until = performance.now() + 1000
-      if (drag.scrollbar && scrollRef.current && sessionConversationAwayFromBottom(scrollRef.current) === false) resume()
+      if (drag.scrollbar && measure() === false) resume()
     }
     const onOverlayDragStart = (): void => {
+      setScrollbar('dragging')
       pause()
       const element = scrollRef.current
       if (element) gesture.current = { direction: 0, top: element.scrollTop, until: Infinity }
     }
     const onOverlayDragEnd = (): void => {
-      if (gesture.current) gesture.current.until = performance.now() + 1000
-      if (scrollRef.current && sessionConversationAwayFromBottom(scrollRef.current) === false) resume()
+      gesture.current = null
+      setScrollbar(element && element.scrollTop <= 1 ? 'top' : null)
+      if (measure() === false) resume()
     }
     const element = scrollRef.current
     element?.addEventListener('aether-scrollbar-dragstart', onOverlayDragStart)
@@ -61,7 +69,7 @@ export function useSessionConversationScrollIntent(
       window.removeEventListener('pointercancel', release)
       window.removeEventListener('blur', reset)
     }
-  }, [scrollRef, pause, resume, reset])
+  }, [scrollRef, pause, resume, reset, measure])
 
   const handlers: HTMLAttributes<HTMLDivElement> = {
     onWheelCapture(event) {
@@ -99,12 +107,17 @@ export function useSessionConversationScrollIntent(
     },
     onScroll(event) {
       if (event.target !== event.currentTarget) return
-      const away = measure(), intent = gesture.current, top = event.currentTarget.scrollTop
+      const intent = gesture.current
+      // Crossing the tail during a drag is not a decision to follow it. Toggling
+      // the progress tray here also resizes the track underneath the pointer.
+      if (intent?.until === Infinity) return
+      const away = measure(), top = event.currentTarget.scrollTop
+      if (scrollbar === 'top' && top > 1) setScrollbar(null)
       if (!intent || performance.now() > intent.until) return
       if (top < intent.top && intent.direction === 0) pause()
       if (top > intent.top && intent.direction >= 0 && away === false) resume()
       intent.top = top
     }
   }
-  return { handlers, reset }
+  return { handlers, reset, scrollbar }
 }

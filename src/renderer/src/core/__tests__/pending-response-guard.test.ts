@@ -52,11 +52,18 @@ describe('pending response stream & card guard', () => {
       runStatus: 'running'
     })).toEqual({ waitingStreamId: null, streaming: true })
 
-    for (const status of ['completed', 'failed', 'cancelled', 'interrupted'] as const) {
+    for (const status of ['succeeded', 'failed', 'cancelled', 'interrupted'] as const) {
       expect(transitionWaitingStream({
         streamId: 'stream-1',
         activeStreamId: 'stream-1',
         currentWaitingStreamId: 'stream-1',
+        runStatus: status
+      })).toEqual({ waitingStreamId: null, streaming: false })
+
+      expect(transitionWaitingStream({
+        streamId: 'stream-old',
+        activeStreamId: 'stream-2',
+        currentWaitingStreamId: 'stream-old',
         runStatus: status
       })).toEqual({ waitingStreamId: null, streaming: null })
     }

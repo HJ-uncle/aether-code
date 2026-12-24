@@ -16,12 +16,21 @@ import {
 } from '../../renderer/src/features/conversation/next-step-recommendations'
 import {
   clearAllNextStepRecommendations,
+  deleteNextStepRecommendations,
   getNextStepSnapshot,
+  hydrateNextStepRecommendations,
   invalidateNextStepRecommendations,
+  nextStepEngineScope,
+  nextStepScopeKey,
   requestNextStepRecommendations,
   retryNextStepRecommendations,
-  setNextStepGeneratorForTest
+  setNextStepCacheForTest,
+  setNextStepGeneratorForTest,
+  type NextStepCacheBridge
 } from '../../renderer/src/features/conversation/next-step-store'
+import { replayMessages } from '../../renderer/src/core/engine/chat-history'
+import { restoreChatSnapshot, type ChatRecoverySnapshot } from '../../renderer/src/core/engine/chat-recovery'
+import { engineStorageKey } from '../../renderer/src/core/engine/source'
 import { sessionConnectionPresentation } from '../../renderer/src/features/conversation/shared/session-connection-presentation'
 import { visibleQueueEntries } from '../../renderer/src/features/conversation/next-turn-queue'
 import type { NextTurnQueueState } from '../next-turn-queue'
@@ -42,6 +51,7 @@ function msg(id: string, role: ChatMessage['role'], content: string, overrides: 
 
 afterEach(() => {
   setNextStepGeneratorForTest(undefined)
+  setNextStepCacheForTest(undefined)
   clearAllNextStepRecommendations()
 })
 
@@ -363,4 +373,232 @@ test('visibleQueueEntries ignores retained terminal, accepted, and recovery entr
 
   expect(visibleQueueEntries(state).map(entry => entry.id)).toEqual(['queued-normal'])
   expect(visibleQueueEntries({ entries: [makeEntry('done-normal', 'terminal', false)] } as unknown as NextTurnQueueState)).toEqual([])
+})
+
+test('persistent cache roundtrips across engine modes with consistent scope keys and deletion', async () => {
+  const rows = new Map<string, { answerKey: string; status: 'active' | 'invalidated'; items: Array<{ id: string; label: string; userMessage: string }> }>()
+  const ops: Array<{ op: string; engineScope: string; sessionId: string; answerKey?: string }> = []
+  const assertValidPart = (value: string, name: string): void => {
+    if (!value || value.length > 256) throw new Error(`invalid ${name}: ${JSON.stringify(value)}`)
+  }
+  const bridge: NextStepCacheBridge = {
+    async read(target) {
+      assertValidPart(target.engineScope, 'engineScope')
+      assertValidPart(target.sessionId, 'sessionId')
+      assertValidPart(target.answerKey, 'answerKey')
+      ops.push({ op: 'read', ...target })
+      const row = rows.get(`${target.engineScope}\0${target.sessionId}`)
+      if (!row || row.answerKey !== target.answerKey) return { hit: false }
+      return { hit: true, status: row.status, items: row.items }
+    },
+    async write(target, items) {
+      assertValidPart(target.engineScope, 'engineScope')
+      assertValidPart(target.sessionId, 'sessionId')
+      assertValidPart(target.answerKey, 'answerKey')
+      ops.push({ op: 'write', ...target })
+      rows.set(`${target.engineScope}\0${target.sessionId}`, { answerKey: target.answerKey, status: 'active', items: [...items] })
+    },
+    async invalidate(target) {
+      assertValidPart(target.engineScope, 'engineScope')
+      assertValidPart(target.sessionId, 'sessionId')
+      assertValidPart(target.answerKey, 'answerKey')
+      ops.push({ op: 'invalidate', ...target })
+      rows.set(`${target.engineScope}\0${target.sessionId}`, { answerKey: target.answerKey, status: 'invalidated', items: [] })
+    },
+    async deleteSession(engineScope, sessionId) {
+      assertValidPart(engineScope, 'engineScope')
+      assertValidPart(sessionId, 'sessionId')
+      ops.push({ op: 'delete', engineScope, sessionId })
+      rows.delete(`${engineScope}\0${sessionId}`)
+    }
+  }
+  setNextStepCacheForTest(bridge)
+
+  const cases = [
+    {
+      name: 'embedded without account',
+      source: engineStorageKey({ mode: 'embedded', baseUrl: '' }),
+      expectedScope: 'embedded',
+      sessionId: 'sess-embedded'
+    },
+    {
+      name: 'embedded with account',
+      source: engineStorageKey({ mode: 'embedded', baseUrl: '', accountId: 'acc-1' }),
+      expectedScope: ':account:acc-1',
+      sessionId: 'sess-acc'
+    },
+    {
+      name: 'remote without account',
+      source: engineStorageKey({ mode: 'remote', baseUrl: 'https://example.com:8443/' }),
+      expectedScope: 'remote:https://example.com:8443',
+      sessionId: 'sess-remote'
+    },
+    {
+      name: 'remote with account and colon session id',
+      source: engineStorageKey({ mode: 'remote', baseUrl: 'https://example.com:8443/', accountId: 'acc-2' }),
+      expectedScope: 'remote:https://example.com:8443:account:acc-2',
+      sessionId: 'sess:colon'
+    }
+  ]
+
+  let calls = 0
+  setNextStepGeneratorForTest(async () => {
+    calls += 1
+    return {
+      text: JSON.stringify([
+        { id: `item-${calls}`, label: `建议${calls}`, userMessage: `请继续处理第 ${calls} 项。` }
+      ])
+    }
+  })
+
+  for (const item of cases) {
+    ops.length = 0
+    expect(nextStepEngineScope(item.source)).toBe(item.expectedScope)
+    const scopeKey = nextStepScopeKey(item.source, item.sessionId, 0)
+    const context = extractCompletedNextStepContext(
+      [msg('u-1', 'user', `请求 ${item.name}`), msg('a-1', 'assistant', `回复 ${item.name}`)],
+      item.sessionId
+    )!
+
+    await requestNextStepRecommendations(scopeKey, { context })
+    // Flush fire-and-forget cache write promise.
+    await Promise.resolve()
+    expect(getNextStepSnapshot(scopeKey, 'a-1').phase).toBe('ready')
+    expect(ops.find(op => op.op === 'write')).toEqual({
+      op: 'write',
+      engineScope: item.expectedScope,
+      sessionId: item.sessionId,
+      answerKey: context.answerKey
+    })
+
+    // Simulate app restart: clear in-memory store, then hydrate from cache without regenerating.
+    const callsBeforeRestart = calls
+    clearAllNextStepRecommendations()
+    expect(getNextStepSnapshot(scopeKey, 'a-1').phase).toBe('idle')
+    await hydrateNextStepRecommendations(scopeKey, context)
+    expect(calls).toBe(callsBeforeRestart)
+    expect(getNextStepSnapshot(scopeKey, 'a-1').phase).toBe('ready')
+    expect(getNextStepSnapshot(scopeKey, 'a-1').items[0].id).toBe(`item-${callsBeforeRestart}`)
+
+    // Invalidate writes a tombstone under the exact same scope and sessionId.
+    invalidateNextStepRecommendations(scopeKey)
+    await Promise.resolve()
+    expect(ops.find(op => op.op === 'invalidate')).toEqual({
+      op: 'invalidate',
+      engineScope: item.expectedScope,
+      sessionId: item.sessionId,
+      answerKey: context.answerKey
+    })
+
+    // Delete removes the exact same record.
+    deleteNextStepRecommendations(scopeKey)
+    await Promise.resolve()
+    expect(ops.find(op => op.op === 'delete')).toEqual({
+      op: 'delete',
+      engineScope: item.expectedScope,
+      sessionId: item.sessionId
+    })
+    expect(rows.has(`${item.expectedScope}\0${item.sessionId}`)).toBe(false)
+  }
+
+  // Malformed scopeKey or invalid URI escape must be ignored safely without throwing or touching bridge.
+  ops.length = 0
+  const fallbackContext = extractCompletedNextStepContext(
+    [msg('u-x', 'user', '测试'), msg('a-x', 'assistant', '回复')],
+    'sess-x'
+  )!
+  await hydrateNextStepRecommendations('0:bad', fallbackContext)
+  await hydrateNextStepRecommendations('0:%E0%A4%A:sess-x', fallbackContext)
+  await hydrateNextStepRecommendations('0:embedded:', fallbackContext)
+  expect(ops).toEqual([])
+})
+
+test('restoreChatSnapshot keeps background pre-generation answerKey aligned with foreground finalResult and skips image runs', async () => {
+  const sessionId = 'sess-bg-align'
+  const finalResult = {
+    schemaVersion: 1 as const,
+    sessionId,
+    turnId: 'turn-1',
+    runId: 'run-1',
+    assistantMessageId: 'a-1',
+    text: '最终结论：已完成修改。',
+    items: [],
+    publishedAt: 200
+  }
+  const run = {
+    schemaVersion: 1 as const,
+    runId: 'run-1',
+    turnId: 'turn-1',
+    sessionId,
+    userMessageId: 'u-1',
+    assistantMessageId: 'a-1',
+    status: 'succeeded' as const,
+    version: 1,
+    seq: 1,
+    pending: []
+  }
+  const snapshot: ChatRecoverySnapshot = {
+    schemaVersion: 1,
+    source: 'persisted',
+    sessionId,
+    eventId: null,
+    finished: true,
+    projection: [],
+    run,
+    runs: [run],
+    history: [
+      { id: 'u-1', role: 'user', content: '请修复这个问题', conversationId: 'turn-1', createdAt: 100 },
+      {
+        id: 'a-1',
+        role: 'assistant',
+        content: '我先排查相关代码。',
+        conversationId: 'turn-1',
+        createdAt: 110,
+        metadata: { runId: 'run-1', turnId: 'turn-1' }
+      },
+      {
+        id: 'a-1',
+        role: 'assistant',
+        content: '最终结论：已完成修改。',
+        conversationId: 'turn-1',
+        createdAt: 120,
+        metadata: { runId: 'run-1', turnId: 'turn-1', finalResult }
+      }
+    ],
+    todos: [],
+    changes: []
+  }
+
+  // Raw replayMessages without sessionId/runs falls back to concatenated process + final text.
+  const staleBgContext = extractCompletedNextStepContext(replayMessages(snapshot.history), sessionId)!
+  const restoredMessages = restoreChatSnapshot(snapshot).messages
+  const alignedBgContext = extractCompletedNextStepContext(restoredMessages, sessionId)!
+  expect(alignedBgContext.assistantResponse).toBe('最终结论：已完成修改。')
+  expect(staleBgContext.answerKey).not.toBe(alignedBgContext.answerKey)
+
+  // Foreground receives the same message with run + finalResult and reuses the pre-generated result without calling generator again.
+  let calls = 0
+  setNextStepGeneratorForTest(async () => {
+    calls += 1
+    return {
+      text: JSON.stringify([{ id: 'next-1', label: '继续完善', userMessage: '请继续完善后续细节。' }])
+    }
+  })
+  const scopeKey = nextStepScopeKey('', sessionId, 0)
+  await requestNextStepRecommendations(scopeKey, { context: alignedBgContext })
+  expect(calls).toBe(1)
+
+  const foregroundContext = extractCompletedNextStepContext(restoredMessages, sessionId)!
+  expect(foregroundContext.answerKey).toBe(alignedBgContext.answerKey)
+  await requestNextStepRecommendations(scopeKey, { context: foregroundContext })
+  expect(calls).toBe(1)
+  expect(getNextStepSnapshot(scopeKey, 'a-1').items[0].id).toBe('next-1')
+
+  // Restoring runs also prevents background pre-generation on image turns.
+  const imageSnapshot: ChatRecoverySnapshot = {
+    ...snapshot,
+    run: { ...run, requestConfig: { modelKind: 'image' } },
+    runs: [{ ...run, requestConfig: { modelKind: 'image' } }]
+  }
+  expect(extractCompletedNextStepContext(restoreChatSnapshot(imageSnapshot).messages, sessionId)).toBeNull()
 })

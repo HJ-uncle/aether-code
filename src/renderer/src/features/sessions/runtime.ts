@@ -15,7 +15,7 @@ import { MEDIA_TURN_CONNECTION_CHANGED, readMediaTurnOverrides, type MediaTurnFi
 import { MEDIA_TURN_DELEGATES, directMediaFromDraft, editMediaTurnDraft, mediaTurnDraftForHistory, mediaTurnDraftIssue, mediaTurnOverridesFromDraft, restoreMediaTurnDelegates, retainMediaTurnDelegates, retainMediaTurnPrimary, retainMediaTurnSlot, selectedMediaTurnModels, type MediaTurnDraft } from '@renderer/core/engine/media-turn-draft'
 import { readDirectMedia, type DirectMediaRequest } from '@shared/direct-media-contract'
 import { displayHistoryAttachments } from '@renderer/core/engine/chat-attachments'
-import { extractText, replayMessages, type EngineHistoryRow } from '@renderer/core/engine/chat-history'
+import { extractText, type EngineHistoryRow } from '@renderer/core/engine/chat-history'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
 import { INVALID_IMAGE_EDIT_BASE, directMediaSlotOf, imageFeatureUnavailable, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageEngineFeature, type ImageRequestRequirement } from '@shared/model-kind'
@@ -96,6 +96,7 @@ import { cancelSessionTask } from './task-cancel'
 import { recoverSessionTurn } from '../conversation/turn-recovery'
 import { continuationTarget, continuationObserved } from './task-restart'
 import { restoreMessageDraft } from '../conversation/shared/message-draft-merge'
+import { backgroundNextStepContext, backgroundNextStepQuery, recommendationVersion } from './background-next-step'
 import { extractCompletedNextStepContext } from '../conversation/next-step-recommendations'
 import {
   deleteNextStepRecommendations,
@@ -543,6 +544,18 @@ export function useSessionController(options?: SessionControllerOptions) {
     mediaTurnOverrides?: MediaTurnOverrides; mediaTurnDraft?: MediaTurnDraft; directMedia?: DirectMediaRequest
   } | null>(null)
   if (pendingStart.current && pendingStart.current.epoch !== epoch) pendingStart.current = null
+  const [launchingDraft, setLaunchingDraft] = useState<{ source: string; epoch: number; id: string } | null>(null)
+  const launchingDraftRef = useRef<{ source: string; epoch: number; id: string } | null>(null)
+  if (launchingDraftRef.current && launchingDraftRef.current.epoch !== epoch) launchingDraftRef.current = null
+  const setLaunchingDraftTask = useCallback((next: { source: string; epoch: number; id: string } | null): void => {
+    launchingDraftRef.current = next
+    setLaunchingDraft(next)
+  }, [])
+  const clearLaunchingDraft = useCallback((id: string): void => {
+    if (launchingDraftRef.current?.source === source && launchingDraftRef.current.epoch === epoch && launchingDraftRef.current.id === id) {
+      setLaunchingDraftTask(null)
+    }
+  }, [source, epoch, setLaunchingDraftTask])
   const isCurrentMediaScope = useCallback((): boolean => {
     if (epoch !== getEngineSource() || source !== getEngineStorageKey() || selectedViewRef.current !== selectedView ||
       workspaceSelectionRef.current?.epoch === epoch ||
@@ -715,6 +728,10 @@ export function useSessionController(options?: SessionControllerOptions) {
   const [draftFocusRequest, setDraftFocusRequest] = useState<{ source: string; taskId: string | null; token: number; collapseToEnd?: boolean } | null>(null)
   const observedRunningRecommendationsRef = useRef(new Set<string>())
   const backgroundRecommendationAttemptedRef = useRef(new Map<string, string>())
+  useEffect(() => {
+    const attempts = backgroundRecommendationAttemptedRef.current
+    return () => attempts.clear()
+  }, [source, epoch, engineReady, settings.showNextStepRecommendations])
   const messageActionRef = useRef<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const [messageAction, setMessageAction] = useState<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const sendIntentsRef = useRef(new Map<string, number>())
@@ -1276,14 +1293,20 @@ export function useSessionController(options?: SessionControllerOptions) {
         }
       } catch (cause) {
         if (epoch === getEngineSource() && getSessionState(source).activeTaskId === task.id) setError(messageOf(cause))
-        if (cause instanceof ChatRequestRejectedError && !preserveDraft) return
+        if (cause instanceof ChatRequestRejectedError && !preserveDraft) {
+          clearLaunchingDraft(task.id)
+          return
+        }
         throw cause
       } finally { workspaceSendRef.current.delete(workspaceSendKey) }
       // Deleting while the binding request is in flight must not let its late
       // continuation send a new first message into the just-deleted session.
       if (epoch !== getEngineSource() || deletingTaskKeysRef.current.has(`${source}\0${task.id}`) ||
         cancelledStartsRef.current.get(startKey) === sendIntent ||
-        !getSessionState(source).tasks.some(item => item.id === task.id)) return
+        !getSessionState(source).tasks.some(item => item.id === task.id)) {
+        clearLaunchingDraft(task.id)
+        return
+      }
       assertTaskNotArchived(source, task.id)
       assertBaseCurrent()
       updateTask(task.id, { status: 'running', agentLocked: true, runStartedAt: Date.now(), updatedAt: Date.now() })
@@ -1316,7 +1339,10 @@ export function useSessionController(options?: SessionControllerOptions) {
             current.activeTaskId === task.id && imageBaseRevision.current === baseRevision && !uploadCountRef.current &&
             sameSessionDraftMessageVersion(currentDraft, originalDraft) && current.tasks.find(item => item.id === task.id)?.attachments === task.attachments
           const clearMedia = (sendOptions.mediaTurnOverrides || sendOptions.directMedia) && currentDraft.mediaTurnDraft === originalDraft.mediaTurnDraft
-          if (!clearDraft && !clearMedia && !hasMaterial) return
+          if (!clearDraft && !clearMedia && !hasMaterial) {
+            clearLaunchingDraft(task.id)
+            return
+          }
           if (clearMedia) rememberDraftMediaDelegates(taskMediaScope, originalDraft.mediaTurnDraft)
           updateSessionState(source, (previous) => ({
             ...previous,
@@ -1338,6 +1364,7 @@ export function useSessionController(options?: SessionControllerOptions) {
                 : item
             )
           }))
+          clearLaunchingDraft(task.id)
         }
         // Keep the launch state until chatSend synchronously installs the
         // optimistic streaming message. Clearing it earlier leaves a render
@@ -1365,6 +1392,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         }))
       } catch (cause) {
         if (pendingStart.current?.source === source && pendingStart.current.id === task.id) pendingStart.current = null
+        clearLaunchingDraft(task.id)
         if (epoch === getEngineSource() && submitted.current.get(task.id) === submission) {
           setError(messageOf(cause))
           updateTask(task.id, { status: 'error', runStartedAt: undefined })
@@ -1372,7 +1400,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         if (preserveDraft) throw cause
       }
     },
-    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, hasSessionWork, isCurrentMediaScope, nameAdmittedTask, optionsFor,
+    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, clearLaunchingDraft, hasSessionWork, isCurrentMediaScope, nameAdmittedTask, optionsFor,
       optionsWithWorkspaceBinding, rememberDraftMediaDelegates, updateTask, source, selectedView]
   )
   const sendTaskRef = useRef(sendTask)
@@ -1400,6 +1428,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         } finally {
           if (pendingStart.current === start) {
             pendingStart.current = null
+            clearLaunchingDraft(start.id)
             if (alive && epoch === getEngineSource()) setError(previous => previous ?? '首条消息未能发送，草稿已保留。')
           }
         }
@@ -1427,6 +1456,10 @@ export function useSessionController(options?: SessionControllerOptions) {
       })
       .catch((cause) => {
         if (alive) {
+          if (pendingStart.current?.source === source && pendingStart.current.id === activeId) {
+            pendingStart.current = null
+            clearLaunchingDraft(activeId)
+          }
           setLoaded({ source, epoch, id: activeId })
           setError(messageOf(cause))
         }
@@ -1434,7 +1467,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     return () => {
       alive = false
     }
-  }, [activeId, source, epoch, engineReady, resumeStream, hydrateCachedView, reconcileCachedView, isHistoryReady, historyAttempt])
+  }, [activeId, source, epoch, engineReady, resumeStream, hydrateCachedView, reconcileCachedView, isHistoryReady, historyAttempt, clearLaunchingDraft])
 
   // A cache hydrate can happen synchronously from selectTask, before the
   // history effect has had a chance to update its local loaded marker. Treat
@@ -1646,6 +1679,9 @@ export function useSessionController(options?: SessionControllerOptions) {
     }
     const context = extractCompletedNextStepContext(messages, activeTask.id)
     if (!context) return
+    // Navigating away after a foreground completion must not fetch the same answer again.
+    const version = recommendationVersion(activeTask)
+    if (version) backgroundRecommendationAttemptedRef.current.set(scopeKey, version)
     void requestNextStepRecommendations(scopeKey, {
       context,
       utilityModel: settings.utilityModelId,
@@ -1676,10 +1712,13 @@ export function useSessionController(options?: SessionControllerOptions) {
     canonicalModelId
   ])
 
-  // 后台会话完成后立即预生成下一步建议，避免用户切回会话时才开始等待。
+  // Give a click on the completion indicator priority. The foreground already
+  // has the answer; only tasks left in the background need a separate tail read.
   useEffect(() => {
     if (!engineReady || !restored) return
     const activeId = activeTask?.id
+    const timers: ReturnType<typeof setTimeout>[] = []
+    const attempts = backgroundRecommendationAttemptedRef.current
     for (const task of state.tasks) {
       if (task.id === activeId || task.archived) continue
       const scopeKey = nextStepScopeKey(source, task.id, epoch)
@@ -1699,39 +1738,39 @@ export function useSessionController(options?: SessionControllerOptions) {
       ) {
         continue
       }
-      const versionKey = `${task.activity?.runId ?? ''}:${task.activity?.version ?? ''}:${task.updatedAt}`
-      if (backgroundRecommendationAttemptedRef.current.get(scopeKey) === versionKey) continue
-      backgroundRecommendationAttemptedRef.current.set(scopeKey, versionKey)
+      const versionKey = recommendationVersion(task)
+      if (!versionKey || attempts.get(scopeKey) === versionKey) continue
       const taskId = task.id
-      const sessionModel = canonicalModelId(task.modelId)
-      const defaultModel = canonicalModelId(settings.lastModelId || agentIdentity.model)
-      const utilityModel = settings.utilityModelId
-      void (async () => {
+      const stillBackground = (): boolean => {
+        if (epoch !== getEngineSource() || !isEngineReady() || stoppingTaskIdsRef.current.has(taskId) ||
+          deletingTaskKeysRef.current.has(`${source}\0${taskId}`) || pendingStart.current?.id === taskId) return false
+        const latest = getSessionState(source)
+        return latest.activeTaskId !== taskId && recommendationVersion(latest.tasks.find(item => item.id === taskId)) === versionKey
+      }
+      timers.push(setTimeout(async () => {
+        if (!stillBackground() || attempts.get(scopeKey) === versionKey) return
+        attempts.set(scopeKey, versionKey)
         try {
-          const rows = await requestOrThrow<EngineHistoryRow[]>({
-            method: 'GET',
-            path: '/conversation/history',
-            query: { sessionId: taskId }
+          const page = await requestOrThrow<unknown>({
+            method: 'GET', path: '/conversation/display', query: backgroundNextStepQuery(taskId)
           })
-          if (epoch !== getEngineSource() || !Array.isArray(rows)) return
-          const latestTask = getSessionState(source).tasks.find(item => item.id === taskId)
-          if (!latestTask || latestTask.archived || latestTask.status !== 'done') return
-          const context = extractCompletedNextStepContext(replayMessages(rows), taskId)
+          if (attempts.get(scopeKey) !== versionKey || !stillBackground()) return
+          const context = backgroundNextStepContext(page, task)
           if (!context) return
           await requestNextStepRecommendations(scopeKey, {
             context,
-            utilityModel,
-            sessionModel,
-            defaultModel,
+            utilityModel: settings.utilityModelId,
+            sessionModel: canonicalModelId(task.modelId),
+            defaultModel: canonicalModelId(settings.lastModelId || agentIdentity.model),
             expectedEngine: getExpectedEngine()
           })
         } catch {
-          if (backgroundRecommendationAttemptedRef.current.get(scopeKey) === versionKey) {
-            backgroundRecommendationAttemptedRef.current.delete(scopeKey)
-          }
+          // A missing/unsupported page is not a reason to read the whole session.
+          // The foreground will generate suggestions from its authoritative view.
         }
-      })()
+      }, 350))
     }
+    return () => { for (const timer of timers) clearTimeout(timer) }
   }, [
     state.tasks,
     activeTask?.id,
@@ -1890,8 +1929,10 @@ export function useSessionController(options?: SessionControllerOptions) {
           saveSessionModelSelection(id, selection, source)
           setSelectedModel({ source, id, selection, defaultSelection: null })
         }
-        if (hasNonResourceContent({ text: draft, mentions }) || draftAttachments(task.attachments, task.sources, mentions).length)
+        if (hasNonResourceContent({ text: draft, mentions }) || draftAttachments(task.attachments, task.sources, mentions).length) {
           pendingStart.current = { source, epoch, id, text: draft, mentions, mediaTurnOverrides, mediaTurnDraft, directMedia }
+          setLaunchingDraftTask({ source, epoch, id })
+        }
       }
       setPreserveConversationOnSwitch(false)
       updateSessionState(source, (previous) => ({
@@ -1904,7 +1945,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       onTaskCreatedRef.current?.(id)
       return id
     },
-    [source, epoch, selectedView, settings.lastModelId, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, canonicalModelId, updateMediaSelections]
+    [source, epoch, selectedView, settings.lastModelId, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, canonicalModelId, updateMediaSelections, setLaunchingDraftTask]
   )
 
   const moveTaskWorkspace = useCallback(async (id: string, root: string | null): Promise<void> => {
@@ -2230,6 +2271,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       invalidateStatusProbe(id)
       flushSessionDrafts(source)
       if (pendingStart.current?.source === source && pendingStart.current.id === id) pendingStart.current = null
+      clearLaunchingDraft(id)
       const unstartedDraft = latest.status === 'draft' && !latest.activity && !latest.agentLocked &&
         !submitted.current.has(id) && !(chat.sessionModel?.sessionId === id && chat.messages.length > 0)
       const result = await request({ method: 'DELETE', path: `/sessions/${encodeURIComponent(id)}`,
@@ -2367,7 +2409,10 @@ export function useSessionController(options?: SessionControllerOptions) {
   }, [activeId, source, epoch])
   const editDraft = useCallback((text: string, mentions: Mention[]): boolean => {
     if (epoch !== getEngineSource()) return false
-    const before = getSessionDraft(source, activeId)
+    const wasLaunchingDraft = Boolean(
+      activeId && launchingDraftRef.current?.source === source && launchingDraftRef.current.epoch === epoch && launchingDraftRef.current.id === activeId
+    )
+    const before = wasLaunchingDraft ? { text: '', mentions: [] } : getSessionDraft(source, activeId)
     const current = getSessionState(source)
     const currentResources = activeId ? current.tasks.find(item => item.id === activeId)?.resources : current.homeResources
     let selection: string[] | undefined
@@ -2375,6 +2420,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); retryToolkitSelection(); return false }
     const bindingSelection = editResourceBindings(currentResources, before, { text, mentions })
     const bindingEdits = resourceBindingEdits(before, { text, mentions })
+    if (wasLaunchingDraft && activeId) clearLaunchingDraft(activeId)
     updateSessionDraft(source, activeId, text, mentions)
     // Ordinary typing keeps the existing debounced draft persistence.
     if ((selection === undefined) === (currentResources?.toolkits === undefined) && sameToolkits(selection, currentResources?.toolkits) && sameResourceBindings(currentResources, bindingSelection) &&
@@ -2394,7 +2440,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         : { ...previous, homeResources: next }
     })
     return true
-  }, [activeId, source, epoch, retryToolkitSelection])
+  }, [activeId, source, epoch, retryToolkitSelection, clearLaunchingDraft])
   const addMentions = useCallback((mentions: readonly Mention[]): boolean => {
     if (workspaceSelectionRef.current?.epoch === epoch) return false
     if (epoch !== getEngineSource() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId) return false
@@ -2806,6 +2852,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       sendIntentsRef.current.set(key, intent)
       cancelledStartsRef.current.set(key, intent)
       pendingStart.current = null
+      clearLaunchingDraft(activeTask.id)
       updateTask(activeTask.id, { status: 'stopped', runStartedAt: undefined, updatedAt: Date.now() })
       return
     }
@@ -2836,7 +2883,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       setStoppingTaskIds(new Set(stoppingTaskIdsRef.current))
       invalidateStatusProbe(activeTask.id)
     }
-  }, [activeTask, engineReady, chat.streaming, abort, epoch, resumeStream, source, updateTask])
+  }, [activeTask, engineReady, chat.streaming, abort, epoch, resumeStream, source, updateTask, clearLaunchingDraft])
 
   const continueSubagent = useCallback(async (run: SubagentRun, instruction: string): Promise<void> => {
     if (!activeTask) throw new Error('请先选择子代理所属任务')
@@ -4017,6 +4064,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     waitForSourceChange: chat.waitForSourceChange,
     streaming,
     pendingInitialStart: preparing,
+    suppressInitialDraft: Boolean(activeId && launchingDraft?.source === source && launchingDraft.epoch === epoch && launchingDraft.id === activeId),
     launching: Boolean(engineReady && !error && !chat.historyError && activeId && pendingStart.current?.source === source && pendingStart.current.id === activeId),
     remote: isRemoteEngine(),
     ready: engineReady,

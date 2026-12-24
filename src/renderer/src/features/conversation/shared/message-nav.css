@@ -60,6 +60,7 @@
   /* 20 条以内逐条铺开，超过可视上限后内部上下滚动，不撑出导航区 */
   overflow-y: auto;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   scrollbar-width: none;
   user-select: none;
   touch-action: none;

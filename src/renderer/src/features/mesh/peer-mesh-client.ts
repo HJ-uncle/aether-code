@@ -47,28 +47,26 @@ export function subscribePeerMeshDrawer(listener: () => void): () => void {
   return () => { drawerListeners.delete(listener) }
 }
 
-interface ApiEnvelope<T> {
-  code?: number
-  message?: string
-  data?: T
-}
-
 async function meshApi<T>(
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
-  timeoutMs = 30_000
+  timeoutMs = 30_000,
+  query?: Record<string, string | number | boolean | undefined>
 ): Promise<T> {
-  const envelope = await requestOrThrow<ApiEnvelope<T>>({
+  // requestOrThrow() already unwraps the engine's { code, message, data } envelope
+  // and throws when code !== 200 / code !== 0.
+  const data = await requestOrThrow<T>({
     method,
     path,
+    ...(query ? { query } : {}),
     ...(body !== undefined ? { body } : {}),
     timeoutMs
   })
-  if (typeof envelope?.code === 'number' && envelope.code >= 40000) {
-    throw new Error(envelope.message || '设备协同请求失败')
+  if (data === null || data === undefined) {
+    throw new Error('引擎未返回设备协同数据，请确认已重启加载新版引擎')
   }
-  return envelope.data as T
+  return data
 }
 
 export function getPeerMeshStatus(): Promise<PeerMeshStatus> {
@@ -261,7 +259,10 @@ export function getMeshDispatchEvents(
 ): Promise<{ run: MeshDispatchRunRecord; events: MeshDispatchEvent[] }> {
   return meshApi<{ run: MeshDispatchRunRecord; events: MeshDispatchEvent[] }>(
     'GET',
-    `/api/v1/mesh/local/dispatch/${encodeURIComponent(runId)}/events?afterSeq=${afterSeq}`
+    `/api/v1/mesh/local/dispatch/${encodeURIComponent(runId)}/events`,
+    undefined,
+    30_000,
+    { afterSeq }
   )
 }
 
@@ -297,8 +298,13 @@ export function configureMeshRelay(input: { enabled: boolean; url?: string }): P
 }
 
 export function listMeshOfflineQueue(peerNodeId?: string): Promise<OfflineQueueTask[]> {
-  const qs = peerNodeId ? `?peerNodeId=${encodeURIComponent(peerNodeId)}` : ''
-  return meshApi<OfflineQueueTask[]>('GET', `/api/v1/mesh/local/queue${qs}`)
+  return meshApi<OfflineQueueTask[]>(
+    'GET',
+    '/api/v1/mesh/local/queue',
+    undefined,
+    30_000,
+    peerNodeId ? { peerNodeId } : undefined
+  )
 }
 
 export function drainMeshOfflineQueue(input: {

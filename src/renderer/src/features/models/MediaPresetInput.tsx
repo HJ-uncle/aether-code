@@ -224,8 +224,8 @@ export function MediaPresetInput({
               onClick={() => choose(option.value)}
             >
               <span className="select__item-head media-preset-input__option">
-                {hasAspectPreview && option.value !== '' && <span className="media-preset-input__aspect-slot" aria-hidden="true">
-                  <MediaAspectPreview value={option.value} />
+                {hasAspectPreview && <span className="media-preset-input__aspect-slot" aria-hidden="true">
+                  {option.value !== '' ? <MediaAspectPreview value={option.value} /> : null}
                 </span>}
                 <span className="media-preset-input__option-value">{option.label}</span>
                 {option.note && <span className="media-preset-input__option-note">{option.note}</span>}

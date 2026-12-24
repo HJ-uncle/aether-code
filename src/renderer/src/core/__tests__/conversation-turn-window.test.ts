@@ -35,7 +35,85 @@ test('catalog preserves leading assistant and unowned peer groups for rendering 
   ], index)
   expect(catalog.filter(entry => !entry.userMessageId).map(entry => entry.group?.messages[0].content)).toEqual(['opening answer', 'peer answer'])
   expect(catalog.filter(entry => !entry.userMessageId).every(entry => entry.group)).toBe(true)
+  expect(catalog.slice(0, 2).map(entry => entry.id)).toEqual(['message:opening', 'message:peer'])
+  expect(catalog.at(-2)?.id).toBe('message:new')
+  expect(catalog.at(-1)?.id).toBe('message:live')
   expect(selectedConversationIds(catalog, true, new Set())).toEqual(new Set(catalog.map(entry => entry.id)))
+})
+
+test('catalog anchors user-less orphan segments near their owning or adjacent turns instead of sinking them', () => {
+  const orphan = (id: string, conversationId?: string): SessionNavigationGroup => ({
+    id: `turn:${id}`,
+    startIndex: 0,
+    messages: [{ ...message(id), role: 'assistant', content: `orphan ${id}`, ...(conversationId ? { conversationId } : {}) }]
+  })
+  const indexedTurn = (id: string, startIndex: number): SessionNavigationGroup => ({
+    id: `message:${id}`,
+    startIndex,
+    messages: [message(id)]
+  })
+  const cidIndex: DisplayHistoryTurn[] = [
+    { userMessageId: 'old-0', preview: 'p0', conversationId: 'c0' },
+    { userMessageId: 'old-1', preview: 'p1', conversationId: 'c1' },
+    { userMessageId: 'old-2', preview: 'p2', conversationId: 'c2' },
+    { userMessageId: 'old-3', preview: 'p3', conversationId: 'c3' }
+  ]
+
+  // Preceding the last indexed turn stays immediately before it (not sunk past old-3).
+  expect(sessionConversationCatalog([
+    orphan('before-last'),
+    indexedTurn('old-3', 1)
+  ], cidIndex).map(entry => entry.id)).toEqual([
+    'message:old-0', 'message:old-1', 'message:old-2', 'turn:before-last', 'message:old-3'
+  ])
+
+  // Between two indexed turns stays after the preceding indexed turn.
+  expect(sessionConversationCatalog([
+    indexedTurn('old-0', 0),
+    orphan('mid'),
+    indexedTurn('old-3', 2)
+  ], cidIndex).map(entry => entry.id)).toEqual([
+    'message:old-0', 'turn:mid', 'message:old-1', 'message:old-2', 'message:old-3'
+  ])
+
+  // After an indexed turn with an unloaded tail stays right after that indexed turn.
+  expect(sessionConversationCatalog([
+    indexedTurn('old-1', 0),
+    orphan('after-1')
+  ], cidIndex).map(entry => entry.id)).toEqual([
+    'message:old-0', 'message:old-1', 'turn:after-1', 'message:old-2', 'message:old-3'
+  ])
+
+  // Unique conversationId anchors an orphan next to its owning indexed turn even when unloaded.
+  expect(sessionConversationCatalog([
+    indexedTurn('old-0', 0),
+    indexedTurn('old-3', 2),
+    orphan('for-c1', 'c1')
+  ], cidIndex).map(entry => entry.id)).toEqual([
+    'message:old-0', 'message:old-1', 'turn:for-c1', 'message:old-2', 'message:old-3'
+  ])
+
+  // Ambiguous (duplicate) conversationId falls back to adjacent position instead of attaching to the wrong turn.
+  const duplicateCidIndex: DisplayHistoryTurn[] = [
+    { userMessageId: 'old-0', preview: 'p0', conversationId: 'dup' },
+    { userMessageId: 'old-1', preview: 'p1', conversationId: 'dup' },
+    { userMessageId: 'old-2', preview: 'p2', conversationId: 'c2' }
+  ]
+  expect(sessionConversationCatalog([
+    orphan('ambiguous', 'dup'),
+    indexedTurn('old-2', 1)
+  ], duplicateCidIndex).map(entry => entry.id)).toEqual([
+    'message:old-0', 'message:old-1', 'turn:ambiguous', 'message:old-2'
+  ])
+
+  // Orphan following an unindexed user group stays after that user group in trailing order.
+  expect(sessionConversationCatalog([
+    indexedTurn('old-0', 0),
+    indexedTurn('new-user', 1),
+    orphan('after-new')
+  ], cidIndex).map(entry => entry.id)).toEqual([
+    'message:old-0', 'message:old-1', 'message:old-2', 'message:old-3', 'message:new-user', 'turn:after-new'
+  ])
 })
 
 test('select all is all/except across the complete catalog, not just mounted bodies', () => {

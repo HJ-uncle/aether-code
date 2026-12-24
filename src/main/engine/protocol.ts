@@ -334,6 +334,12 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   if (method === 'POST' && /^\/api\/v1\/changes\/revert-(?:preview|batch)$/.test(pathname)) return null
   if (method === 'PUT' && /^\/api\/v1\/models\/(?!capability-defs$|detect-capabilities$)[a-zA-Z0-9_-]+$/.test(pathname)) return null
   if (method === 'PUT' && pathname === '/api/v1/media/graph') return null
+  // Peer mesh local control endpoints are authenticated on the engine and never
+  // resolve renderer-local filesystem paths directly.
+  if (
+    /^\/api\/v1\/mesh\/local(?:\/[a-zA-Z0-9_.:-]+)*$/.test(pathname) &&
+    ['GET', 'POST', 'PATCH', 'DELETE'].includes(method)
+  ) return null
   return '此入口尚未接入远端服务；请使用已接入的远端工作区、聊天、MCP、技能、知识库与代码图接口。'
 }
 
