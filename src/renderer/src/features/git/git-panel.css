@@ -213,3 +213,287 @@
   .work-git-diff__identity span { flex: 0 1 auto; }
   .work-git-diff__actions { justify-content: flex-end; }
 }
+
+/* ==================== P2-2 本地分支对比 Review 与行内审阅意见 ==================== */
+.work-git-review__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 5px var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 12px;
+}
+.work-git-review__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.work-git-review__toggle:hover,
+.work-git-review__toggle.is-open {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.work-git-review__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.work-git-review__summary button {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.work-git-review__summary button:hover {
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+.work-git-review__summary .work-git-review__send-btn {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+}
+.work-git-review__summary .work-git-review__send-btn:hover {
+  opacity: 0.92;
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+}
+.work-git-review__toast,
+.work-git-diff__toast {
+  margin: 0;
+  font-size: 11px;
+  color: var(--accent);
+}
+.work-git-diff__toast {
+  padding: 4px var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+.work-git-review__drawer {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+.work-git-review__controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+.work-git-review__base {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-muted);
+}
+.work-git-review__base select {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 11px;
+}
+.work-git-review__meta {
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.work-git-review__notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.work-git-review__notice[role='alert'] {
+  color: var(--danger-fg);
+}
+.work-git-review__files {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow-y: auto;
+  flex: 1;
+}
+.work-git-review__file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.work-git-review__file:hover,
+.work-git-review__file.is-selected {
+  background: var(--bg-hover);
+}
+.work-git-review__code {
+  flex: 0 0 16px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--fg-muted);
+}
+.work-git-review__code--A { color: var(--success-fg, #2ea043); }
+.work-git-review__code--D { color: var(--danger-fg, #d73a49); }
+.work-git-review__code--M { color: var(--accent); }
+.work-git-review__path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-git-review__badge {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+  font-size: 10px;
+  line-height: 16px;
+}
+.work-git-review__stats {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+.work-git-diff__comment-btn {
+  gap: 4px;
+  color: var(--accent) !important;
+}
+.work-git-diff__review-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+.work-git-diff__review-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.work-git-diff__review-meta button {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.work-git-diff__review-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+.work-git-diff__review-input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+.work-git-diff__review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.work-git-diff__review-actions button {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.work-git-diff__review-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.work-git-diff__review-actions .work-git-diff__review-send {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+}
+.work-git-diff__comments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 96px;
+  overflow-y: auto;
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+.work-git-diff__comment-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+.work-git-diff__comment-jump {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+.work-git-diff__comment-body {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.work-git-diff__comment-item > button:last-child {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}

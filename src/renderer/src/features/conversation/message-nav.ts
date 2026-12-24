@@ -36,6 +36,38 @@ export function sessionConversationCatalog<T extends SessionNavigationGroup>(gro
   ]
 }
 
+export interface ConversationLayoutEntry<T extends SessionNavigationGroup> {
+  id: string
+  entry: ConversationCatalogEntry<T>
+  catalogIndex: number
+  messages?: readonly ChatMessage[]
+  loaded: boolean
+  userMessageId: string
+  gap?: boolean
+  forwardUserMessageId?: string
+}
+
+/** The rail and multi-selection use the full catalog. A continuous unread span
+ * has only one measured row, addressable from either neighboring segment. */
+export function conversationLayout<T extends SessionNavigationGroup>(catalog: readonly ConversationCatalogEntry<T>[]): ConversationLayoutEntry<T>[] {
+  const rows: ConversationLayoutEntry<T>[] = []
+  for (let i = 0; i < catalog.length; i++) {
+    const entry = catalog[i]
+    if (entry.group) {
+      rows.push({ id: entry.group.id, entry, catalogIndex: i, messages: entry.group.messages, loaded: true, userMessageId: entry.userMessageId })
+      continue
+    }
+    const first = i
+    while (i + 1 < catalog.length && !catalog[i + 1].group) i++
+    const last = catalog[i]
+    const olderEdge = first === 0 ? last : entry
+    const newerEdge = first > 0 && i === catalog.length - 1 ? entry : last
+    rows.push({ id: 'gap:' + JSON.stringify([entry.id, last.id]), catalogIndex: newerEdge === last ? i : first,
+      entry: newerEdge, gap: true, loaded: false, userMessageId: newerEdge.userMessageId, forwardUserMessageId: olderEdge.userMessageId })
+  }
+  return rows
+}
+
 export function selectedConversationIds<T extends SessionNavigationGroup>(catalog: readonly ConversationCatalogEntry<T>[], all: boolean, changed: ReadonlySet<string>): Set<string> {
   return new Set(catalog.filter(entry => all ? !changed.has(entry.id) : changed.has(entry.id)).map(entry => entry.id))
 }

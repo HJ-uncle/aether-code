@@ -10,7 +10,7 @@ import * as fileService from './fs/file-service'
 import { abortAllStreams, disposeLsp, registerIpcHandlers } from './ipc'
 import { disposeAllTerminals } from './terminal/pty-service'
 import { remoteTerminalService } from './terminal/remote-terminal'
-import { getSettings } from './settings-store'
+import { flushSettingsStore, getSettings } from './settings-store'
 import { registerBrowserIpc } from './browser-ipc'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { initializeNativeDiagnostics } from './native-diagnostics'
@@ -469,6 +469,7 @@ if (!gotTheLock) {
       nextTurnQueue: closeSessionNextTurnQueue,
       documentation: () => documentationServer.stop(),
       canvas: () => canvasBoardStore.flush(),
+      settings: () => flushSettingsStore(),
       nextStepCache: () => nextStepCacheStore.close(),
       backgroundUtility: disposeBackgroundUtility,
       desktopUx: disposeDesktopUx

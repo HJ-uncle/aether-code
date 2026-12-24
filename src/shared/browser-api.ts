@@ -29,6 +29,24 @@ export interface BrowserFileOpenOptions {
   sessionId?: string
 }
 
+export interface BrowserPickedElement {
+  selector: string
+  tag: string
+  id?: string
+  className?: string
+  text?: string
+  pageUrl: string
+  pageTitle?: string
+  rect: { x: number; y: number; width: number; height: number }
+  styles?: {
+    color?: string
+    backgroundColor?: string
+    fontSize?: string
+    padding?: string
+    margin?: string
+  }
+}
+
 export interface BrowserApi {
   getHostZoomFactor(): number
   list(): Promise<BrowserTabState[]>
@@ -49,6 +67,8 @@ export interface BrowserApi {
   externalDisconnect(): Promise<ExternalBrowserStatus>
   externalLaunchCommand(input?: { channel?: BrowserExternalChannel; cdpUrl?: string }): Promise<ExternalBrowserLaunchCommand>
   read(tabId: string, kind: BrowserReadKind): Promise<BrowserToolResult>
+  pickElement(tabId: string): Promise<BrowserPickedElement | null>
+  cancelPickElement(tabId: string): Promise<void>
   network(tabId: string, query?: BrowserNetworkQuery): Promise<BrowserNetworkList>
   networkRequest(tabId: string, requestId: string, options?: BrowserNetworkDetailOptions): Promise<BrowserNetworkDetail>
   openFile(filePath: string, workspaceRoot: string, options?: BrowserFileOpenOptions): Promise<BrowserTabState>

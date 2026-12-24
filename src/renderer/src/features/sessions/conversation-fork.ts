@@ -347,7 +347,7 @@ export function findForkOriginAnchorIndex(
 
 /** Resolve a message index in a transcript by exact messageId -> assistantMessageId -> runId -> turnId. */
 export function findMessageIndexForReveal(
-  messages: readonly Pick<ChatMessage, 'id' | 'role' | 'conversationId' | 'runId' | 'run'>[],
+  messages: readonly Pick<ChatMessage, 'id' | 'role' | 'conversationId' | 'runId' | 'run' | 'historyTextRows'>[],
   target: MessageRevealTarget
 ): number {
   const messageId = nonEmpty(target.messageId)
@@ -363,6 +363,8 @@ export function findMessageIndexForReveal(
       if (role && msg.role !== role) continue
       if (msg.id === messageId) return i
     }
+    const merged = messages.findIndex(msg => (!role || msg.role === role) && msg.historyTextRows?.some(row => row.id === messageId))
+    if (merged >= 0) return merged
     // messageId 未命中时保留后续 assistant/runId/turnId 兼容链，便于引擎
     // 侧返回的 assistantMessageId 与本地行 id 不一致时仍可定位。
     if (!assistantId && !runId && !turnId) return -1

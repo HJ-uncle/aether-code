@@ -39,6 +39,13 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     return { entries, pending, canMerge }
   }, [queue.state, sendMode])
   const paused = Boolean(queue.state?.paused || queue.state?.recoveryBarrier)
+  const pauseReason = queue.state?.pauseReason?.trim() || ''
+  const autoPausedAfterInterrupt = Boolean(
+    paused &&
+    !queue.state?.recoveryBarrier &&
+    pauseReason &&
+    pauseReason !== '用户暂停待发队列'
+  )
   const current = entries.find(entry => entry.id === editing)
   const source = getEngineSource()
   const confirmationScope = useRef<{ current: boolean } | null>(null)
@@ -191,6 +198,32 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     </div> : null}
     {unknown ? <div className={`work-next-turn__notice${exhausted ? ' work-next-turn__notice--exhausted' : ''}`}><span>{noticeText}</span>
       <div className="work-next-turn__notice-actions"><button type="button" className="btn btn--sm" disabled={queue.saving || rootFollowup.busy} onClick={() => void run(() => queue.reconcile(true))}>核对并重试</button>{exhausted && unknownEntry ? <button type="button" className="btn btn--sm btn--danger" disabled={queue.saving || rootFollowup.busy} onClick={() => void discardUnknown(unknownEntry)}>放弃并移除</button> : null}</div></div> : null}
+    {!unknown && paused && pending.length > 0 && (autoPausedAfterInterrupt || pauseReason) ? (
+      <div
+        className={`work-next-turn__notice work-next-turn__notice--paused${autoPausedAfterInterrupt ? ' work-next-turn__notice--interrupted' : ''}`}
+        role="status"
+      >
+        <span>{pauseReason}（剩余 {pending.length} 条待发已保留，不会自动继续发送）</span>
+        <div className="work-next-turn__notice-actions">
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            disabled={queue.saving || rootFollowup.busy}
+            onClick={() => void run(() => queue.mutate({ kind: 'resume' }))}
+          >
+            继续待发
+          </button>
+          <button
+            type="button"
+            className="btn btn--sm"
+            disabled={queue.saving || rootFollowup.busy}
+            onClick={() => void clearPending()}
+          >
+            清空待发
+          </button>
+        </div>
+      </div>
+    ) : null}
     <MotionPresence show={expanded}><div className="work-next-turn__details" tabIndex={0} aria-label="待发消息与队列操作">
       <ol className="work-next-turn__list">
         {entries.map(entry => { const index = pending.findIndex(item => item.id === entry.id), canEdit = entry.phase === 'pending', active = editing === entry.id

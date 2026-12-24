@@ -1,6 +1,19 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { EngineRpcNotification } from '../shared/engine-rpc'
 import type { CodexCatalogLookup } from '../shared/model-catalog-import'
+import type {
+  SessionBundleInspection,
+  SessionExportBundleInput,
+  SessionExportBundleResult,
+  SessionExportEstimate,
+  SessionExportEstimateInput,
+  SessionImportBundleInput,
+  SessionImportInspectInput,
+  SessionImportPickResult,
+  SessionImportResult,
+  SessionImportRollbackInput,
+  SessionImportRollbackResult
+} from '../shared/session-portability'
 import { isTrustedPreloadDocument, parseWorkbenchPreloadArgs } from '../shared/workbench-url'
 
 const preloadArgs = parseWorkbenchPreloadArgs(process.argv)
@@ -181,6 +194,7 @@ import type {
 } from '../shared/ipc'
 import type {
   GitBlameResult,
+  GitBranchCompareResult,
   GitOutputListResult,
   GitLeaseResult,
   GitBranchInfoResult,
@@ -261,6 +275,8 @@ const browserApi: BrowserApi = {
   externalDisconnect: () => invokeBrowser('externalDisconnect'),
   externalLaunchCommand: input => invokeBrowser('externalLaunchCommand', input),
   read: (tabId, kind) => invokeBrowser('read', tabId, kind),
+  pickElement: tabId => invokeBrowser('pickElement', tabId),
+  cancelPickElement: tabId => invokeBrowser('cancelPickElement', tabId),
   network: (tabId, query) => invokeBrowser('network', tabId, query),
   networkRequest: (tabId, requestId, options) => invokeBrowser('networkRequest', tabId, requestId, options),
     openFile: (filePath, workspaceRoot, options) => invokeBrowser('openFile', filePath, workspaceRoot, options),
@@ -574,6 +590,23 @@ const api = {
     readCodexCatalog: (config: File, reference: string): Promise<CodexCatalogLookup> =>
       ipcRenderer.invoke(IPC.invoke.modelImportReadCatalog, webUtils.getPathForFile(config), reference)
   },
+
+  sessionPortability: {
+    estimate: (input: SessionExportEstimateInput): Promise<SessionExportEstimate> =>
+      ipcRenderer.invoke(IPC.invoke.sessionExportEstimate, input),
+    exportBundle: (input: SessionExportBundleInput): Promise<SessionExportBundleResult> =>
+      ipcRenderer.invoke(IPC.invoke.sessionExportBundle, input),
+    pickImportBundle: (): Promise<SessionImportPickResult> =>
+      ipcRenderer.invoke(IPC.invoke.sessionPickImportBundle),
+    authorizeDroppedBundle: (file: File): Promise<SessionImportPickResult> =>
+      ipcRenderer.invoke(IPC.invoke.sessionAuthorizeDroppedBundle, webUtils.getPathForFile(file)),
+    inspectBundle: (input: SessionImportInspectInput): Promise<SessionBundleInspection> =>
+      ipcRenderer.invoke(IPC.invoke.sessionInspectBundle, input),
+    importBundle: (input: SessionImportBundleInput): Promise<SessionImportResult> =>
+      ipcRenderer.invoke(IPC.invoke.sessionImportBundle, input),
+    rollbackImport: (input: SessionImportRollbackInput): Promise<SessionImportRollbackResult> =>
+      ipcRenderer.invoke(IPC.invoke.sessionRollbackImport, input)
+  },
   /**
    * 文件系统（IDE 本地实现）。
    * 主进程侧有「工作区根目录白名单」校验，未授权的路径会被拒绝。
@@ -623,7 +656,8 @@ const api = {
    */
   git: {
     init: (cwd: string): Promise<GitResult> => ipcRenderer.invoke(IPC.invoke.gitInit, cwd),
-    status: (cwd: string): Promise<GitStatusResult> => ipcRenderer.invoke(IPC.invoke.gitStatus, cwd),
+    status: (cwd: string, options?: { mode?: 'complete' | 'tracked' }): Promise<GitStatusResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitStatus, cwd, options),
     leaseStatus: (cwd: string): Promise<GitLeaseResult> => ipcRenderer.invoke(IPC.invoke.gitLeaseStatus, cwd),
     recoverLease: (cwd: string, generation: string): Promise<GitLeaseResult> => ipcRenderer.invoke(IPC.invoke.gitRecoverLease, cwd, generation),
     outputList: (cwd?: string): Promise<GitOutputListResult> => ipcRenderer.invoke(IPC.invoke.gitOutputList, cwd),
@@ -781,6 +815,8 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.gitCommitShow, cwd, hash),
     showCommitFile: (cwd: string, hash: string, path: string): Promise<GitHeadFileResult> =>
       ipcRenderer.invoke(IPC.invoke.gitShowCommitFile, cwd, hash, path),
+    compareBranch: (cwd: string, baseRef: string): Promise<GitBranchCompareResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitCompareBranch, cwd, baseRef),
     fileHistory: (cwd: string, path: string, limit?: number, cursor?: string): Promise<GitFileHistoryResult> =>
       ipcRenderer.invoke(IPC.invoke.gitFileHistory, cwd, path, limit, cursor),
     blame: (cwd: string, path: string): Promise<GitBlameResult> =>

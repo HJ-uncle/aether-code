@@ -127,7 +127,8 @@ export class EngineRpcClient extends EventEmitter {
   private connectionGeneration = 0
   private reconnectAttempt = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private receiveBuffer: Buffer = Buffer.alloc(0)
+  private readonly receiveParts: Buffer[] = []
+  private receiveBytes = 0
   private readonly pending = new Map<number, PendingRequest>()
   private readonly notificationListeners = new Set<(notification: EngineRpcNotification) => void>()
   private connectWaiters: PendingConnect[] = []
@@ -217,7 +218,7 @@ export class EngineRpcClient extends EventEmitter {
     this.authInfo = null
     this.connectionGeneration += 1
     this.clearReconnectTimer()
-    this.receiveBuffer = Buffer.alloc(0)
+    this.resetFrame()
 
     const socket = this.socket
     this.socket = null
@@ -237,7 +238,7 @@ export class EngineRpcClient extends EventEmitter {
     const generation = ++this.connectionGeneration
     this.ready = false
     this.authInfo = null
-    this.receiveBuffer = Buffer.alloc(0)
+    this.resetFrame()
 
     const socket = net.createConnection(this.pipePath)
     this.socket = socket
@@ -289,7 +290,7 @@ export class EngineRpcClient extends EventEmitter {
       const wasReady = this.ready
       this.ready = false
       this.authInfo = null
-      this.receiveBuffer = Buffer.alloc(0)
+      this.resetFrame()
 
       const disconnectErr = new EngineRpcError('RPC_DISCONNECTED', 'Local RPC connection closed', { sent: true })
       this.rejectAllPending(disconnectErr)
@@ -452,34 +453,41 @@ export class EngineRpcClient extends EventEmitter {
     })
   }
 
+  private resetFrame(): void {
+    this.receiveParts.length = 0
+    this.receiveBytes = 0
+  }
+
   private handleData(chunk: Buffer, generation: number, socket: net.Socket): void {
-    this.receiveBuffer = this.receiveBuffer.length === 0 ? chunk : Buffer.concat([this.receiveBuffer, chunk])
-
-    if (this.receiveBuffer.length > MAX_LINE_BUFFER_BYTES) {
-      this.onLog?.('error', '[rpc-client] NDJSON frame exceeded maximum buffer size; closing socket')
-      this.receiveBuffer = Buffer.alloc(0)
-      socket.destroy(new EngineRpcError('RPC_PROTOCOL_ERROR', 'NDJSON frame too large'))
-      return
-    }
-
-    let newlineIndex = this.receiveBuffer.indexOf(0x0a)
-    while (newlineIndex !== -1) {
-      if (this.disposed || this.connectionGeneration !== generation || this.socket !== socket) {
+    // A history snapshot can span hundreds of pipe reads. Scan each byte once
+    // and join only a complete frame, never the growing prefix on every read.
+    let offset = 0
+    while (offset < chunk.length) {
+      if (this.disposed || this.connectionGeneration !== generation || this.socket !== socket) return
+      const newline = chunk.indexOf(0x0a, offset)
+      const end = newline === -1 ? chunk.length : newline
+      const bytes = this.receiveBytes + end - offset
+      if (bytes > MAX_LINE_BUFFER_BYTES) {
+        this.onLog?.('error', '[rpc-client] NDJSON frame exceeded maximum buffer size; closing socket')
+        this.resetFrame()
+        socket.destroy(new EngineRpcError('RPC_PROTOCOL_ERROR', 'NDJSON frame too large'))
         return
       }
-      const rawLine = this.receiveBuffer.subarray(0, newlineIndex)
-      this.receiveBuffer = this.receiveBuffer.subarray(newlineIndex + 1)
-
-      const trimmedLine =
-        rawLine.length > 0 && rawLine[rawLine.length - 1] === 0x0d
-          ? rawLine.subarray(0, rawLine.length - 1)
-          : rawLine
-
-      if (trimmedLine.length > 0) {
-        this.handleLine(trimmedLine.toString('utf8'))
+      const part = chunk.subarray(offset, end)
+      if (newline === -1) {
+        this.receiveParts.push(part)
+        this.receiveBytes = bytes
+        return
       }
-
-      newlineIndex = this.receiveBuffer.indexOf(0x0a)
+      let line = part
+      if (this.receiveBytes) {
+        this.receiveParts.push(part)
+        line = Buffer.concat(this.receiveParts, bytes)
+        this.resetFrame()
+      }
+      const length = line.at(-1) === 0x0d ? line.length - 1 : line.length
+      if (length) this.handleLine(line.toString('utf8', 0, length))
+      offset = newline + 1
     }
   }
 

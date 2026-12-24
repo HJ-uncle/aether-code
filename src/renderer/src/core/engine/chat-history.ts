@@ -62,6 +62,24 @@ function asNumberRecord(raw: unknown): Record<string, number> {
   return result
 }
 
+export interface ProcessWindow {
+  total: number
+  start: number
+  end: number
+  pageSize: number
+  assistantId: string
+  startedAt?: number
+}
+
+export function validProcessWindow(value: ProcessWindow): boolean {
+  return Boolean(value && typeof value.assistantId === 'string' && value.assistantId.trim() &&
+    [value.start, value.end, value.total, value.pageSize].every(Number.isSafeInteger) &&
+    value.pageSize > 0 && value.total > value.pageSize && value.end > 0 && value.end <= value.total &&
+    (value.total - value.end) % value.pageSize === 0 &&
+    (value.start === value.total && value.end === value.total || value.start === Math.max(0, value.end - value.pageSize)) &&
+    (value.startedAt === undefined || Number.isFinite(value.startedAt)))
+}
+
 /**
  * 引擎 conversations 表回放行（GET /conversation/history 的 data 项）。
  *
@@ -70,6 +88,7 @@ function asNumberRecord(raw: unknown): Record<string, number> {
  * 工具结果以 role=tool 的独立行跟随其后。
  */
 export interface EngineHistoryRow {
+  processWindow?: ProcessWindow
   id?: string
   clientMessageId?: string
   role?: string
@@ -384,6 +403,12 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
       message.deferredContent = { sessionId: deferredContent.sessionId, messageIds,
         bytes: (previous?.bytes ?? 0) + deferredContent.bytes }
     }
+    if (row.processWindow && validProcessWindow(row.processWindow)) {
+      // Even a slice starting halfway through a tool batch belongs to the original answer.
+      message.processWindow = row.processWindow
+      message.id = row.processWindow.assistantId
+      message.startedAt = row.processWindow.startedAt ?? message.startedAt
+    }
     const finalResult = normalizeFinalResult(row.metadata?.finalResult)
     if (finalResult && finalResult.runId === rowRunId && finalResult.turnId === turnId && finalResult.assistantMessageId === row.id) {
       message.finalResult = finalResult
@@ -451,7 +476,9 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
     const rowContent = deferredContent ? '' : extractText(row.content)
     if (rowContent) {
       // Provider length continuations are one uninterrupted response, including inside code/JSON.
-      message.content += (message.content && !continueOutput ? '\n\n' : '') + rowContent
+      const separator = message.content && !continueOutput ? '\n\n' : ''
+      if (row.id) (message.historyTextRows ??= []).push({ id: row.id, start: message.content.length + separator.length })
+      message.content += separator + rowContent
       rowItems.push({ kind: 'content', text: rowContent })
     }
     if (row.toolCall && typeof row.toolCall === 'object' && row.toolCall.name) {

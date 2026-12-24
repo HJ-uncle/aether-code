@@ -118,6 +118,25 @@ export function flattenGitChangeTree(
   return rows
 }
 
+/** 收集目录节点（含压缩目录与嵌套子目录）下的全部改动文件，按路径去重。 */
+export function collectGitChangeTreeFiles(node: GitChangeTreeNodeData): GitFileChange[] {
+  const files: GitFileChange[] = []
+  const seen = new Set<string>()
+  const walk = (current: GitChangeTreeNodeData): void => {
+    if (!current.isDir) {
+      if (current.file && !seen.has(current.file.path)) {
+        seen.add(current.file.path)
+        files.push(current.file)
+      }
+      return
+    }
+    if (!current.children) return
+    for (const child of current.children) walk(child)
+  }
+  walk(node)
+  return files
+}
+
 /** 收集树中所有现存目录节点 key，用于变更刷新后清理失效的折叠状态。 */
 export function collectGitChangeTreeDirKeys(nodes: readonly GitChangeTreeNodeData[]): Set<string> {
   const keys = new Set<string>()

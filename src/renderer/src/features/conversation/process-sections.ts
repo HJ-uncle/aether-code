@@ -7,6 +7,7 @@ export type ProcessSection = {
   key: string
   segments: ProcessItem[]
   toolCount: number
+  activityCount: number
   fileChangeCount: number
   thinkingCount: number
 }
@@ -23,7 +24,7 @@ export function sessionProcessSections(items: readonly ProcessItem[], sessionId 
       continue
     }
     if (!section) {
-      section = { kind: 'section', key: item.key, segments: [], toolCount: 0, fileChangeCount: 0, thinkingCount: 0 }
+      section = { kind: 'section', key: item.key, segments: [], toolCount: 0, activityCount: 0, fileChangeCount: 0, thinkingCount: 0 }
       result.push(section)
     }
     section.segments.push(item)
@@ -32,9 +33,12 @@ export function sessionProcessSections(items: readonly ProcessItem[], sessionId 
       const tools = item.kind === 'tool' ? [item.tool] : item.tools
       section.toolCount += tools.length
       for (const tool of tools) {
-        section.fileChangeCount += (tool.change || tool.changes?.length) &&
+        const changes = (tool.change || tool.changes?.length) &&
           (tool.metadata?.archiveOutputOnly === true || sessionToolKind(tool) === 'file-change')
           ? sessionToolChanges(tool, sessionId, receiptParentSessionId).length : 0
+        // One invocation can render many file receipts, but it is still one step.
+        section.fileChangeCount += changes
+        section.activityCount += Math.max(1, changes)
       }
     }
   }

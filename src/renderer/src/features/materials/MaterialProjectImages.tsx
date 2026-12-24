@@ -85,7 +85,7 @@ export function MaterialAssetPickerDialog({ open, scope, target, cards, existing
   onReuse: (media: MaterialMedia) => void
   onFile: (getFile: () => Promise<{ file: File; origin?: MaterialOrigin }>) => void
 }): JSX.Element | null {
-  const canvas = useSessionCanvas()
+  const canvas = useSessionCanvas(open)
   const board = canvas?.board ?? null
   const nodes = useSyncExternalStore(
     listener => board ? board.subscribe(listener) : subscribeEmpty(),

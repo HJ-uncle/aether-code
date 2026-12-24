@@ -1,4 +1,97 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"><title>长会话加载专项 · Aether × Codex</title><style>:root{--text:#182d31;--muted:#506467;--green:#006957;--line:#d8e1de;--paper:#fff;--mint:#e4f4ed;--light:#f3f7f5;--blue:#385785;color-scheme:light;font:16px/1.8 'Segoe UI','Microsoft YaHei',sans-serif;color:var(--text);background:#f2f6f4}*{box-sizing:border-box}body{margin:0}main{width:min(1110px,100%);margin:auto;background:var(--paper);padding:32px clamp(18px,5.3vw,66px) 60px}header{padding:0 0 24px;border-bottom:1px solid var(--line)}.path,footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:14px}.label{margin:32px 0 8px;text-transform:uppercase;font-weight:650;letter-spacing:.15em;font-size:13px;color:var(--green)}h1,h2,h3,figcaption{line-height:1.37;text-wrap:balance}h1{font-size:clamp(26px,3.6vw,38px);letter-spacing:-.02em;margin:8px 0 10px}header p{margin:0;color:var(--muted)}h2{margin:48px 0 18px;padding-top:25px;border-top:1px solid var(--line);font-size:clamp(21px,2.7vw,27px);scroll-margin-top:10px}h3{margin-top:30px;font-size:19px}a{color:var(--green);text-underline-offset:4px;text-decoration-thickness:1px}a:hover{color:#158871}a:focus-visible,.tablewrap:focus-visible{outline:3px solid #e8a648;outline-offset:4px}blockquote{background:var(--mint);border-left:4px solid var(--green);margin:24px 0;padding:17px 22px;border-radius:0 8px 8px 0}blockquote p{margin:0}blockquote+p{display:flex;gap:7px 18px;flex-wrap:wrap;font-size:14px;line-height:1.65;margin:0}strong{font-weight:650}p,li,td{overflow-wrap:anywhere}ol,ul{padding-left:1.45em}li{margin:11px 0}li::marker{font-weight:bold;color:var(--green)}code{font:.88em/1.6 Consolas,monospace;background:var(--light);border-radius:4px;padding:1px 4px;white-space:normal;overflow-wrap:anywhere}.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:8px;margin:17px 0 21px}table{border-collapse:collapse;width:100%;min-width:660px;font-size:14px;line-height:1.7}th,td{vertical-align:top;padding:11px 13px;border-bottom:1px solid var(--line);text-align:left}th{background:var(--light);color:var(--muted);font-size:13px}td:first-child{font-weight:600;min-width:116px}td[align=right],th[align=right]{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}td strong{color:var(--green)}tr:last-child td{border-bottom:0}tr:hover td{background:var(--light)}figure{margin:22px 0}figcaption{font-weight:650;margin:0 0 10px;font-size:15px}small{color:var(--muted);margin-left:10px;font-weight:400}.comparison{display:grid;grid-template-columns:1fr 1fr;gap:14px}.sample{border:1px solid var(--line);border-radius:9px;padding:17px 20px;background:#fafcfb}.sample strong{color:var(--green);font-size:19px}.sample .sub{font-size:14px;line-height:1.6;color:var(--muted)}.visual{display:flex;gap:19px;height:137px;margin-top:14px}.rail{width:12px;background:repeating-linear-gradient(#8eaaa2 0 2px,transparent 2px 9px)}.body{flex:1;display:flex;flex-direction:column;gap:6px;font-size:13px;text-align:center;font-weight:550}.empty,.sheet{display:grid;place-items:center;border-radius:5px}.empty{height:36px;color:var(--muted);border:1px dashed #99afa7;background:#eef2f0}.all .empty{height:94px;background:repeating-linear-gradient(#eff3f0 0 14px,#dce7e0 14px 15px)}.sheet{flex:1;background:var(--mint);color:var(--green)}.bar{position:relative;width:6px;background:#e2eae6;border-radius:8px}.bar i{position:absolute;bottom:0;left:0;width:100%;height:43px;background:var(--green);border-radius:8px}.all .bar i{height:12px;background:var(--blue)}.all .sheet{background:#e7eff9;color:var(--blue)}.all strong{color:var(--blue)}footer{padding-top:22px;margin-top:32px;border-top:1px solid var(--line)}@media(max-width:670px){.comparison{grid-template-columns:1fr}.sample{padding:14px}.path{font-size:13px;gap:6px}main{padding-top:19px}blockquote{padding:14px 16px}h2{margin-top:30px}table{font-size:13px}th,td{padding:8px 10px}.label{margin-top:22px}small{display:block;margin:4px 0 0}body{font-size:15px}}@media print{body{background:white;font-size:10pt}main{padding:0}a{color:inherit;text-decoration:none}.tablewrap{overflow:visible}table{min-width:0;font-size:8pt}th,td{padding:5px}h2,h3{break-after:avoid}figure,tr{break-inside:avoid}.path,footer,blockquote+p{display:none}}</style></head><body><main><header><div class="path"><a href="index.html#matrix">← 返回 115 项能力矩阵</a><span>Windows 本机调研　/　2026.12.23</span></div><div class="label">Aether × Codex　/　长会话专项</div><h1>打开长会话，时间花在哪？</h1><p>从左侧短线和右侧滚动条，追到历史读取、状态恢复与虚拟列表。</p></header><blockquote>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"><title>长会话加载专项 · Aether × Codex</title><style>:root{--text:#182d31;--muted:#506467;--green:#006957;--line:#d8e1de;--paper:#fff;--mint:#e4f4ed;--light:#f3f7f5;--blue:#385785;color-scheme:light;font:16px/1.8 'Segoe UI','Microsoft YaHei',sans-serif;color:var(--text);background:#f2f6f4}*{box-sizing:border-box}body{margin:0}main{width:min(1110px,100%);margin:auto;background:var(--paper);padding:32px clamp(18px,5.3vw,66px) 60px}header{padding:0 0 24px;border-bottom:1px solid var(--line)}.path,footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:14px}.label{margin:32px 0 8px;text-transform:uppercase;font-weight:650;letter-spacing:.15em;font-size:13px;color:var(--green)}h1,h2,h3,figcaption{line-height:1.37;text-wrap:balance}h1{font-size:clamp(26px,3.6vw,38px);letter-spacing:-.02em;margin:8px 0 10px}header p{margin:0;color:var(--muted)}h2{margin:48px 0 18px;padding-top:25px;border-top:1px solid var(--line);font-size:clamp(21px,2.7vw,27px);scroll-margin-top:10px}h3{margin-top:30px;font-size:19px}a{color:var(--green);text-underline-offset:4px;text-decoration-thickness:1px}a:hover{color:#158871}a:focus-visible,.tablewrap:focus-visible{outline:3px solid #e8a648;outline-offset:4px}blockquote{background:var(--mint);border-left:4px solid var(--green);margin:24px 0;padding:17px 22px;border-radius:0 8px 8px 0}blockquote p{margin:0}blockquote+p{display:flex;gap:7px 18px;flex-wrap:wrap;font-size:14px;line-height:1.65;margin:0}strong{font-weight:650}p,li,td{overflow-wrap:anywhere}ol,ul{padding-left:1.45em}li{margin:11px 0}li::marker{font-weight:bold;color:var(--green)}code{font:.88em/1.6 Consolas,monospace;background:var(--light);border-radius:4px;padding:1px 4px;white-space:normal;overflow-wrap:anywhere}.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:8px;margin:17px 0 21px}table{border-collapse:collapse;width:100%;min-width:660px;font-size:14px;line-height:1.7}th,td{vertical-align:top;padding:11px 13px;border-bottom:1px solid var(--line);text-align:left}th{background:var(--light);color:var(--muted);font-size:13px}td:first-child{font-weight:600;min-width:116px}td[align=right],th[align=right]{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}td strong{color:var(--green)}tr:last-child td{border-bottom:0}tr:hover td{background:var(--light)}figure{margin:22px 0}figcaption{font-weight:650;margin:0 0 10px;font-size:15px}small{color:var(--muted);margin-left:10px;font-weight:400}.comparison{display:grid;grid-template-columns:1fr 1fr;gap:14px}.sample{border:1px solid var(--line);border-radius:9px;padding:17px 20px;background:#fafcfb}.sample strong{color:var(--green);font-size:19px}.sample .sub{font-size:14px;line-height:1.6;color:var(--muted)}.visual{display:flex;gap:19px;height:137px;margin-top:14px}.rail{width:12px;background:repeating-linear-gradient(#8eaaa2 0 2px,transparent 2px 9px)}.body{flex:1;display:flex;flex-direction:column;gap:6px;font-size:13px;text-align:center;font-weight:550}.empty,.sheet{display:grid;place-items:center;border-radius:5px}.empty{height:36px;color:var(--muted);border:1px dashed #99afa7;background:#eef2f0}.all .empty{height:94px;background:repeating-linear-gradient(#eff3f0 0 14px,#dce7e0 14px 15px)}.sheet{flex:1;background:var(--mint);color:var(--green)}.bar{position:relative;width:6px;background:#e2eae6;border-radius:8px}.bar i{position:absolute;bottom:0;left:0;width:100%;height:43px;background:var(--green);border-radius:8px}.all .bar i{height:12px;background:var(--blue)}.all .sheet{background:#e7eff9;color:var(--blue)}.all strong{color:var(--blue)}footer{padding-top:22px;margin-top:32px;border-top:1px solid var(--line)}@media(max-width:670px){.comparison{grid-template-columns:1fr}.sample{padding:14px}.path{font-size:13px;gap:6px}main{padding-top:19px}blockquote{padding:14px 16px}h2{margin-top:30px}table{font-size:13px}th,td{padding:8px 10px}.label{margin-top:22px}small{display:block;margin:4px 0 0}body{font-size:15px}}@media print{body{background:white;font-size:10pt}main{padding:0}a{color:inherit;text-decoration:none}.tablewrap{overflow:visible}table{min-width:0;font-size:8pt}th,td{padding:5px}h2,h3{break-after:avoid}figure,tr{break-inside:avoid}.path,footer,blockquote+p{display:none}}</style></head><body><main><header><div class="path"><a href="index.html#matrix">← 返回 115 项能力矩阵</a><span>Windows 本机调研　/　2026.12.23 · 12.24 复测</span></div><div class="label">Aether × Codex　/　长会话专项</div><h1>打开长会话，时间花在哪？</h1><p>从左侧短线和右侧滚动条，追到历史读取、状态恢复与虚拟列表。</p></header>
+<h2 id="window-update">2026-12-24 更新：已完成的长会话，先显示答案</h2>
+<p><strong>目前可以直接看最近的回答，想看过程再展开，想看早期消息可以直接跳转。</strong> 这次改的是 Aether 客户端和引擎的工作树，尚未发布。分页只改变浏览方式，不删记录，也不改变发给模型的上下文。下方 <a href="#scroll">01–06 节</a> 保留 12 月 23 日的调研、图解和各阶段基线；涉及新实现和速度时，以本节为准。</p>
+<h3>从点击到正文出现</h3>
+<p>用三份正式历史的隔离副本，在同一台 Windows 机器上做前后对照。每组重启测试引擎和 Electron，按相同顺序打开各样本一次。快照大小为首个 <code>chat/snapshot</code> 的响应字节数，不是整次交互的网络总量。</p>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>已完成的会话</th>
+<th align="right">优化前</th>
+<th align="right">优化后</th>
+<th align="right">快照字节数：之前 → 之后</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>刚结束的长任务</td>
+<td align="right">1,099 ms</td>
+<td align="right"><strong>374 ms</strong></td>
+<td align="right">3,035,719 → 516,748</td>
+</tr>
+<tr>
+<td>单轮含 1,120 次工具调用</td>
+<td align="right">1,115 ms</td>
+<td align="right"><strong>284 ms</strong></td>
+<td align="right">11,458,026 → 47,007</td>
+</tr>
+<tr>
+<td>包含子代理的任务</td>
+<td align="right">589 ms</td>
+<td align="right"><strong>333 ms</strong></td>
+<td align="right">2,785,219 → 879,671</td>
+</tr>
+</tbody></table></div>
+<p><strong>最终构建复测：</strong> 单独启动 7 次 Electron，每次先进入一个会话，再首次切入另外三个会话，随后做三次缓存回切。保留引擎索引和操作系统缓存。42 次均核对了目标会话、末条回复标识、非空正文和非忙碌状态。</p>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th align="right">次数</th>
+<th align="right">中位数</th>
+<th align="right">P95</th>
+<th align="right">最快–最慢</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>当前客户端进程首次切入，需读快照</td>
+<td align="right">21</td>
+<td align="right"><strong>232 ms</strong></td>
+<td align="right">254 ms</td>
+<td align="right">96–256 ms</td>
+</tr>
+<tr>
+<td>命中客户端缓存后切回</td>
+<td align="right">21</td>
+<td align="right"><strong>26 ms</strong></td>
+<td align="right">27 ms</td>
+<td align="right">23–29 ms</td>
+</tr>
+</tbody></table></div>
+<p>计时从侧栏按下鼠标，到目标会话出现新正文且切换与加载提示消失。P95 取排序后第 20 个值。使用真实 Electron 和引擎的历史读取接口，完成事件由测试服务重现，未实际调用模型。这里不测整机冷启动，也不是首次键入延迟。用户反馈的 5–10 秒卡顿没有在这组基线中原样复现，不能把它当成优化前的实测值。</p>
+<h3>为什么变快，哪些操作已验证</h3>
+<ul>
+<li><strong>先返回答案。</strong> 对可安全分页的已结束会话，首屏最多 3 轮，消息正文按 384 KiB 软预算取舍。同一个快照只传一次正文，目录引用这些记录。完整末轮、变更清单和附件等仍可能使总响应超过预算。JSONL 首次建立内存索引仍需扫描；SQLite 在投影后再裁剪，不等于只读 3 轮磁盘记录。</li>
+<li><strong>按需看过程。</strong> 可以一一配对的长工具链先显示总步数，展开每页最多 50 步。1,120 步样本实测顺序是 1,071–1,120 → 1,021–1,070 → 1–20 → 1,071–1,120。首个快照模拟 503 后可重试；过程页连续两次失败后可局部重试，答案不消失。补回思考内容不会折起已展开的过程。追问、重试、结果不全等不适合拆分的记录保留兼容路径。</li>
+<li><strong>直接跳到想看的地方。</strong> 导航保留完整目录，未读取的连续区间只占一个位置。按滚动方向预取，优先保留视口附近、焦点及选择内容；正文缓存按 96 轮和约 16 MiB 软预算回收，不是进程内存上限。会话内查找用原消息标识和文本偏移映射合并回复，实测两次连续命中均有可见高亮；切走再回来，原阅读锚点偏差 0 像素。</li>
+<li><strong>不替关闭的面板读全历史。</strong> 画布等需要完整记录的面板按实际显示状态请求。26 轮样本关闭画布时静置没有额外补页，打开后才补读 6 页。单轮复制与全选导出会单独取回完整过程，不会替换当前阅读页。隔离测试中分别生成 1 轮和 3 轮结果，拦截剪贴板与下载，不写入正式聊天内容。</li>
+<li><strong>防止启动时列表变空。</strong> 复测发现，首页可能在本地会话列表返回前先保存空列表。人为延迟读取 850 ms 后复现，修复后同一测试可恢复原任务；另一次模拟读取失败，确认已存任务仍在，点击「重试」后恢复。只让会话界面等待首次读取，外壳和引擎并行启动。此修复用于防止覆盖，不会自动还原此前已丢失的索引。</li>
+</ul>
+<h3>5,000 轮压力测试与下一步</h3>
+<p>匿名合成样本使用真实 Electron、IPC、本机 HTTP 测试服务和隔离 SQLite，不代表真实模型或引擎吞吐。一次新进程启动到正文稳定为 <strong>1,422 ms</strong>。静止时目录有 5,000 轮，布局和挂载均为 4 行（3 轮和 1 个缺口），未额外请求正文页。直接往返第一轮和最后一轮共读取 4 页，最多布局 16 行。滚轮阶段帧回调间隔 P95 为 <strong>7.3 ms</strong>，未观察到长任务。该值不是 FPS，且本轮同时改进了压测服务，不宜与早期 v17 数字直接计算提速比。</p>
+<div class="tablewrap" tabindex="0"><table>
+<thead>
+<tr>
+<th>接下来要验证的场景</th>
+<th>为什么还不能算完成</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>从首页返回、运行中和等待审批的任务</td>
+<td>合成会话从首页返回耗时 286 ms，其中有一次 173 ms 长任务。运行与审批仍用完整恢复，已验证事件游标和审批卡，但尚未覆盖真实断线重连全过程。</td>
+</tr>
+<tr>
+<td>持续快滚、图片、超长差异、长时间内存</td>
+<td>当前系统没有可拖动的原生滚动槽，未验证原生滑块。打开画布或成果面板仍可能读完所有轮次。</td>
+</tr>
+<tr>
+<td>修改历史后的恢复</td>
+<td>搜索、分支、撤销和压缩有定向用例，还要组合验证桌面端删除、回滚、重试、分支、切换与重启，不应只用响应变小判断正确性。</td>
+</tr>
+</tbody></table></div>
+<p><strong>复测入口。</strong> 先构建客户端并准备已审阅的脱敏样本，输出目录每次换新；下面只测单个长会话，不表示已验收 1,000 个侧栏任务。示例：<code>node scripts/diagnostics/conversation-scale-probe.mjs --app-entry out/main/index.js --sample .e2e-tmp/conversation-scale/sample.json --turns 5000 --scenario turns --snapshot-mode window --output .e2e-tmp/conversation-scale/recheck-01</code>。查看 <code>turns/result.json</code> 中的 <code>phases</code>、<code>integrity</code>、<code>scrollChecks</code> 和 <code>validationFailures</code>。此命令不包含上面的私有历史副本对照或故障注入。</p>
+<p><strong>代码入口。</strong> 引擎：<code>src/api/http/routes/chat.ts</code>、<code>src/storage/conversation/process-window.ts</code> 和 <code>jsonl-history.ts</code>。客户端：<code>src/renderer/src/core/engine/useChat.ts</code>、<code>features/conversation/message-nav.ts</code>、<code>ConversationView.tsx</code>、<code>MessageContent.tsx</code>；启动保护在 <code>app/ApplicationShell.tsx</code> 和 <code>core/platform/off-thread-storage.ts</code>。两端须配套构建，旧协议仍可走兼容路径。</p>
+<h3>2026-12-23 调研原稿与分阶段基线</h3>
+<blockquote>
 <p><strong>截图中的判断基本正确。</strong> Codex 能先拿最近几轮，让左侧导航单独查位置，右侧正文只为已加载的内容和缺口计算高度。Aether 已经有虚拟列表；在本次实验中，耗时最多的工作发生在挂载消息之前。先改历史读取和状态恢复，再改滚动条对应的布局。</p>
 </blockquote>
 <p><a href="#scroll">01 读懂截图</a>　<a href="#codex">02 Codex 链路</a>　<a href="#aether">03 Aether 链路</a>　<a href="#bench">04 本机实测</a>　<a href="#plan">05 改动顺序</a>　<a href="#evidence">06 证据与复测</a></p>
@@ -316,4 +409,4 @@
 <li>Fastify 注入 <code>GET /chat/snapshot?sessionId=…&amp;initialDisplay=1</code>，记录第一次和 5 次热读中位数。穿插请求 <code>/conversation/display</code>，按首条用户消息锚点取 10 轮，启用 <code>initialDisplay</code>、<code>groupRootFollowups</code>、<code>groupSteers</code>。每次断言目录长度和 10 轮展示页。大小取未压缩 HTTP 响应体，MB 为十进制。首次指该会话第一次走路由，<strong>不是清空系统磁盘缓存</strong>。另跑独立计数器验证读量，不混入时延样本。</li>
 <li>离线 Edge 159，打包当前前端生产模式函数。以同一份合成响应分别测解析、<code>restoreChatSnapshot</code>、展示页合并/导航，再挂真实 <code>ConversationTurnWindow</code> 统计行数。2,000 和 5,000 轮未压缩恢复各 3 次，其他恢复各 5 次，报告中位数。固定高度行只用于验证窗口，不代表实际 Markdown 渲染；未覆盖 Electron 主进程、真实 IPC、用户私有数据、键入或滚动帧率。</li>
 </ol>
-<footer><a href="index.html#matrix">← 返回能力矩阵</a><a href="long-conversation.md">Markdown 原稿</a><a href="#scroll">回到图解 ↑</a></footer></main></body></html>
+<footer><a href="index.html#matrix">← 返回能力矩阵</a><a href="long-conversation.md">Markdown 原稿</a><a href="#window-update">回到最新实测 ↑</a><a href="#scroll">回到图解 ↑</a></footer></main></body></html>

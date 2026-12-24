@@ -1,6 +1,7 @@
 import type { RootRun } from '@shared/root-run'
 import type { EngineHistoryRow } from './chat-history'
-import { replayMessages } from './chat-history'
+import { replayMessages, validProcessWindow } from './chat-history'
+import { estimateMessageBytes } from './message-bytes'
 import { isHistoryDisplayRow } from './history-page'
 import { applyRootRuns, mergeRootRun, normalizeRootRun } from './root-run-state'
 import { applyHistoryFinalResult } from './final-result'
@@ -84,6 +85,15 @@ export class DisplayHistoryError extends Error {
  * bound even though only a small window is mounted.
  */
 export const DISPLAY_BODY_CACHE_LIMIT = 96
+const DISPLAY_BODY_BYTES = 16 * 1024 * 1024
+const bodySizes = new WeakMap<ChatMessage[], number>()
+function bodyBytes(body: ChatMessage[]): number {
+  const cached = bodySizes.get(body)
+  if (cached !== undefined) return cached
+  const size = body.reduce((sum, message) => sum + estimateMessageBytes(message), 0)
+  bodySizes.set(body, size)
+  return size
+}
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -182,6 +192,7 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
   let admission: DisplayAdmission | undefined
   for (const row of raw.messages) {
     if (!isHistoryDisplayRow(row)) return invalid()
+    if (row.processWindow !== undefined && (row.role !== 'assistant' || !validProcessWindow(row.processWindow))) return invalid()
     if (rowIds.has(row.id!)) return invalid('display.duplicate_message_id', '历史消息存在重复标识，请重新加载')
     rowIds.add(row.id!)
     if (row.role === 'user') {
@@ -214,10 +225,12 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
 
 // References are local to this snapshot, never to an earlier cached revision.
 export function initialDisplayCache(sessionId: string, raw: unknown, history: EngineHistoryRow[], previous: DisplayHistoryCache | null): DisplayHistoryCache | null {
-  if (!record(raw) || !Array.isArray(raw.messages)) return null
+  if (!record(raw)) return null
+  const rows = raw.messagesFromHistory === true && raw.messages === undefined ? history : raw.messages
+  if (!Array.isArray(rows)) return null
   try {
     let originals: Map<string | undefined, EngineHistoryRow> | undefined
-    const messages = raw.messages.map(row => {
+    const messages = rows.map(row => {
       if (!record(row) || row.historyContentRef === undefined) return row
       originals ??= new Map(history.map(item => [item.id, item]))
       const { historyContentRef: ref, ...rest } = row
@@ -276,6 +289,13 @@ export function cacheDisplayHistory(sessionId: string, page: DisplayHistoryPage,
   const loaded = new Set(page.loadedTurnIds)
   const save = (): void => {
     if (!userId) return
+    const window = rows.at(-1)?.processWindow
+    // Do not collapse an expanded page (or replace complete export data) when
+    // a nearby viewport prefetch overlaps it at exactly the same revision.
+    if (window && window.start === window.end && prior?.page.revision === page.revision) {
+      const existing = bodies.get(userId)?.at(-1)
+      if (existing?.id === window.assistantId && (!existing.processWindow || existing.processWindow.start < existing.processWindow.end)) return
+    }
     // The endpoint already scopes the session. Child-session messages can carry
     // isSidechain without being foreign history within that selected session.
     bodies.set(userId, replayMessages(rows.map(row => row.isSidechain ? { ...row, isSidechain: false } : row), sessionId))
@@ -311,14 +331,27 @@ export function cacheDisplayHistory(sessionId: string, page: DisplayHistoryPage,
  * growing. Keep runs that describe a retained body or an explicitly protected
  * turn, and drop the rest together with the evicted body window.
  */
-export function boundDisplayHistoryBodies(cache: DisplayHistoryCache, keepIds: Iterable<string> = [], limit = DISPLAY_BODY_CACHE_LIMIT): DisplayHistoryCache {
-  const requested = [...keepIds].filter(Boolean)
-  const keep = new Set(requested.slice(-Math.max(0, limit)))
+export function boundDisplayHistoryBodies(cache: DisplayHistoryCache, keepIds: Iterable<string> = [],
+  limit = DISPLAY_BODY_CACHE_LIMIT, maxBytes = DISPLAY_BODY_BYTES, anchor?: string): DisplayHistoryCache {
+  const keep = new Set([...keepIds].filter(Boolean).slice(-Math.max(0, limit)))
   const bodies = new Map(cache.bodies)
-  for (const id of bodies.keys()) {
-    if (bodies.size <= limit) break
-    if (keep.has(id)) continue
-    bodies.delete(id)
+  let bytes = 0
+  for (const body of bodies.values()) bytes += bodyBytes(body)
+  if (bodies.size > limit || bytes > maxBytes) {
+    const candidates = [...bodies.keys()].filter(id => !keep.has(id))
+    // Prefer the neighborhood of the current reader over less useful distant
+    // segments. Without a viewport, insertion order gives the previous LRU.
+    if (anchor) {
+      const positions = new Map<string, number>()
+      cache.page.turns.forEach((turn, i) => { if (bodies.has(turn.userMessageId)) positions.set(turn.userMessageId, i) })
+      const center = positions.get(anchor)
+      if (center !== undefined) candidates.sort((a, b) => Math.abs((positions.get(b) ?? center) - center) - Math.abs((positions.get(a) ?? center) - center))
+    }
+    for (const id of candidates) {
+      if (bodies.size <= limit && bytes <= maxBytes) break
+      bytes -= bodyBytes(bodies.get(id)!)
+      bodies.delete(id)
+    }
   }
   const rootRuns = cache.page.rootRuns?.filter(run =>
     keep.has(run.runId) || keep.has(run.turnId) || keep.has(run.userMessageId) ||
@@ -410,7 +443,7 @@ function projectDisplayTurn(id: string, stored: ChatMessage[], present: ChatMess
           const observedTool = presentTools.get(tool.id)
           // Preserve current file-review and child/job state while taking the
           // full historical body from the complete-turn display response.
-          return observedTool ? preserveToolEvidence({ ...observedTool,
+          return observedTool ? preserveToolEvidence({ ...observedTool, deferredBody: tool.deferredBody,
             result: tool.result === '[tool result cleared]' ? observedTool.result : tool.result }, tool) : tool
         }) }
     })

@@ -1,6 +1,7 @@
 /** Shared task-scoped transport; legacy Code exports retain their signatures. */
 import type {
   GitBlameResult,
+  GitBranchCompareResult,
   GitBranchInfoResult,
   GitBranchListResult,
   GitCloneOptions,
@@ -26,6 +27,7 @@ import type {
   GitRemoteListResult,
   GitResult,
   GitStashListResult,
+  GitStatusMode,
   GitStatusResult,
   GitSuggestMessageResult,
   GitTagListResult,
@@ -185,10 +187,11 @@ export function createGitClient(target: GitTarget) {
       target.route === 'session'
         ? gitAction(target, 'init')
         : gitLocal(target, (api) => api.init(target.cwd)),
-    gitStatus: (): Promise<GitStatusResult> =>
+    supportsTrackedFastPath: (): boolean => target.route === 'local',
+    gitStatus: (options?: { mode?: GitStatusMode }): Promise<GitStatusResult> =>
       target.route === 'session'
         ? gitRead<GitStatusResult>(target, 'status')
-        : gitLocal(target, (api) => api.status(target.cwd)),
+        : gitLocal(target, (api) => api.status(target.cwd, options)),
     gitDiff: (path: string, staged: boolean, base?: 'index' | 'head', includeContent?: boolean): Promise<GitDiffResult> =>
       target.route === 'session'
         ? gitRead<GitDiffResult>(target, 'diff', {
@@ -561,6 +564,13 @@ export function createGitClient(target: GitTarget) {
       target.route === 'session'
         ? gitRead<GitHeadFileResult>(target, 'show-commit-file', { hash, path: gitFilePath(path) })
         : gitLocal(target, (api) => api.showCommitFile(target.cwd, hash, path)),
+    gitCompareBranch: (baseRef: string): Promise<GitBranchCompareResult> =>
+      target.route === 'session'
+        ? Promise.resolve({
+            success: false,
+            error: '远程引擎模式下暂不支持本地分支对比 Review，请在本地工作区使用。'
+          })
+        : gitLocal(target, (api) => api.compareBranch(target.cwd, baseRef)),
     gitFileHistory: (
       path: string,
       limit?: number,
@@ -773,6 +783,10 @@ export const gitShowCommitFile = (
   hash: string,
   path: string
 ): Promise<GitHeadFileResult> => withCode(cwd, (client) => client.gitShowCommitFile(hash, path))
+export const gitCompareBranch = (
+  cwd: string,
+  baseRef: string
+): Promise<GitBranchCompareResult> => withCode(cwd, (client) => client.gitCompareBranch(baseRef))
 export const gitFileHistory = (
   cwd: string,
   path: string,

@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, isAbsolute, join, win32 } from 'node:path'
 import { absoluteWindowsPathEntries } from '../git/windows-git'
@@ -11,10 +11,12 @@ export interface ResolvedRipgrep {
 
 let resolved = false
 let cached: ResolvedRipgrep | null = null
+let pendingAsyncProbe: Promise<ResolvedRipgrep | null> | null = null
 
 export function resetRipgrepResolverCache(): void {
   resolved = false
   cached = null
+  pendingAsyncProbe = null
 }
 
 export function rgProcessEnvironment(): NodeJS.ProcessEnv {
@@ -84,4 +86,47 @@ export function resolveRipgrepExecutable(): ResolvedRipgrep | null {
   const supportsPcre2 = probe.status === 0 && /PCRE2/i.test(probe.stdout || '')
   cached = { path: rgPath, supportsPcre2 }
   return cached
+}
+
+/**
+ * 异步版本：在首次工作区搜索时避免主进程 `spawnSync` 阻塞事件循环（最多 5s）。
+ * 与同步 `resolveRipgrepExecutable()` 共享结果缓存并做并发去重。
+ */
+export function resolveRipgrepExecutableAsync(): Promise<ResolvedRipgrep | null> {
+  if (resolved) return Promise.resolve(cached)
+  if (pendingAsyncProbe) return pendingAsyncProbe
+
+  const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
+  const rgPath = resolveBundledRipgrepPath() ?? findSystemRipgrep(process.env[pathKey] ?? '')
+  if (!rgPath) {
+    resolved = true
+    cached = null
+    return Promise.resolve(null)
+  }
+
+  pendingAsyncProbe = new Promise<ResolvedRipgrep | null>((resolve) => {
+    execFile(
+      rgPath,
+      ['--pcre2-version'],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 5_000,
+        env: rgProcessEnvironment()
+      },
+      (error, stdout) => {
+        resolved = true
+        pendingAsyncProbe = null
+        if (error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+          cached = null
+          resolve(null)
+          return
+        }
+        const supportsPcre2 = !error && /PCRE2/i.test(stdout || '')
+        cached = { path: rgPath, supportsPcre2 }
+        resolve(cached)
+      }
+    )
+  })
+  return pendingAsyncProbe
 }

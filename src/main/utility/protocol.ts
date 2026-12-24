@@ -1,6 +1,9 @@
 import type {
   EngineSnapshot,
   FilesExclude,
+  NextStepCacheItem,
+  NextStepCacheReadResult,
+  NextStepCacheTarget,
   ReplacePreviewOutcome,
   SearchOptions,
   SearchOutcome,
@@ -137,6 +140,53 @@ export interface UtilityKvFlushMessage {
   requestId: string
 }
 
+export interface UtilityNextStepCacheInitMessage {
+  type: 'next-step-cache-init'
+  dbPath: string
+}
+
+export interface UtilityNextStepCacheReadMessage {
+  type: 'next-step-cache-read'
+  requestId: string
+  target: NextStepCacheTarget
+}
+
+export interface UtilityNextStepCacheWriteMessage {
+  type: 'next-step-cache-write'
+  target: NextStepCacheTarget
+  items: NextStepCacheItem[]
+}
+
+export interface UtilityNextStepCacheInvalidateMessage {
+  type: 'next-step-cache-invalidate'
+  target: NextStepCacheTarget
+}
+
+export interface UtilityNextStepCacheDeleteSessionMessage {
+  type: 'next-step-cache-delete-session'
+  engineScope: string
+  sessionId: string
+}
+
+export interface UtilityGitExecMessage {
+  type: 'git-exec'
+  requestId: string
+  file: string
+  args: string[]
+  cwd: string
+  env: Record<string, string>
+  timeoutMs?: number
+  maxBytes?: number
+}
+
+export interface UtilityCanvasWriteMessage {
+  type: 'canvas-write'
+  requestId: string
+  directory: string
+  key: string
+  payload: string
+}
+
 export interface UtilityShutdownMessage {
   type: 'shutdown'
 }
@@ -156,6 +206,13 @@ export type MainToUtilityMessage =
   | UtilityKvInitMessage
   | UtilityKvGetAllMessage
   | UtilityKvFlushMessage
+  | UtilityNextStepCacheInitMessage
+  | UtilityNextStepCacheReadMessage
+  | UtilityNextStepCacheWriteMessage
+  | UtilityNextStepCacheInvalidateMessage
+  | UtilityNextStepCacheDeleteSessionMessage
+  | UtilityGitExecMessage
+  | UtilityCanvasWriteMessage
   | UtilityShutdownMessage
 
 export interface UtilityReadyMessage {
@@ -215,6 +272,37 @@ export interface UtilityKvFlushResultMessage {
   error?: string
 }
 
+export interface UtilityNextStepCacheReadResultMessage {
+  type: 'next-step-cache-read-result'
+  requestId: string
+  result?: NextStepCacheReadResult
+  error?: string
+}
+
+export interface UtilityGitExecSerializedError {
+  message: string
+  code?: string | number
+  killed?: boolean
+  stdout?: string
+  stderr?: string
+  cmd?: string
+}
+
+export interface UtilityGitExecResultMessage {
+  type: 'git-exec-result'
+  requestId: string
+  stdout?: string
+  error?: UtilityGitExecSerializedError
+}
+
+export interface UtilityCanvasWriteResultMessage {
+  type: 'canvas-write-result'
+  requestId: string
+  ok: boolean
+  error?: string
+  validationError?: boolean
+}
+
 export type UtilityToMainMessage =
   | UtilityReadyMessage
   | UtilityStreamEndMessage
@@ -223,6 +311,9 @@ export type UtilityToMainMessage =
   | UtilityPreviewReplaceResultMessage
   | UtilityKvGetAllResultMessage
   | UtilityKvFlushResultMessage
+  | UtilityNextStepCacheReadResultMessage
+  | UtilityGitExecResultMessage
+  | UtilityCanvasWriteResultMessage
 
 export interface UtilityPortStreamEventMessage {
   type: 'stream-event'

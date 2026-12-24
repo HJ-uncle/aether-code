@@ -175,9 +175,12 @@
   <p>1）确认 <code>projectConfigMode</code> 已设为 <code>trusted</code>；2）在「设置 → 基础 → 引擎管理 → 查看配置与来源」核对规则文件是否已加载或存在诊断报错；3）检查 <code>match</code> / <code>notMatch</code> 自检样例是否通过；4）核对当前会话处于 <code>safe</code> 还是会柔和降级的 <code>standard</code> 模式。</p>
 </div>
 
-<h2 id="network-policy">网络访问策略与 webFetch 配置</h2>
-<p>出站网络请求由两套互补机制保护：一是数据库托管的 <code>NetworkPolicy</code>（仅支持通过服务端安全接口维护，管理后台与环境变量均无编辑入口，<code>full-access</code> 会话跳过），二是引擎工作目录下 <code>config/security.json</code> 中的 <code>webFetch</code> 配置。</p>
-<p>当前桌面端设置页暂不提供 <code>NetworkPolicy</code> 或 <code>webFetch</code> 的图形编辑界面。若需调整外链抓取开关或域名黑白名单，可由管理员在服务端统一配置，或在引擎工作目录创建 <code>config/security.json</code>（每次抓取<strong>实时读取</strong>，无需重启引擎）：</p>
+<h2 id="network-policy">网络访问策略、沙箱域名代理与 webFetch 配置</h2>
+<p>出站网络请求由两套互补机制保护：一是数据库托管的 <code>NetworkPolicy</code>（支持通过服务端安全接口及桌面端「设置 → 高级 → 安全 → 沙箱域名出网代理（proxy-only）」维护，<code>full-access</code> 会话跳过常规检查），二是引擎工作目录下 <code>config/security.json</code> 中的 <code>webFetch</code> 配置。</p>
+<ul>
+  <li><strong>沙箱域名出网代理（<code>proxy-only</code>，默认关闭）</strong>：可在「设置 → 高级 → 安全」开启 <code>sandboxProxyEnabled</code> 并配置 <code>allowDomains</code>（支持精确域名与 <code>*.domain.com</code>，附常用只读包源一键追加）。默认关闭或白名单为空时，<code>safe</code> 模式下的沙箱命令、Skill 与 MCP 均保持严格离线（<code>networkMode: "none"</code>，Fail-Closed）。开启并配置白名单后，引擎按需懒启动本机回环策略代理（要求每次会话随机 <code>Proxy-Authorization</code> 令牌；HTTPS 走标准 <code>CONNECT</code> 隧道不做 TLS 解密；由代理侧一次性解析 DNS 并直连已校验 IP 防御 DNS 重绑定；强制 <code>blockPrivateIP</code> 拦截内网、回环与云元数据 SSRF；仅放行 <code>sandboxAllowedPorts</code>，默认 <code>[80, 443]</code>），全部放行与拦截记录写入安全审计日志。跨平台边界：macOS Seatbelt / Linux <code>bwrap</code> 仅放行本地代理连接；Windows AppContainer 下 <code>proxy-only</code> 依赖本地策略代理约束域名，若需严格零内网暴露请关闭此开关保持完全断网。</li>
+  <li><strong><code>webFetch</code> 配置文件</strong>：若需调整外链抓取开关或 <code>webFetch</code> 黑白名单，可在引擎工作目录创建 <code>config/security.json</code>（每次抓取<strong>实时读取</strong>，无需重启引擎）：</li>
+</ul>
 
 <pre><code class="language-json">{
   "webFetch": {

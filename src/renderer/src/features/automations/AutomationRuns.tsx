@@ -77,6 +77,7 @@ export function AutomationRuns({ jobId, capabilities, onOpenRun }: {
           {RUN_LABELS[run.status]}</strong><time dateTime={new Date(run.scheduledAt).toISOString()}>{date(run.scheduledAt)}</time></div>
         <div className="automation-run__facts"><span>Agent <b>{run.snapshot.effectiveAgentName || run.snapshot.effectiveAgentId || run.snapshot.agentId || '引擎默认'}</b></span>
           <span>有效模型 <b>{run.snapshot.effectiveModelId || '运行时由引擎确认'}</b></span>
+          {run.snapshot.heartbeatOutcome ? <span>巡检通知 <b>{run.snapshot.heartbeatOutcome === 'ok' ? '无异常 · 已静默' : '已触发提醒'}</b></span> : null}
           {run.deadlineAt && active(run) ? <span>截止 <b>{date(run.deadlineAt)}</b></span> : null}</div>
         {run.reason ? <p className="automation-run__reason"><ErrorText message={run.reason} /></p> : null}
         {run.jobDeleted ? <p className="automation-note">计划已删除，本次运行记录仍然保留。</p> : null}

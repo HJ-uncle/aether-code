@@ -7,7 +7,14 @@
 import { EngineStreamBridge, type UtilityClientPort } from './engine-stream-bridge'
 import { UtilityKvStore } from './kv-store'
 import { SubagentAggregator } from './subagent-aggregator'
-import type { MainToUtilityMessage, UtilityToMainMessage } from './protocol'
+import type { MainToUtilityMessage, UtilityGitExecSerializedError, UtilityToMainMessage } from './protocol'
+import { NextStepCacheStore } from '../next-step-cache'
+import {
+  isCanvasBoardValidationError,
+  validateAndSerializeCanvasBoard,
+  writeCanvasBoardAtomically
+} from '../canvas-board-store'
+import { createRepositoryProcessScope } from '../git/repository-process'
 import {
   createStaticSearchToolResolver,
   runReplacePreview,
@@ -52,6 +59,38 @@ export function attachBackgroundUtilityRuntime(
     baseDir: options.kvBaseDir,
     debounceMs: options.kvDebounceMs
   })
+  let nextStepCachePath: string | null = null
+  let nextStepCache: NextStepCacheStore | null = null
+  const ensureNextStepCache = (): NextStepCacheStore | null => {
+    if (nextStepCache) return nextStepCache
+    if (!nextStepCachePath) return null
+    nextStepCache = new NextStepCacheStore(nextStepCachePath)
+    return nextStepCache
+  }
+  const closeNextStepCache = (): void => {
+    if (!nextStepCache) return
+    nextStepCache.close()
+    nextStepCache = null
+  }
+  const gitReadScope = createRepositoryProcessScope()
+  const serializeGitError = (error: unknown): UtilityGitExecSerializedError => {
+    const err = error as {
+      message?: string
+      code?: string | number
+      killed?: boolean
+      stdout?: string
+      stderr?: string
+      cmd?: string
+    } | null
+    return {
+      message: err?.message ?? String(error),
+      ...(err?.code !== undefined ? { code: err.code } : {}),
+      ...(err?.killed !== undefined ? { killed: err.killed } : {}),
+      ...(typeof err?.stdout === 'string' ? { stdout: err.stdout } : {}),
+      ...(typeof err?.stderr === 'string' ? { stderr: err.stderr } : {}),
+      ...(typeof err?.cmd === 'string' ? { cmd: err.cmd } : {})
+    }
+  }
   const kvPortListeners = new Map<number, { port: UtilityClientPort; handler: (event: unknown) => void }>()
 
   const detachKvPort = (clientId: number): void => {
@@ -221,9 +260,90 @@ export function attachBackgroundUtilityRuntime(
           })
         return
       }
+      case 'next-step-cache-init': {
+        const trimmed = msg.dbPath.trim()
+        if (!trimmed) return
+        if (nextStepCachePath !== trimmed) {
+          closeNextStepCache()
+          nextStepCachePath = trimmed
+        }
+        return
+      }
+      case 'next-step-cache-read': {
+        try {
+          const store = ensureNextStepCache()
+          const result = store ? store.read(msg.target) : { hit: false as const }
+          postToMain({ type: 'next-step-cache-read-result', requestId: msg.requestId, result })
+        } catch (error) {
+          postToMain({
+            type: 'next-step-cache-read-result',
+            requestId: msg.requestId,
+            error: error instanceof Error ? error.message : String(error)
+          })
+        }
+        return
+      }
+      case 'next-step-cache-write': {
+        ensureNextStepCache()?.write(msg.target, msg.items)
+        return
+      }
+      case 'next-step-cache-invalidate': {
+        ensureNextStepCache()?.invalidate(msg.target)
+        return
+      }
+      case 'next-step-cache-delete-session': {
+        ensureNextStepCache()?.deleteSession(msg.engineScope, msg.sessionId)
+        return
+      }
+      case 'git-exec': {
+        void gitReadScope
+          .run(msg.file, msg.args, {
+            cwd: msg.cwd,
+            env: msg.env,
+            timeoutMs: msg.timeoutMs,
+            maxBytes: msg.maxBytes
+          })
+          .then(
+            (stdout) => {
+              postToMain({ type: 'git-exec-result', requestId: msg.requestId, stdout })
+            },
+            (error) => {
+              postToMain({
+                type: 'git-exec-result',
+                requestId: msg.requestId,
+                error: serializeGitError(error)
+              })
+            }
+          )
+        return
+      }
+      case 'canvas-write': {
+        void Promise.resolve()
+          .then(async () => {
+            const serialized = validateAndSerializeCanvasBoard(msg.payload)
+            await writeCanvasBoardAtomically(msg.directory, msg.key, serialized)
+          })
+          .then(
+            () => {
+              postToMain({ type: 'canvas-write-result', requestId: msg.requestId, ok: true })
+            },
+            (error) => {
+              postToMain({
+                type: 'canvas-write-result',
+                requestId: msg.requestId,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+                validationError: isCanvasBoardValidationError(error)
+              })
+            }
+          )
+        return
+      }
       case 'shutdown': {
         subagentAggregator.dispose()
         streamBridge.abortAll()
+        closeNextStepCache()
+        void gitReadScope.close()
         for (const clientId of [...kvPortListeners.keys()]) detachKvPort(clientId)
         void kvStore.dispose().finally(() => {
           options.onShutdown?.()
@@ -241,6 +361,8 @@ export function attachBackgroundUtilityRuntime(
       parentPort.removeListener?.('message', onMessage)
       subagentAggregator.dispose()
       streamBridge.abortAll()
+      closeNextStepCache()
+      void gitReadScope.close()
       for (const clientId of [...kvPortListeners.keys()]) detachKvPort(clientId)
       void kvStore.dispose()
     }

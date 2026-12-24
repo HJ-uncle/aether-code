@@ -6108,6 +6108,14 @@ textarea.field__input {
   cursor: not-allowed;
 }
 
+.popover__trigger.is-disabled:has(> .select__trigger:disabled) {
+  cursor: not-allowed;
+}
+
+.popover__trigger.is-disabled > .select__trigger:disabled {
+  pointer-events: none;
+}
+
 .select__value {
   flex: 1;
   min-width: 0;
@@ -9179,13 +9187,18 @@ select.field__input {
 
 /* 树模式沿用平铺行的状态色与操作，行本身由 FileTreeRow 统一。 */
 .git-tree__file:hover .git-row__actions,
-.git-tree__file:focus-within .git-row__actions {
-  width: 70px;
+.git-tree__file:focus-within .git-row__actions,
+.git-tree__dir:hover .git-row__actions,
+.git-tree__dir:focus-within .git-row__actions {
+  width: 62px;
 }
 .git-tree__file .git-row__actions--conflict,
 .git-tree__file:hover .git-row__actions--conflict,
-.git-tree__file:focus-within .git-row__actions--conflict {
-  width: 22px;
+.git-tree__file:focus-within .git-row__actions--conflict,
+.git-tree__dir .git-row__actions--conflict,
+.git-tree__dir:hover .git-row__actions--conflict,
+.git-tree__dir:focus-within .git-row__actions--conflict {
+  width: 30px;
 }
 .git-tree__file .tree-row__name.is-deleted {
   text-decoration: line-through;
@@ -11725,7 +11738,10 @@ select.field__input {
 .git-row:focus-within .git-row__actions--conflict,
 .git-tree__file .git-row__actions--conflict,
 .git-tree__file:hover .git-row__actions--conflict,
-.git-tree__file:focus-within .git-row__actions--conflict {
+.git-tree__file:focus-within .git-row__actions--conflict,
+.git-tree__dir .git-row__actions--conflict,
+.git-tree__dir:hover .git-row__actions--conflict,
+.git-tree__dir:focus-within .git-row__actions--conflict {
   width: 30px;
 }
 

@@ -422,4 +422,44 @@ aether chat --runtime-profile full --config-profile team-dev --cwd .
 aether chat -p "总结当前仓库的模块职责" --no-tools
 
 # 将旧 SQLite 中的模型迁移至文件存储（先预览，确认后再加 --apply）
-aether models export --from-sqlite ./data/agent.db --dry-run</code></pre>
+aether models export --from-sqlite ./data/agent.db --dry-run
+
+# 导出与导入便携会话包（.aether-session，支持本地直连或 --url 远端引擎）
+aether session export &lt;sessionId&gt; -o demo.aether-session --with-workspace
+aether session inspect demo.aether-session
+aether session import demo.aether-session --workspace-mode auto
+aether session rollback &lt;txId&gt;
+
+# 局域网与物联网设备协同（发现、配对、同步、远程调度与弱网中继/唤醒）
+aether peer enable --name "Office-PC" --class desktop
+aether peer pair open
+aether peer pair "aether://pair?..."
+aether peer diff Office-PC
+aether peer sync Office-PC &lt;sessionId&gt; --direction pull --workspace delta
+aether peer schedule --tags gpu,docker --class server
+aether peer handoff GPU-Box &lt;sessionId&gt; --workspace delta --prompt "继续验证构建"
+aether peer dispatch &lt;sessionId&gt; --prompt "运行回归测试" --role executor --enqueue-offline --wake-offline
+aether peer queue drain
+aether peer wake Edge-Node --mac AA:BB:CC:DD:EE:FF
+aether peer relay wss://relay.example.com/mesh-relay</code></pre>
+
+<h3 id="cli-session-portability">会话导出与导入子命令（<code>aether session</code>）</h3>
+<p><code>aether session</code> 用于将完整会话上下文（含子代理、交付物、媒体资产、会话记忆及可选工作区文件）打包为跨平台 <code>.aether-session</code> 文件，并在本机或任意电脑/服务器间导入与撤回：</p>
+<ul>
+  <li><code>aether session export &lt;sessionId&gt; -o &lt;文件&gt;</code>：导出会话包；可选 <code>--with-workspace</code> 打包项目工作区（自动排除 <code>.git</code>、<code>node_modules</code> 与敏感密钥文件），可选 <code>--passphrase &lt;口令&gt;</code> 启用 AES-256-GCM 加密。</li>
+  <li><code>aether session inspect &lt;文件&gt;</code>：仅读取包内清单快速预检会话摘要、同 ID 冲突状态与工作区路由策略（本机原目录零拷贝直引 / Git 仓库智能重连 / 跨机落盘释放）。</li>
+  <li><code>aether session import &lt;文件&gt;</code>：原子导入会话；同 <code>sessionId</code> 默认覆盖原会话并自动备份回滚快照，支持 <code>--workspace-mode auto|direct-ref|materialize|skip</code>、<code>--overwrite-workspace</code> 与 <code>--as-copy</code> 另存副本。</li>
+  <li><code>aether session rollback &lt;txId&gt;</code>：按导入返回的事务 ID 一键撤回覆盖，恢复导入前的会话与工作区状态。</li>
+</ul>
+
+<h3 id="cli-peer-mesh">局域网与物联网设备协同子命令（<code>aether peer</code>）</h3>
+<p><code>aether peer</code> 用于按需开启独立的 Ed25519 签名设备协同端口（默认关闭，零后台常驻开销），完成局域网/服务器/物联网边缘节点的安全配对、会话目录差异比对与工作区可选同步：</p>
+<ul>
+  <li><code>aether peer status</code> / <code>enable</code> / <code>disable</code>：查看或启停设备协同；开启时支持 <code>--name</code>、<code>--class desktop|server|iot-edge</code>、<code>--port</code> 与 <code>--tags</code>。</li>
+  <li><code>aether peer pair [open | &lt;地址|aether://pair?...&gt;]</code>：生成 120 秒一次性 6 位配对码与配对链接，或向目标设备发起双向 Ed25519 密钥握手配对（支持 <code>--code</code> 与 <code>--trust view|sync|dispatch</code>）。</li>
+  <li><code>aether peer list</code> / <code>diff &lt;设备&gt;</code>：查看已配对与局域网附近发现的设备，或比对两端会话差异状态及本地同 Git 仓库亲和度。</li>
+  <li><code>aether peer sync &lt;设备&gt; &lt;sessionId,...&gt;</code>：按需拉取或推送（<code>--direction pull|push</code>）一个或多个会话，工作区支持三档模式 <code>--workspace none|delta|full</code>（仅上下文秒传 / 仅传 SHA-256 差异文件 / 完整工作区），自动排除 <code>.git</code>、<code>node_modules</code> 与 <code>.env</code> 等敏感文件。</li>
+  <li><code>aether peer schedule</code> / <code>handoff</code> / <code>dispatch</code>：按标签（<code>--tags</code>）、设备形态（<code>--class</code>）、算力余量、负载与 Git 亲和度评估最优 <code>dispatch</code> 节点；支持基于单写者执行租约的整会话接力（<code>--force</code> 可强制接管）与远程子代理委派（支持 <code>--role</code>、<code>--enqueue-offline</code> 与 <code>--wake-offline</code>）。</li>
+  <li><code>aether peer queue [drain]</code> / <code>wake &lt;设备&gt;</code> / <code>relay [status|&lt;wss://...&gt;|off]</code>：查看或重放离线存储转发队列、为休眠节点配置并触发 Wake-on-LAN（<code>--mac</code>）或唤醒 Webhook（<code>--webhook</code>），以及管理面向 NAT/弱网的反向 WSS 端到端加密中继通道。</li>
+</ul>
+

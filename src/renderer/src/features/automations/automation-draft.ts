@@ -1,4 +1,4 @@
-import type { AutomationReceipt, CronCapabilities, CronConfigurationV2, CronRunStatus, CronSchedule, CronThinkingMode } from '@shared/automation'
+import type { AutomationReceipt, CronCapabilities, CronConfigurationV2, CronNotificationPolicy, CronRunStatus, CronSchedule, CronThinkingMode } from '@shared/automation'
 import { isValidReasoningEffort } from '@shared/reasoning-effort'
 import type { AutomationJob } from './automation-client'
 
@@ -22,7 +22,7 @@ export interface AutomationDraft {
   timeoutPreset: string
   customTimeout: string
   timeoutChanged: boolean
-  notificationPolicy: 'all_runs' | 'silent'
+  notificationPolicy: CronNotificationPolicy
   toolProfile: 'general' | 'code'
   enabled: boolean
 }

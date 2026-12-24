@@ -28,6 +28,8 @@ export interface ModelPickerProps {
   /** Empty selects the mode controller's default; unavailable historical IDs remain visibly unavailable. */
   value: string
   disabled?: boolean
+  /** Tooltip shown on the trigger when disabled (e.g. explaining how to change models for the next turn). */
+  disabledReason?: string
   onChange: (modelId: string) => void
   onManage: () => void
   ariaLabel?: string
@@ -45,6 +47,7 @@ export interface ModelPickerProps {
 export function ModelPicker({
   value,
   disabled = false,
+  disabledReason,
   onChange,
   onManage,
   ariaLabel = '选择模型',
@@ -160,7 +163,7 @@ export function ModelPicker({
         triggerLabel={error && !displayedModel ? '模型列表未就绪' : label}
         triggerIcon={trigger.icon}
         compactTriggerLabel={trigger.compactLabel}
-        title={error && !displayedModel ? '暂时无法读取模型列表' : selectedDescription}
+        title={disabled && disabledReason ? disabledReason : error && !displayedModel ? '暂时无法读取模型列表' : selectedDescription}
         hoverPanel={thinkingPanel && displayedModel && modelKindOf(displayedModel) === 'chat'
           ? { label: '思考档位', content: thinkingPanel, width: 276 } : undefined}
         ariaLabel={ariaLabel}

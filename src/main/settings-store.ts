@@ -7,6 +7,7 @@
 import { app } from 'electron'
 import { join } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { DEFAULT_SETTINGS, type AppSettings } from '../shared/ipc'
 import { isDisableReasoningEffort, normalizeReasoningEffort } from '../shared/reasoning-effort'
 
@@ -29,6 +30,60 @@ import { remoteServiceUrl } from '../shared/remote-service-url'
 // The directory table and public preferences share one atomic settings.json replacement.
 let workspaceRoots = new Map<string, string>()
 let cache: AppSettings | null = null
+let pendingSerialized: string | null = null
+let writeQueue: Promise<void> = Promise.resolve()
+let exitFlushRegistered = false
+
+function flushSettingsSyncFallback(): void {
+  if (pendingSerialized === null) return
+  const payload = pendingSerialized
+  pendingSerialized = null
+  const file = settingsPath()
+  const temporary = `${file}.${process.pid}.tmp`
+  try {
+    mkdirSync(join(app.getPath('userData')), { recursive: true })
+    writeFileSync(temporary, payload, 'utf-8')
+    renameSync(temporary, file)
+  } catch {
+    try {
+      rmSync(temporary, { force: true })
+    } catch {
+      /* best effort on process exit */
+    }
+  }
+}
+
+function scheduleAsyncSettingsWrite(serialized: string): void {
+  pendingSerialized = serialized
+  if (!exitFlushRegistered) {
+    exitFlushRegistered = true
+    process.once('exit', flushSettingsSyncFallback)
+  }
+  writeQueue = writeQueue
+    .catch(() => undefined)
+    .then(async () => {
+      const payload = pendingSerialized
+      if (payload === null) return
+      pendingSerialized = null
+      const file = settingsPath()
+      const temporary = `${file}.${process.pid}.tmp`
+      try {
+        await mkdir(join(app.getPath('userData')), { recursive: true })
+        await writeFile(temporary, payload, 'utf-8')
+        await rename(temporary, file)
+      } catch (error) {
+        await rm(temporary, { force: true }).catch(() => undefined)
+        console.error('[settings] 异步保存设置失败:', error)
+      }
+    })
+}
+
+export async function flushSettingsStore(): Promise<void> {
+  await writeQueue.catch(() => undefined)
+  if (pendingSerialized !== null) {
+    flushSettingsSyncFallback()
+  }
+}
 const defaults: AppSettings = {
   ...DEFAULT_SETTINGS,
   graphicsMode: defaultGraphicsMode(process.platform)
@@ -161,23 +216,11 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
       else nextRoots.delete(key)
     }
   }
-  const file = settingsPath()
-  mkdirSync(join(app.getPath('userData')), { recursive: true })
-  const temporary = `${file}.${process.pid}.tmp`
-  try {
-    // The active scalar is a projection, not a second persistent source of truth.
-    const stored = { ...next, remoteWorkspaceRoot: undefined, remoteWorkspaceRoots: Object.fromEntries(nextRoots) }
-    writeFileSync(temporary, JSON.stringify(stored, null, 2), 'utf-8')
-    renameSync(temporary, file)
-  } catch (error) {
-    try {
-      rmSync(temporary, { force: true })
-    } catch {
-      /* preserve write failure */
-    }
-    throw error
-  }
+  // The active scalar is a projection, not a second persistent source of truth.
+  const stored = { ...next, remoteWorkspaceRoot: undefined, remoteWorkspaceRoots: Object.fromEntries(nextRoots) }
+  const serialized = JSON.stringify(stored, null, 2)
   workspaceRoots = nextRoots
   cache = next
+  scheduleAsyncSettingsWrite(serialized)
   return next
 }

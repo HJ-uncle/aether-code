@@ -21,6 +21,12 @@ interface CompleteDisplayHistoryOptions {
   /** Opening a conversation hydrates its visible tail. Navigation, explicit
    * complete export, and an incomplete legacy snapshot may request the rest. */
   complete?: boolean
+  limit?: number
+  fullBodies?: boolean
+  /** A publication catalog only needs answers, not every intermediate tool call. */
+  allowProcessWindows?: boolean
+  /** Only these catalog entries are required by a sparse multi-selection. */
+  selectedTurnIds?: ReadonlySet<string>
   /** Validated pages can be published immediately without weakening the
    * complete transaction's mutation checks for callers that need every body. */
   onPage?: (cache: DisplayHistoryCache) => void
@@ -140,10 +146,18 @@ async function requestDisplayPageWithRetry(
 /** Build a complete opening transcript without publishing intermediate pages.
  * Appends may extend the index during the read; a later tail refresh owns those
  * new turns, while destructive edits restart this transaction at most once. */
-export async function loadCompleteDisplayHistory({ sessionId, previous, userMessageId, complete = true, onPage, request, current }: CompleteDisplayHistoryOptions):
+export async function loadCompleteDisplayHistory({ sessionId, previous, userMessageId, complete = true, limit = 10, fullBodies, allowProcessWindows, selectedTurnIds, onPage, request, current }: CompleteDisplayHistoryOptions):
   Promise<{ cache: DisplayHistoryCache; missingAnchor: boolean } | null> {
-  const limit = 10
   let cache = previous?.sessionId === sessionId ? previous : null
+  // A process summary is ready for reading, but isn't a full transcript. A
+  // complete read must visit it even if every turn already has a visible body.
+  if (complete && cache && (!allowProcessWindows || fullBodies)) {
+    const bodies = new Map(cache.bodies)
+    for (const [id, messages] of bodies) {
+      if (messages.some(m => m.processWindow || (fullBodies && (m.deferredContent || m.deferredReasoning || m.tools.some(t => t.deferredBody))))) bodies.delete(id)
+    }
+    if (bodies.size !== cache.bodies.size) cache = { ...cache, bodies }
+  }
   let missingAnchor = false
   for (let attempt = 0; attempt < 2; attempt++) {
     // The visible tail was just validated by the opening read. Resume a complete
@@ -151,11 +165,11 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
     // the tail twice or starting from the oldest turn.
     const cached = attempt === 0 ? cache : null
     const resume = !userMessageId && complete && cached
-      ? pickNextMissingAnchor(cached.page.turns, cached.bodies, limit) : undefined
+      ? pickNextMissingAnchor(cached.page.turns, cached.bodies, limit, selectedTurnIds) : undefined
     let batch: Array<string | undefined> = [attempt === 0 ? userMessageId ?? resume : undefined]
     let epoch: DisplayHistoryPage | undefined
-    let wanted: ReadonlySet<string> | undefined = cached && resume
-      ? new Set(cached.page.turns.map(turn => turn.userMessageId)) : undefined
+    let wanted: ReadonlySet<string> | undefined = selectedTurnIds ?? (cached && resume
+      ? new Set(cached.page.turns.map(turn => turn.userMessageId)) : undefined)
     const requested = new Set<string>()
     while (true) {
       if (!current()) return null

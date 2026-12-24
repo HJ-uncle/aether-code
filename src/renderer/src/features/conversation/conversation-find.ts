@@ -48,7 +48,7 @@ export type CollectLoadedFindResult = LoadedFindMatchResult | { ok: false; messa
  * 复用与引擎对齐的 Smart Case 与安全正则推进逻辑。
  */
 export function collectLoadedMessageFindMatches(
-  messages: readonly Pick<ChatMessage, 'id' | 'role' | 'content' | 'conversationId' | 'runId' | 'createdAt' | 'run'>[],
+  messages: readonly Pick<ChatMessage, 'id' | 'role' | 'content' | 'conversationId' | 'runId' | 'createdAt' | 'run' | 'historyTextRows'>[],
   query: string,
   matchMode: ConversationSearchMatchMode,
   caseMode: ConversationSearchCaseMode,
@@ -74,9 +74,17 @@ export function collectLoadedMessageFindMatches(
     if (!result.ok) return result
     const turnId = message.run?.turnId ?? message.conversationId
     const runId = message.run?.runId ?? message.runId
+    // Keep a remote result selected as its physical row is merged into the
+    // visible assistant card. DOM occurrence indices still span the whole card.
+    const rows = message.historyTextRows
+    let row = 0, rowMatch = 0
     for (let occurrenceIndex = 0; occurrenceIndex < result.matches.length; occurrenceIndex++) {
+      while (rows && row + 1 < rows.length && rows[row + 1].start <= result.matches[occurrenceIndex][0]) {
+        row++
+        rowMatch = 0
+      }
       matches.push({
-        key: `loaded:${message.id}:${occurrenceIndex}`,
+        key: `match:${rows?.[row]?.id ?? message.id}:${rowMatch++}`,
         messageId: message.id,
         ...(turnId ? { turnId } : {}),
         ...(runId ? { runId } : {}),
@@ -115,7 +123,7 @@ function resolveTurnOrder(
  */
 export function mergeRemoteSessionFindMatches(
   loadedMatches: readonly ConversationFindMatchEntry[],
-  loadedMessages: readonly Pick<ChatMessage, 'id' | 'run' | 'content' | 'deferredContent'>[],
+  loadedMessages: readonly Pick<ChatMessage, 'id' | 'run' | 'content' | 'deferredContent' | 'historyTextRows'>[],
   remoteHits: readonly ConversationSearchHit[],
   displayTurns?: readonly ConversationFindDisplayTurn[]
 ): ConversationFindMatchEntry[] {
@@ -130,7 +138,7 @@ export function mergeRemoteSessionFindMatches(
     const bodyIsSearchable = !msg.deferredContent || Boolean(msg.content.trim())
     if (!bodyIsSearchable) continue
     loadedIds.add(msg.id)
-    if (msg.run?.assistantMessageId) loadedIds.add(msg.run.assistantMessageId)
+    for (const row of msg.historyTextRows ?? []) loadedIds.add(row.id)
   }
 
   const remoteEntries: ConversationFindMatchEntry[] = []
@@ -147,7 +155,7 @@ export function mergeRemoteSessionFindMatches(
       const occurrenceCount = Math.max(1, snippet.matchRanges?.length ?? 1)
       for (let occurrenceIndex = 0; occurrenceIndex < occurrenceCount; occurrenceIndex++) {
         remoteEntries.push({
-          key: `remote:${messageId}:${occurrenceIndex}`,
+          key: `match:${messageId}:${occurrenceIndex}`,
           messageId,
           ...(turnId ? { turnId } : {}),
           ...(runId ? { runId } : {}),

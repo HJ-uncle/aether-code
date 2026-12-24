@@ -146,3 +146,12 @@ describe('display history root-run metadata', () => {
     expect(messages.find(item => item.id === 'assistant-1')).toMatchObject({ runId: 'run-1', status: 'done' })
   })
 })
+
+it('bounds retained body bytes as well as count without evicting a protected reading position', () => {
+  const first = cacheDisplayHistory('session', page(1, 1, 'user-1'))
+  const both = cacheDisplayHistory('session', page(2), first)
+  const bounded = boundDisplayHistoryBodies(both, ['user-1'], 96, 256)
+  expect([...bounded.bodies.keys()]).toEqual(['user-1'])
+  expect(bounded.page.rootRuns?.map(item => item.userMessageId)).toEqual(['user-1'])
+  expect(both.bodies.size).toBe(2)
+})

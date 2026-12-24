@@ -1,12 +1,23 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import {
   getEngineSource,
   isEngineReady,
-  sessionStorageKey,
   subscribeEngineReadiness,
   subscribeEngineSource
 } from '@renderer/core/engine/source'
-import { retainSessionGitStore, sessionGitStoreFor } from '@renderer/core/git/session-git-store'
+import {
+  bindSessionGitStore,
+  retainSessionGitStore,
+  sessionGitStoreFor
+} from '@renderer/core/git/session-git-store'
+import {
+  getWorkGitRepository,
+  gitRepositoryKey,
+  isSharedGitWorkspace,
+  normalizeGitWorkspaceKey,
+  setWorkGitRepository,
+  subscribeWorkGitRepository
+} from '@renderer/core/git/work-repository-selection'
 import { wireGitStoreLiveSync } from '@renderer/core/git/store-live-sync'
 import { GitProvider } from '@renderer/core/git/git-context'
 import { PreviewSplit } from '@renderer/ui/PreviewSplit'
@@ -16,8 +27,16 @@ import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { gitFilePath } from '@renderer/core/git/git-target'
 import { publishGitActivity } from '@renderer/core/git/git-activity'
 import { changeCountOf, totalAdditionsOf, totalDeletionsOf } from '@renderer/core/git/git-store'
-import type { GitCommitFileChange } from '@shared/git-types'
+import type { GitBranchCompareFile, GitBranchCompareResult, GitCommitFileChange } from '@shared/git-types'
+import { isRemoteEngine } from '@renderer/core/engine/source'
+import {
+  dispatchComposerQuote,
+  formatReviewCommentsForAi,
+  pickDefaultBaseBranch,
+  type GitReviewComment
+} from './git-review'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { sessionMatchesGitWorkspace } from './git-workspace-session'
 import './git-panel.css'
 
 const GitDiff = lazy(() => import('./GitDiff').then(m => ({ default: m.GitDiff })))
@@ -42,9 +61,13 @@ export function GitPanel(props: GitPanelProps): JSX.Element {
         <span>任务建立后即可管理它的独立工作区或项目目录。</span>
       </div>
     )
+  const workspaceCwd = props.cwd || ''
+  const panelKey = isSharedGitWorkspace(workspaceCwd)
+    ? JSON.stringify([source, normalizeGitWorkspaceKey(workspaceCwd)])
+    : JSON.stringify([source, props.sessionId, workspaceCwd])
   return (
     <TaskGitPanel
-      key={JSON.stringify([source, props.sessionId, props.cwd])}
+      key={panelKey}
       {...props}
       source={source}
       sessionId={props.sessionId}
@@ -57,23 +80,19 @@ function TaskGitPanel({
   sessionId,
   source,
   active = true,
-  workspaceRunId,
   onOpenFile,
   onOpenDiff
 }: GitPanelProps & { sessionId: string; source: number }): JSX.Element {
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
   const engineReady = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
-  const repositoryKey = sessionStorageKey(
-    `aether:workGitRepository:${encodeURIComponent(sessionId)}:${encodeURIComponent(cwd || '')}`
+  const workspaceCwd = cwd || ''
+  const repositoryPath = useSyncExternalStore(
+    subscribeWorkGitRepository,
+    () => getWorkGitRepository(sessionId, workspaceCwd)
   )
-  const [repositoryPath, setRepositoryPath] = useState(() => {
-    try {
-      const path = localStorage.getItem(repositoryKey)
-      return path ? gitFilePath(path) : ''
-    } catch {
-      return ''
-    }
-  })
   const [cloneOpen, setCloneOpen] = useState(false)
+  const repoKey = gitRepositoryKey(workspaceCwd, repositoryPath, sessionId)
   const store = useMemo(
     () => sessionGitStoreFor(source, sessionId, cwd || '', repositoryPath),
     [source, sessionId, cwd, repositoryPath]
@@ -85,7 +104,7 @@ function TaskGitPanel({
     const busy = git.loading || git.committing || Boolean(git.operation) || git.incomingLoading || git.logLoading || git.timelineLoading || repository?.phase === 'running'
     const changes = changeCountOf(git)
     if (!busy && changes === 0) {
-      publishGitActivity(sessionId, null)
+      publishGitActivity(sessionIdRef.current, null, workspaceCwd)
       return
     }
     const additions = totalAdditionsOf(git)
@@ -93,35 +112,108 @@ function TaskGitPanel({
     const label = changes > 0 ? `Git · ${changes} 个变更` : repository?.label || git.operation || (git.committing ? '提交更改' : '刷新仓库状态')
     const detail = git.branch ? `当前分支 ${git.branch}` : selectedCwd
     const statusLabel = changes > 0 ? `+${additions.toLocaleString()}  -${deletions.toLocaleString()}` : '进行中'
-    publishGitActivity(sessionId, { label, detail, statusLabel, updatedAt: Date.now() })
-    return () => publishGitActivity(sessionId, null)
-  }, [sessionId, selectedCwd, git.files, git.loading, git.committing, git.operation, git.incomingLoading, git.logLoading, git.timelineLoading, git.repositoryOperation, git.branch])
+    publishGitActivity(sessionIdRef.current, { label, detail, statusLabel, updatedAt: Date.now() }, workspaceCwd)
+    return () => publishGitActivity(sessionIdRef.current, null, workspaceCwd)
+  }, [workspaceCwd, selectedCwd, git.files, git.loading, git.committing, git.operation, git.incomingLoading, git.logLoading, git.timelineLoading, git.repositoryOperation, git.branch])
   const [comparison, setComparison] = useState<{
     path: string
     staged: boolean
     commit?: { hash: string; file: GitCommitFileChange }
+    branchCompare?: { baseRef: string; mergeBase: string; file: GitBranchCompareFile }
   } | null>(null)
-  const selectRepository = (path: string): void => {
-    try {
-      localStorage.setItem(repositoryKey, path)
-    } catch {
-      /* Opening a completed clone does not depend on preference storage. */
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [reviewBaseRef, setReviewBaseRef] = useState('')
+  const [reviewResult, setReviewResult] = useState<GitBranchCompareResult | null>(null)
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+  const [reviewComments, setReviewComments] = useState<GitReviewComment[]>([])
+  const [reviewToast, setReviewToast] = useState('')
+  const canBranchReview = !isRemoteEngine() && git.isRepo && Boolean(git.branch)
+  const compareCandidates = useMemo(() => {
+    const merged = [...new Set([...git.branches, ...git.remoteBranches])]
+    return merged.filter((name) => name && name !== git.branch)
+  }, [git.branches, git.remoteBranches, git.branch])
+
+  useEffect(() => {
+    if (!reviewToast) return
+    const timer = window.setTimeout(() => setReviewToast(''), 2400)
+    return () => window.clearTimeout(timer)
+  }, [reviewToast])
+
+  useEffect(() => {
+    if (!reviewOpen || !canBranchReview) return
+    if (git.branches.length === 0) void store.loadBranches()
+  }, [reviewOpen, canBranchReview, git.branches.length, store])
+
+  useEffect(() => {
+    if (!reviewOpen || !canBranchReview) return
+    if (!reviewBaseRef || reviewBaseRef === git.branch) {
+      const next = pickDefaultBaseBranch(git.branch, git.branches, git.remoteBranches)
+      if (next) setReviewBaseRef(next)
     }
-    setRepositoryPath(path)
+  }, [reviewOpen, canBranchReview, reviewBaseRef, git.branch, git.branches, git.remoteBranches])
+
+  useEffect(() => {
+    if (!reviewOpen || !canBranchReview || !reviewBaseRef) return
+    let activeLoad = true
+    setReviewLoading(true)
+    setReviewError('')
+    void store
+      .readClient((client) => client.gitCompareBranch(reviewBaseRef))
+      .then((res) => {
+        if (!activeLoad) return
+        if (!res.success) {
+          setReviewResult(null)
+          setReviewError(res.error || '读取分支对比失败')
+          return
+        }
+        setReviewResult(res)
+      })
+      .catch((reason) => {
+        if (activeLoad) {
+          setReviewResult(null)
+          setReviewError(reason instanceof Error ? reason.message : String(reason))
+        }
+      })
+      .finally(() => {
+        if (activeLoad) setReviewLoading(false)
+      })
+    return () => {
+      activeLoad = false
+    }
+  }, [reviewOpen, canBranchReview, reviewBaseRef, store, git.branch])
+
+  const sendAllReviewComments = (): void => {
+    if (reviewComments.length === 0) return
+    const formatted = formatReviewCommentsForAi(reviewComments, {
+      branch: git.branch || undefined,
+      baseRef: reviewOpen && reviewBaseRef ? reviewBaseRef : undefined
+    })
+    if (dispatchComposerQuote(formatted)) {
+      setReviewComments([])
+      setReviewToast(`已将 ${reviewComments.length} 条审阅意见发送到对话输入框`)
+    }
+  }
+  const selectRepository = (path: string): void => {
+    setWorkGitRepository(sessionId, workspaceCwd, path)
     setComparison(null)
+    setReviewOpen(false)
+    setReviewResult(null)
   }
   const openFile = useCallback(
     (path: string): void => onOpenFile?.(repositoryPath ? `${repositoryPath}/${path}` : path),
     [onOpenFile, repositoryPath]
   )
   useEffect(() => retainSessionGitStore(store), [store])
+  useEffect(() => bindSessionGitStore(store, sessionId), [store, sessionId])
   useEffect(() => {
     return wireGitStoreLiveSync({
       store,
-      target: () => JSON.stringify([source, getEngineSource(), sessionId, selectedCwd, workspaceRunId]),
+      target: () => JSON.stringify([source, getEngineSource(), repoKey]),
       cwd: () => selectedCwd,
       profile: 'general',
-      sessionId: () => sessionId,
+      sessionId: () => sessionIdRef.current,
+      matchesSession: (id) => sessionMatchesGitWorkspace(id, sessionIdRef.current, workspaceCwd),
       initialDelayMs: 250,
       eligible: () => active && source === getEngineSource() && isEngineReady(),
       subscribe: wake => {
@@ -130,7 +222,7 @@ function TaskGitPanel({
         return () => { engine() }
       }
     })
-  }, [store, active, source, sessionId, selectedCwd, workspaceRunId])
+  }, [store, active, source, repoKey, selectedCwd, workspaceCwd])
   const host = useMemo(
     () => ({
       task: true,
@@ -162,6 +254,124 @@ function TaskGitPanel({
               </button>
             </div>
           ) : null}
+          {canBranchReview || reviewComments.length > 0 ? (
+            <div className="work-git-review__bar">
+              {canBranchReview ? (
+                <button
+                  type="button"
+                  className={`work-git-review__toggle${reviewOpen ? ' is-open' : ''}`}
+                  aria-expanded={reviewOpen}
+                  onClick={() => setReviewOpen((open) => !open)}
+                >
+                  <Icon name="source-branch" size={13} />
+                  <span>{reviewOpen ? '收起分支 Review' : '分支 Review'}</span>
+                </button>
+              ) : null}
+              {reviewComments.length > 0 ? (
+                <div className="work-git-review__summary">
+                  <span>已记 {reviewComments.length} 条意见</span>
+                  <button
+                    type="button"
+                    className="work-git-review__send-btn"
+                    onClick={sendAllReviewComments}
+                  >
+                    全部发给 AI
+                  </button>
+                  <button type="button" onClick={() => setReviewComments([])}>
+                    清空
+                  </button>
+                </div>
+              ) : reviewToast ? (
+                <span className="work-git-review__toast" role="status">
+                  {reviewToast}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {reviewOpen && canBranchReview ? (
+            <section className="work-git-review__drawer" aria-label="本地分支对比 Review">
+              <header className="work-git-review__controls">
+                <label className="work-git-review__base">
+                  <span>对比基准</span>
+                  <select
+                    aria-label="选择分支对比基准"
+                    value={reviewBaseRef}
+                    onChange={(event) => setReviewBaseRef(event.target.value)}
+                  >
+                    {compareCandidates.length === 0 ? (
+                      <option value="">暂无其他分支</option>
+                    ) : (
+                      compareCandidates.map((branch) => (
+                        <option key={branch} value={branch}>
+                          {branch}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </label>
+                <span className="work-git-review__meta">
+                  {reviewLoading
+                    ? '对比中…'
+                    : reviewResult
+                      ? `${reviewResult.commitCount ?? 0} 次提交 · ${reviewResult.files?.length ?? 0} 个文件`
+                      : ''}
+                </span>
+              </header>
+              {reviewError ? (
+                <p className="work-git-review__notice" role="alert">
+                  {reviewError}
+                </p>
+              ) : !reviewLoading && reviewResult && (reviewResult.files?.length ?? 0) === 0 ? (
+                <p className="work-git-review__notice">
+                  当前分支相对 {reviewResult.baseRef} 没有提交级代码差异。
+                </p>
+              ) : (
+                <ul className="work-git-review__files">
+                  {(reviewResult?.files ?? []).map((file) => {
+                    const commentCount = reviewComments.filter((c) => c.path === file.path).length
+                    const selected =
+                      comparison?.path === file.path &&
+                      comparison.branchCompare?.baseRef === reviewResult?.baseRef
+                    return (
+                      <li key={`${file.code}:${file.path}`}>
+                        <button
+                          type="button"
+                          className={`work-git-review__file${selected ? ' is-selected' : ''}`}
+                          onClick={() => {
+                            if (!reviewResult?.mergeBase || !reviewResult.baseRef) return
+                            setComparison({
+                              path: file.path,
+                              staged: false,
+                              branchCompare: {
+                                baseRef: reviewResult.baseRef,
+                                mergeBase: reviewResult.mergeBase,
+                                file
+                              }
+                            })
+                          }}
+                        >
+                          <span className={`work-git-review__code work-git-review__code--${file.code}`}>
+                            {file.code}
+                          </span>
+                          <span className="work-git-review__path" title={file.path}>
+                            {file.path}
+                          </span>
+                          {commentCount > 0 ? (
+                            <span className="work-git-review__badge" title={`${commentCount} 条审阅意见`}>
+                              {commentCount}
+                            </span>
+                          ) : null}
+                          <span className="work-git-review__stats">
+                            {file.binary ? 'BIN' : `+${file.additions} -${file.deletions}`}
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
+          ) : null}
           <PreviewSplit className="work-git-panel__layout" storageKey="aether:work-git-list"
             label="Git 列表" defaultRatio={32} listPosition="end" enabled={Boolean(comparison)}
             list={<div className="work-git-panel__manager"><GitChangesPanel key={repositoryPath} /></div>}>
@@ -170,6 +380,13 @@ function TaskGitPanel({
                 <GitDiff
                   store={store}
                   {...comparison}
+                  comments={reviewComments}
+                  onAddComment={(comment) =>
+                    setReviewComments((prev) => [...prev, comment])
+                  }
+                  onRemoveComment={(id) =>
+                    setReviewComments((prev) => prev.filter((item) => item.id !== id))
+                  }
                   onClose={() => setComparison(null)}
                   onOpenFile={openFile}
                 />

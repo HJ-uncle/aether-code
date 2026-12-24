@@ -429,6 +429,11 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
       return
     }
 
+    const resolved = allMatches.find(match => match.key === pending.key && match.source === 'loaded')
+    if (resolved) {
+      pending.messageId = resolved.messageId
+      pending.occurrenceIndex = resolved.occurrenceIndex
+    }
     const node = queryMessageElement(container, pending.messageId)
     if (node) {
       onPauseReading()
@@ -437,7 +442,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
         ? pending.occurrenceIndex
         : pickBestOccurrenceIndexForSnippet(domMatches, pending.snippetText)
       scrollFindTargetIntoView(container, node, domMatches[pickedIndex]?.range)
-      onRememberAnchor(pending.messageId, messages[0]?.id === pending.messageId)
+      onRememberAnchor(pending.messageId, false)
       onMeasureScroll()
       pendingFocusRef.current = null
       scheduleHighlightRefresh()
@@ -449,7 +454,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
       group.messages.some(message => message.id === pending.messageId)
     )
     if (loadedGroup) {
-      const isTop = messages[0]?.id === pending.messageId
+      const isTop = displayTurns ? displayTurns[0]?.userMessageId === pending.messageId : messages[0]?.id === pending.messageId
       if (turnWindowRef.current?.reveal(loadedGroup.id, isTop, () => {
         if (pendingFocusRef.current === pending) {
           pending.loading = false
@@ -498,7 +503,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
     pendingFocusRef.current = null
   }, [
     active, open, trimmedQuery, effectiveError, matchMode, caseMode,
-    localMessagesSnapshot, deferredBodyRevision, conversationGroups, displayTurns, displayLoadedTurnIds,
+    allMatches, localMessagesSnapshot, deferredBodyRevision, conversationGroups, displayTurns, displayLoadedTurnIds,
     displayHistoryLoading, displayHistoryError, historyCompacted,
     loadDisplayTurn, scrollRef, turnWindowRef, windowRevealTick,
     onPauseReading, onRememberAnchor, onMeasureScroll, scheduleHighlightRefresh

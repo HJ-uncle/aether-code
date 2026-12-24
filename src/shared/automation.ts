@@ -1,5 +1,6 @@
 /** Shared Cron v2 HTTP contract. Capabilities report the engine's actual support. */
 export type CronThinkingMode = boolean | string | null
+export type CronNotificationPolicy = 'all_runs' | 'on_alert' | 'silent'
 export type CronSchedule =
   | { kind: 'once'; runAt: number; timeZone: string }
   | { kind: 'interval'; everyMinutes: number; anchorAt: number }
@@ -12,7 +13,7 @@ export interface CronConfigurationV2 {
     | { kind: 'session'; sessionId: string }
     | { kind: 'standalone' }
     | { kind: 'workspace'; sourceSessionId: string }
-  notificationPolicy: 'all_runs' | 'silent'
+  notificationPolicy: CronNotificationPolicy
   toolProfile: 'general' | 'code'
 }
 export interface CronJobV2 {
@@ -52,7 +53,7 @@ export interface CronCapabilities {
   reason?: 'authenticated_dispatch_not_supported'
   schedules: Array<'once' | 'interval' | 'calendar' | 'legacy'>
   targets: Array<'session' | 'standalone' | 'workspace'>
-  notificationPolicies: Array<'all_runs' | 'silent'>
+  notificationPolicies: Array<CronNotificationPolicy>
   overlapPolicy: 'skip'
   missedRunPolicy: 'skip'
   manualRun: false
@@ -75,6 +76,7 @@ export interface CronRunSnapshot {
   effectiveAgentId?: string
   effectiveAgentName?: string
   effectiveModelId?: string
+  heartbeatOutcome?: 'ok' | 'alert'
 }
 export interface CronAutomationRun {
   id: string

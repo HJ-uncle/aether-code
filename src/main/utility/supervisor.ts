@@ -13,11 +13,15 @@ import {
   IPC,
   type EngineSnapshot,
   type FilesExclude,
+  type NextStepCacheItem,
+  type NextStepCacheReadResult,
+  type NextStepCacheTarget,
   type ReplacePreviewOutcome,
   type SearchOptions,
   type SearchOutcome,
   type StreamEvent
 } from '../../shared/ipc'
+import { CanvasBoardValidationError } from '../canvas-board-store'
 import type {
   BackgroundUtilityBundleDescriptor,
   MainToUtilityMessage,
@@ -175,6 +179,7 @@ export class BackgroundUtilitySupervisor {
   }
 
   private kvBaseDir: string | null = null
+  private nextStepCachePath: string | null = null
   private kvRequestSeq = 0
   private readonly pendingKvGetAll = new Map<
     string,
@@ -188,6 +193,30 @@ export class BackgroundUtilitySupervisor {
     string,
     {
       resolve: (ok: boolean) => void
+      reject: (error: Error) => void
+      timer: ReturnType<typeof setTimeout>
+    }
+  >()
+  private readonly pendingNextStepReads = new Map<
+    string,
+    {
+      resolve: (result: NextStepCacheReadResult | null) => void
+      reject: (error: Error) => void
+      timer: ReturnType<typeof setTimeout>
+    }
+  >()
+  private readonly pendingGitExecs = new Map<
+    string,
+    {
+      resolve: (stdout: string) => void
+      reject: (error: Error) => void
+      timer: ReturnType<typeof setTimeout>
+    }
+  >()
+  private readonly pendingCanvasWrites = new Map<
+    string,
+    {
+      resolve: () => void
       reject: (error: Error) => void
       timer: ReturnType<typeof setTimeout>
     }
@@ -210,6 +239,155 @@ export class BackgroundUtilitySupervisor {
         // Re-sent on next restart.
       }
     }
+  }
+
+  configureNextStepCachePath(dbPath: string): void {
+    const trimmed = dbPath.trim()
+    if (!trimmed) return
+    this.nextStepCachePath = trimmed
+    if (this.child) {
+      try {
+        this.child.postMessage({ type: 'next-step-cache-init', dbPath: trimmed })
+      } catch {
+        // Re-sent on next restart.
+      }
+    }
+  }
+
+  async readNextStepCache(
+    target: NextStepCacheTarget,
+    timeoutMs = 2000
+  ): Promise<NextStepCacheReadResult | null> {
+    if (!this.nextStepCachePath) return null
+    const proc = this.ensureStarted()
+    if (!proc) return null
+    const requestId = `next-step-read-${++this.kvRequestSeq}`
+    return await new Promise<NextStepCacheReadResult | null>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingNextStepReads.delete(requestId)
+        resolve(null)
+      }, timeoutMs)
+      if (typeof timer === 'object' && 'unref' in timer) timer.unref()
+      this.pendingNextStepReads.set(requestId, {
+        resolve: (result) => resolve(result),
+        reject: () => resolve(null),
+        timer
+      })
+      try {
+        proc.postMessage({ type: 'next-step-cache-read', requestId, target })
+      } catch {
+        clearTimeout(timer)
+        this.pendingNextStepReads.delete(requestId)
+        resolve(null)
+      }
+    })
+  }
+
+  writeNextStepCache(target: NextStepCacheTarget, items: readonly NextStepCacheItem[]): boolean {
+    if (!this.nextStepCachePath) return false
+    const proc = this.ensureStarted()
+    if (!proc) return false
+    try {
+      proc.postMessage({ type: 'next-step-cache-write', target, items: [...items] })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  invalidateNextStepCache(target: NextStepCacheTarget): boolean {
+    if (!this.nextStepCachePath) return false
+    const proc = this.ensureStarted()
+    if (!proc) return false
+    try {
+      proc.postMessage({ type: 'next-step-cache-invalidate', target })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  deleteNextStepCacheSession(engineScope: string, sessionId: string): boolean {
+    if (!this.nextStepCachePath) return false
+    const proc = this.ensureStarted()
+    if (!proc) return false
+    try {
+      proc.postMessage({ type: 'next-step-cache-delete-session', engineScope, sessionId })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Offloads a read-only Git subprocess execution (already allowlist-checked and
+   * hardened by main) onto the background utility process. Returns `null` when
+   * the utility is unavailable so the caller transparently falls back to main.
+   */
+  execGitReadOnly(
+    file: string,
+    args: string[],
+    options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number; maxBytes?: number }
+  ): Promise<string> | null {
+    const proc = this.ensureStarted()
+    if (!proc) return null
+    const requestId = `git-exec-${++this.requestCounter}`
+    const env: Record<string, string> = {}
+    for (const [k, v] of Object.entries(options.env)) {
+      if (typeof v === 'string') env[k] = v
+    }
+    const waitMs = Math.max(5_000, (options.timeoutMs ?? 30_000) + 5_000)
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingGitExecs.delete(requestId)
+        reject(Object.assign(new Error('Background utility Git read timed out'), { killed: true }))
+      }, waitMs)
+      if (typeof timer === 'object' && 'unref' in timer) timer.unref()
+      this.pendingGitExecs.set(requestId, { resolve, reject, timer })
+      try {
+        proc.postMessage({
+          type: 'git-exec',
+          requestId,
+          file,
+          args,
+          cwd: options.cwd,
+          env,
+          timeoutMs: options.timeoutMs,
+          maxBytes: options.maxBytes
+        })
+      } catch (error) {
+        clearTimeout(timer)
+        this.pendingGitExecs.delete(requestId)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+  }
+
+  writeCanvasBoard(directory: string, key: string, payload: string, timeoutMs = 30_000): Promise<void> | null {
+    const proc = this.ensureStarted()
+    if (!proc) return null
+    const requestId = `canvas-write-${++this.requestCounter}`
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingCanvasWrites.delete(requestId)
+        reject(new Error('Background utility canvas write timed out'))
+      }, timeoutMs)
+      if (typeof timer === 'object' && 'unref' in timer) timer.unref()
+      this.pendingCanvasWrites.set(requestId, { resolve, reject, timer })
+      try {
+        proc.postMessage({
+          type: 'canvas-write',
+          requestId,
+          directory,
+          key,
+          payload
+        })
+      } catch (error) {
+        clearTimeout(timer)
+        this.pendingCanvasWrites.delete(requestId)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
   }
 
   async loadAllKvEntries(timeoutMs = 5000): Promise<Record<string, unknown> | null> {
@@ -320,6 +498,13 @@ export class BackgroundUtilitySupervisor {
         spawned.postMessage({ type: 'kv-init', baseDir: this.kvBaseDir })
       } catch {
         // Non-fatal; next restart or configureKvDir will retry.
+      }
+    }
+    if (this.nextStepCachePath) {
+      try {
+        spawned.postMessage({ type: 'next-step-cache-init', dbPath: this.nextStepCachePath })
+      } catch {
+        // Non-fatal; next restart or configureNextStepCachePath will retry.
       }
     }
 
@@ -730,6 +915,52 @@ export class BackgroundUtilitySupervisor {
         }
         return
       }
+      case 'next-step-cache-read-result': {
+        const pending = this.pendingNextStepReads.get(message.requestId)
+        if (!pending) return
+        clearTimeout(pending.timer)
+        this.pendingNextStepReads.delete(message.requestId)
+        if (message.error || !message.result) {
+          pending.resolve(null)
+        } else {
+          pending.resolve(message.result)
+        }
+        return
+      }
+      case 'git-exec-result': {
+        const pending = this.pendingGitExecs.get(message.requestId)
+        if (!pending) return
+        clearTimeout(pending.timer)
+        this.pendingGitExecs.delete(message.requestId)
+        if (message.error || message.stdout === undefined) {
+          const errInfo = message.error
+          const err = Object.assign(new Error(errInfo?.message || 'Background utility Git read failed'), {
+            ...(errInfo?.code !== undefined ? { code: errInfo.code } : {}),
+            ...(errInfo?.killed !== undefined ? { killed: errInfo.killed } : {}),
+            ...(errInfo?.stdout !== undefined ? { stdout: errInfo.stdout } : {}),
+            ...(errInfo?.stderr !== undefined ? { stderr: errInfo.stderr } : {}),
+            ...(errInfo?.cmd !== undefined ? { cmd: errInfo.cmd } : {})
+          })
+          pending.reject(err)
+        } else {
+          pending.resolve(message.stdout)
+        }
+        return
+      }
+      case 'canvas-write-result': {
+        const pending = this.pendingCanvasWrites.get(message.requestId)
+        if (!pending) return
+        clearTimeout(pending.timer)
+        this.pendingCanvasWrites.delete(message.requestId)
+        if (message.ok) {
+          pending.resolve()
+        } else if (message.validationError) {
+          pending.reject(new CanvasBoardValidationError(message.error || '画布格式无效'))
+        } else {
+          pending.reject(new Error(message.error || 'Background utility canvas write failed'))
+        }
+        return
+      }
     }
   }
 
@@ -778,6 +1009,21 @@ export class BackgroundUtilitySupervisor {
     for (const [requestId, pending] of [...this.pendingKvFlush]) {
       clearTimeout(pending.timer)
       this.pendingKvFlush.delete(requestId)
+      pending.reject(new Error(reason))
+    }
+    for (const [requestId, pending] of [...this.pendingNextStepReads]) {
+      clearTimeout(pending.timer)
+      this.pendingNextStepReads.delete(requestId)
+      pending.reject(new Error(reason))
+    }
+    for (const [requestId, pending] of [...this.pendingGitExecs]) {
+      clearTimeout(pending.timer)
+      this.pendingGitExecs.delete(requestId)
+      pending.reject(new Error(reason))
+    }
+    for (const [requestId, pending] of [...this.pendingCanvasWrites]) {
+      clearTimeout(pending.timer)
+      this.pendingCanvasWrites.delete(requestId)
       pending.reject(new Error(reason))
     }
   }

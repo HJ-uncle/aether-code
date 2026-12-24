@@ -18,6 +18,7 @@ import { allowRoot, assertAllowed, assertSafeWorkspaceRoot } from '../fs/file-se
 import { mainGitProcessScope, withMainGitOperation } from './git-operation'
 import { recordGitOutput } from './git-output-log'
 import { gitProcessEnvironment, resolveGitExecutable } from './git-resolver'
+import { hardenGitArgs } from './git-security'
 import { gitCommandTimeoutMs, withGitLockRetry } from './git-retry'
 
 const WORKTREE_MAX_BUFFER = 4 * 1024 * 1024
@@ -205,7 +206,7 @@ async function runWorktreeGit(cwd: string, args: string[]): Promise<string> {
   const startedAt = Date.now()
   try {
     const stdout = await withGitLockRetry(() =>
-      mainGitProcessScope().run(executable, args, {
+      mainGitProcessScope().run(executable, hardenGitArgs(args, { allowHooks: false }), {
         cwd,
         env: gitProcessEnvironment(),
         timeoutMs: gitCommandTimeoutMs(args),

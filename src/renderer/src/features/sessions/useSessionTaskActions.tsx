@@ -15,6 +15,7 @@ import {
 } from './conversation-fork'
 import { sessionTaskCopyMenu } from '../conversation/conversation-reference'
 import { useSessionOpenWithMenu } from '../workspace/useSessionOpenWithMenu'
+import { requestSessionExportDialog } from './session-portability'
 import './sidebar-task.css'
 
 export interface SessionTaskActionController {
@@ -149,6 +150,8 @@ export function useSessionTaskActions(task: SessionTask, controller: SessionTask
         disabled: !ready || busy !== null, onSelect: () => perform('reference', () => liveRef.current.controller.addConversationReference(task.id)) },
       sessionTaskCopyMenu(task),
       openWithMenu,
+      { id: 'export-bundle', label: '导出会话包…', disabled: busy !== null || !ready,
+        onSelect: () => requestSessionExportDialog(task.id) },
       { id: 'export', label: '导出任务', disabled: busy !== null || !ready && task.status !== 'draft',
         onSelect: () => perform('export', () => liveRef.current.controller.exportTask(task.id)) },
       { id: 'archive', label: task.archived ? '恢复任务' : '归档任务', separatorBefore: true,

@@ -111,7 +111,7 @@ export function ChatImage({ href, alt, title, context }: {
   return <span ref={hostRef} className="md-image" onClick={event => { event.preventDefault(); event.stopPropagation() }}>
     {ready ? <button type="button" className="md-image__preview" aria-label={`放大查看 ${label}`}
       title={title ?? undefined} onClick={event => { event.preventDefault(); event.stopPropagation(); setExpanded(true) }}>
-      <img src={src} alt={label} data-image-quality={useThumbnail ? 'thumbnail' : undefined} decoding="async" onError={() => setFailedSource(src)} />
+      <img src={src} alt={label} data-image-quality={useThumbnail ? 'thumbnail' : undefined} loading="lazy" decoding="async" onError={() => setFailedSource(src)} />
     </button> : <span className="md-image__status" role="status" aria-label={label}>
       <span>{label}</span>
       <span className="md-image__hint">{error ?? '正在加载图片…'}</span>

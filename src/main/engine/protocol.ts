@@ -169,7 +169,7 @@ const REMOTE_READ_ROUTES = [
   /^\/api\/v1\/chat\/(snapshot|status|runs|stream)$/,
   /^\/api\/v1\/chat\/snapshot\/(?:projection|body|children(?:\/[^/?#]+)?)$/,
   /^\/api\/v1\/chat\/admission\/context$/,
-  /^\/api\/v1\/security\/(mode|policies)$/,
+  /^\/api\/v1\/security\/(mode|policies|network-policy|guardian)$/,
   // Remote Explorer/editor requests are session-scoped by the engine. They
   // carry only a relative path and never resolve the IDE's local workspace.
   /^\/api\/v1\/workspace\/(files|directory|file\/(info|content|thumbnail))$/,
@@ -299,14 +299,14 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   if (method === 'POST' && pathname === '/api/v1/cron/preview') return null
   if (method === 'POST' && /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+\/cancel$/.test(pathname)) return null
   if (method === 'POST' && /^\/api\/v1\/cron\/notifications\/[a-zA-Z0-9_-]+\/read$/.test(pathname)) return null
-  if (method === 'POST' && /^\/api\/v1\/(security\/policies(?:\/reset)?|changes\/(keep-all|keep-many)|codegraph\/(?:index|activate|auto|sync)|lsp\/diagnose)$/.test(pathname)) return null
+  if (method === 'POST' && /^\/api\/v1\/(security\/(?:policies(?:\/reset)?|network-policy\/reset)|changes\/(keep-all|keep-many)|codegraph\/(?:index|activate|auto|sync)|lsp\/diagnose)$/.test(pathname)) return null
   if (method === 'POST' && pathname === '/api/v1/lsp/request') return null
   if (method === 'PUT' && /^\/api\/v1\/(knowledge\/(documents|bases)\/[a-zA-Z0-9_-]+|mcp\/servers\/[a-zA-Z0-9_-]+)$/.test(pathname)) return null
   if (method === 'PUT' && /^\/api\/v1\/memory\/(settings|[a-zA-Z0-9_.:-]+)$/.test(pathname)) return null
   if (method === 'PUT' && /^\/api\/v1\/cron\/[a-zA-Z0-9_-]+$/.test(pathname)) return null
   if (method === 'PATCH' && /^\/api\/v1\/(mcp\/servers|skills)\/[a-zA-Z0-9_-]+$/.test(pathname)) return null
   if (method === 'PATCH' && /^\/api\/v1\/security\/policies\/[0-9]+$/.test(pathname)) return null
-  if (method === 'PUT' && pathname === '/api/v1/security/mode') return null
+  if (method === 'PUT' && /^\/api\/v1\/security\/(mode|network-policy|guardian)$/.test(pathname)) return null
   if (method === 'PUT' && /^\/api\/v1\/security\/policies\/[0-9]+$/.test(pathname)) return null
   if (method === 'DELETE' && /^\/api\/v1\/(knowledge\/(documents|bases)|mcp\/servers|skills)\/[a-zA-Z0-9_-]+$/.test(pathname)) return null
   if (method === 'DELETE' && /^\/api\/v1\/memory\/[a-zA-Z0-9_.:-]+$/.test(pathname)) return null

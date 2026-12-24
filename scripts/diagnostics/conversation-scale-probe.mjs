@@ -4,7 +4,7 @@
  * node scripts/diagnostics/conversation-scale-probe.mjs --app-entry out/main/index.js
  * Optional: --sample <export.json> --source-db <agent.db> --sessions 1000
  * --turns 1000 --scenario sessions|turns|both --output <directory-under-.e2e-tmp/conversation-scale>
- * --snapshot-mode full|tail (full isolates rendering; tail exercises display hydration)
+ * --snapshot-mode full|tail|window (window exercises a shared three-turn snapshot and sparse navigation)
  * --verify-fixture-only validates both HTTP datasets without starting Electron.
  * --cpu-profile records the long transcript cold load from window attachment onward.
  * No production configuration, account rows, tokens or workspace files are copied.
@@ -226,7 +226,11 @@ function fixtureServer(file, scenario, snapshotMode) {
   const authorizedFor = id => own.has(id)
   const server = createServer((request, response) => {
     const started = performance.now(), url = new URL(request.url ?? '/', 'http://127.0.0.1'), endpoint = url.pathname
-    const id = url.searchParams.get('sessionId') ?? '', authorized = own.has(id), turns = authorized ? turnsQuery.all(id) : []
+    const id = url.searchParams.get('sessionId') ?? '', authorized = own.has(id)
+    // The synthetic server must not parse 5,000 turns for unrelated settings,
+    // directory, or workbench requests. Snapshot/history still read the real fixture.
+    const readsTurns = /^\/api\/v1\/(?:chat\/(?:snapshot|status|runs)|conversation\/(?:history|display))$/.test(endpoint)
+    const turns = authorized && readsTurns ? turnsQuery.all(id) : []
     const runs = turns.map(turn => JSON.parse(turn.run)), current = runs.at(-1) ?? null
     response.setHeader('content-type', 'application/json')
     const send = (data, code = 200, http = 200) => {
@@ -253,15 +257,18 @@ function fixtureServer(file, scenario, snapshotMode) {
     }
     const history = () => !authorized ? [] : (snapshotMode === 'tail' ? selectedQuery.all(id, Math.max(0, turns.length - 2), turns.length) : rowsQuery.all(id)).map(row => JSON.parse(row.body))
     const initialDisplay = url.searchParams.get('initialDisplay') === '1' && authorized
-    const initialPage = initialDisplay ? displayPage(id, turns, Math.max(0, turns.length - 10), 10, true) : null
-    const snapshotHistory = initialPage?.messages ?? history()
+    const windowed = snapshotMode === 'window' && url.searchParams.get('displayMode') === 'window'
+    const initialLimit = windowed ? 3 : 10
+    const initialPage = initialDisplay ? displayPage(id, turns, Math.max(0, turns.length - initialLimit), initialLimit, true) : null
+    const snapshotHistory = endpoint === '/api/v1/chat/snapshot' ? initialPage?.messages ?? history() : undefined
     const snapshotRuns = initialPage ? runs.slice(-12) : runs
     const data = endpoint === '/health' ? { status: 'ok' }
       : endpoint === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'scale-fixture' }
       : endpoint === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '隔离压测模型（不可调用）', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 256000 } }]
       : endpoint === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
         history: snapshotHistory, projection: [], run: current, runs: snapshotRuns, subagentRuns: [], todos: [], changes: [], commandJobs: [],
-        ...(initialPage ? { displayHistory: initialPage, executionRecovery: { schemaVersion: 1, runs: snapshotRuns } } : {}) }
+        ...(initialPage ? { displayHistory: windowed ? { ...initialPage, messages: undefined, messagesFromHistory: true,
+          pageTruncated: initialPage.loadedTurnIds.length < Math.min(10, turns.length) } : initialPage, executionRecovery: { schemaVersion: 1, runs: snapshotRuns } } : {}) }
       : endpoint === '/api/v1/chat/status' ? { running: false, finished: true, run: current, lastEventId: null }
       : endpoint === '/api/v1/chat/runs' ? { runs }
       : endpoint === '/api/v1/conversation/history' ? history()
@@ -482,7 +489,7 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
       const current = await scrollGeometry(scroll)
       if (Math.abs(current.height - previous.height) <= 2 && Math.abs(current.viewport - previous.viewport) <= 1 && Math.abs(current.top - previous.top) <= 4) {
-        result.readiness.push({ sessionId: target.id, targetTurns: target.turn_count, signal: 'all turns mounted, preparation cleared, viewport visible, stable across two rAF callbacks', geometry: current })
+        result.readiness.push({ sessionId: target.id, targetTurns: target.turn_count, signal: 'complete catalog, visible mounted window, preparation cleared, stable across two rAF callbacks', geometry: current })
         return
       }
       previous = current
@@ -584,6 +591,40 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
       ...coldScheduling, memory: await memory(app, page) })
     json(path.join(directory, '01-cold-process-open.json'), result.phases.at(-1))
     json(path.join(directory, 'result.json'), result)
+    const longSession = fixture.sessions[0]
+    const turn = index => page.locator(`.work-conversation-turn[data-turn-id="message:${longSession.id}-turn-${index}-message-0"]`)
+    if (scenario === 'turns' && snapshotMode === 'window' && longSession.turn_count > 100) {
+      await measure('conversation-sparse-navigation', async () => {
+        const requests = () => fixture.requests.filter(r => r.endpoint === '/api/v1/conversation/display')
+        const layout = async () => page.locator('.conversation-turn-window').evaluate(list => ({
+          catalog: Number(list.dataset.windowCount), layout: Number(list.dataset.layoutCount),
+          mounted: list.querySelectorAll('.conversation-turn-window__row').length
+        }))
+        await settle(page, 700)
+        const idle = await layout()
+        const idlePages = requests().length
+        if (idle.catalog !== longSession.turn_count || !idle.layout || idle.layout > 16 || idle.mounted > 24 || idlePages > 4)
+          throw new Error('Idle conversation expanded beyond the initial display window')
+        const edge = async (name, index) => {
+          await page.getByRole('button', { name, exact: true }).first().click()
+          const row = turn(index)
+          await row.locator('.work-message--assistant').first().waitFor({ timeout: 10000 })
+          await settle(page, 400)
+          if (!await row.evaluate(node => {
+            const viewport = node.closest('.work-conversation__scroll').getBoundingClientRect(), rect = node.getBoundingClientRect()
+            return rect.bottom > viewport.top && rect.top < viewport.bottom
+          })) throw new Error('Navigation target mounted outside the viewport')
+        }
+        await edge('回到顶部', 0)
+        const first = await layout()
+        await edge('回到底部', longSession.turn_count - 1)
+        const last = await layout(), pages = requests().slice(idlePages)
+        if (pages.length > 10 || !pages.some(r => r.query.anchorMessageId === longSession.id + '-turn-0-message-0') ||
+          [first, last].some(view => view.mounted > 24 || view.catalog !== idle.catalog || view.layout >= idle.catalog))
+          throw new Error('Boundary navigation lost the catalog or scanned intervening history')
+        return { idle, first, last, idlePages, navigationPages: pages.length }
+      })
+    }
     if (scenario === 'sessions') {
       const sidebar = page.locator('.work-sidebar__recent')
       await measure('project-sidebar-open-all', async () => {
@@ -625,10 +666,13 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
       const scroll = page.locator('.work-conversation__scroll')
       await measure('conversation-native-thumb-full-range', () => dragNativeThumb(page, scroll, [1, .5, 0, 1]))
       await measure('conversation-expand-final-process', async () => {
-        const toggle = page.locator('.work-conversation__content .work-conversation-turn').last().getByRole('button', { name: '展开过程', exact: true }).first()
-        await toggle.click()
-        await page.locator('.work-conversation__content .work-conversation-turn').last().getByRole('button', { name: '收起过程', exact: true }).first().waitFor()
+        const finalTurn = turn(longSession.turn_count - 1)
+        const toggle = finalTurn.getByRole('button', { name: /^(展开过程$|展开阶段过程，)/, expanded: false }).first()
+        await toggle.click({ timeout: 10000 })
+        await finalTurn.getByRole('button', { name: /^(收起过程$|收起阶段过程，)/, expanded: true }).first().waitFor({ timeout: 10000 })
+        await finalTurn.locator('[data-process-scroll]').first().waitFor({ state: 'visible', timeout: 10000 })
         await settle(page, 300)
+        if (!await finalTurn.locator('[data-process-scroll]').first().isVisible()) throw new Error('Hydration closed the expanded process')
         return { expanded: true, geometry: await scrollGeometry(scroll) }
       })
       await measure('conversation-expanded-native-thumb-full-range', () => dragNativeThumb(page, scroll, [1, .5, 0, 1]))
@@ -736,7 +780,7 @@ async function main() {
   }
   if (args.has('prepare-only')) return
   const snapshotMode = String(args.get('snapshot-mode') ?? 'full')
-  if (!['full', 'tail'].includes(snapshotMode)) throw new Error('snapshot-mode must be full or tail')
+  if (!['full', 'tail', 'window'].includes(snapshotMode)) throw new Error('snapshot-mode must be full, tail or window')
   const requested = args.get('scenario') ?? 'both', scenarios = requested === 'both' ? ['sessions', 'turns'] : [requested]
   if (scenarios.some(value => !['sessions', 'turns'].includes(value))) throw new Error('scenario must be sessions, turns or both')
   const appEntry = path.resolve(repo, String(args.get('app-entry') ?? 'out/main/index.js'))

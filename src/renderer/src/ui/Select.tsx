@@ -371,6 +371,7 @@ export function Select({
       flush
       fitHeight={picker}
       disabled={disabled}
+      triggerTitle={disabled && title ? title : undefined}
       open={open || (canPreview && preview === 'open')}
       onOpenChange={next => {
         if (previewPanel && !next) {
@@ -385,7 +386,7 @@ export function Select({
           className="select__trigger"
           id={id}
           disabled={disabled}
-          title={canPreview || (hoverPanel && open) ? undefined : title}
+          title={disabled || canPreview || (hoverPanel && open) ? undefined : title}
           onPointerEnter={canPreview ? event => {
             cancelHover()
             if (event.pointerType === 'mouse' && !event.buttons && preview !== 'open') {

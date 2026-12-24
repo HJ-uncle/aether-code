@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest'
-import { mergeRemoteSessionFindMatches } from '../conversation-find'
+import { collectLoadedMessageFindMatches, mergeRemoteSessionFindMatches } from '../conversation-find'
+import { replayMessages } from '../../../core/engine/chat-history'
+import { findMessageIndexForReveal } from '../../sessions/conversation-fork'
 
 test('keeps remote hits for mounted deferred messages until their body is hydrated', () => {
   const matches = mergeRemoteSessionFindMatches(
@@ -37,3 +39,21 @@ test('does not duplicate a remote hit for a message whose body is already search
   expect(matches[0]?.source).toBe('loaded')
 })
 
+
+test('retains the physical hit key and targets the right occurrence after merging assistant rows', () => {
+  const messages = replayMessages([
+    { id: 'user', role: 'user', content: 'question' },
+    { id: 'one', role: 'assistant', content: 'needle' },
+    { id: 'two', role: 'assistant', content: 'needle and needle' }
+  ])
+  const snippets = [{ messageId: 'two', role: 'assistant' as const, text: 'needle', matchRanges: [[0, 6] as [number, number]] }]
+  const hits = [{ sessionId: 'fixture', messageId: 'two', role: 'assistant' as const, snippets }]
+  const [remote] = mergeRemoteSessionFindMatches([], [], hits)
+  const local = collectLoadedMessageFindMatches(messages, 'needle', 'literal', 'smart')
+  if (!local.ok) throw new Error(local.message)
+  const matches = mergeRemoteSessionFindMatches(local.matches, messages, hits)
+  expect(matches).toHaveLength(3)
+  expect(matches[1]).toMatchObject({ key: remote.key, messageId: 'one', occurrenceIndex: 1, source: 'loaded' })
+  expect(findMessageIndexForReveal(messages, { messageId: 'two', role: 'assistant' })).toBe(1)
+  expect(findMessageIndexForReveal(messages, { messageId: 'two', role: 'user' })).toBe(-1)
+})

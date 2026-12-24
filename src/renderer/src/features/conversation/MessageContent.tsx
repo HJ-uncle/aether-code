@@ -1,6 +1,6 @@
 import { getSubagentRuns, subscribeSubagents } from '@renderer/core/engine/subagent-store'
 import { requestSessionSubagent } from '../collaboration/subagent-navigation'
-import { memo, useSyncExternalStore, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type MouseEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { memo, useSyncExternalStore, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type MouseEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { TodoProgress, todoSummary } from './TodoProgress'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import type { FinalResult } from '@shared/final-result'
@@ -162,7 +162,7 @@ export interface MessageContentProps {
   planAtTurnBottom?: boolean
   defaultProcessOpen?: boolean
   /** Hydrate deferred reasoning when a user opens the execution process. */
-  onLoadProcess?: () => void
+  onLoadProcess?: (page?: number) => Promise<boolean>
   showAllContent?: boolean
   finalAnswer?: { text: string } | false
   deliveryResult?: FinalResult
@@ -174,6 +174,49 @@ export interface MessageContentProps {
   usage?: ReactNode
   footer?: ReactNode
   children?: ReactNode
+}
+
+/** Keep one coherent page mounted. A failed request leaves the previous page readable. */
+function ProcessPager({ window: slice, active, load }: {
+  window: NonNullable<ChatMessage['processWindow']>
+  active: boolean
+  load: (page: number) => Promise<boolean>
+}): JSX.Element {
+  const pending = useRef(false)
+  const [reading, setReading] = useState(false)
+  const [failed, setFailed] = useState<number | null>(null)
+  const summary = slice.start === slice.end
+  const page = (slice.total - slice.end) / slice.pageSize
+  const last = Math.ceil(slice.total / slice.pageSize) - 1
+  const read = useCallback(async (target: number) => {
+    if (pending.current) return
+    pending.current = true
+    setReading(true)
+    setFailed(null)
+    try {
+      if (!await load(target)) setFailed(target)
+    } catch {
+      setFailed(target)
+    } finally {
+      pending.current = false
+      setReading(false)
+    }
+  }, [load])
+  useEffect(() => {
+    if (active && summary && failed === null) void read(0)
+  }, [active, summary, failed, read])
+  return <div className="work-message__process-navigation" role="group" aria-label="过程分页" aria-busy={reading}>
+    {failed !== null ? <button type="button" className="btn btn--sm" onClick={() => void read(failed)}>读取失败，重试</button> : null}
+    {summary ? (failed === null ? <small role="status">正在读取步骤…</small> : null) : <>
+      <button type="button" className="work-message__process-jump" aria-label="查看最早步骤" title="查看最早步骤"
+        disabled={reading || page === last} onClick={() => void read(last)}><Icon name="chevron-double-up" size={15} /></button>
+      <button type="button" className="btn btn--sm" disabled={reading || page === last} onClick={() => void read(page + 1)}>更早</button>
+      <small aria-live="polite">{slice.start + 1}–{slice.end} / {slice.total}</small>
+      <button type="button" className="btn btn--sm" disabled={reading || page === 0} onClick={() => void read(page - 1)}>较新</button>
+      <button type="button" className="work-message__process-jump" aria-label="查看最新步骤" title="查看最新步骤"
+        disabled={reading || page === 0} onClick={() => void read(0)}><Icon name="chevron-double-down" size={15} /></button>
+    </>}
+  </div>
 }
 
 /** Message presentation is shared; the owning conversation supplies its actions and approvals. */
@@ -313,7 +356,9 @@ export const MessageContent = memo(function MessageContent({
   const inProcessPlan = plan && taskModeEnabled ? plan : undefined
   const showDirectProcessPanel = hasRecords && (!inProcessPlan || planToolStats.assigned === 0)
   const showFallbackProcessPanel = hasRecords && Boolean(inProcessPlan) && planToolStats.assigned > 0 && (planToolStats.unassigned > 0 || Boolean(revealTool))
-  const hasProcess = hasRecords || Boolean(plan)
+  const processWindow = onLoadProcess ? message.processWindow : undefined
+  const stepCount = processWindow?.total ?? processTools.length
+  const hasProcess = hasRecords || Boolean(plan) || Boolean(processWindow)
   // Live turns show activity inline. The separate transcript keeps its own disclosure.
   const inlineProcess = turnRunning && !showAllContent
   const showProcessToggle = hasProcess && !inlineProcess
@@ -340,14 +385,18 @@ export const MessageContent = memo(function MessageContent({
   )
   // A single settled tool stage already has its own disclosure row; skip the
   // redundant outer “过程” bar and host file summary / jump buttons on it.
-  const singleSection = !showAllContent && !inlineProcess && showDirectProcessPanel && !inProcessPlan
+  const singleSection = !processWindow && !showAllContent && !inlineProcess && showDirectProcessPanel && !inProcessPlan
     && visibleProcessSections.length === 1
     && visibleProcessSections[0].kind === 'section'
     && visibleProcessSections[0].toolCount > 0
     ? visibleProcessSections[0]
     : undefined
+  const panelKey = processWindow ? `${processScope}:${processPhase}:${processWindow.start}` : `${processScope}:${processPhase}`
   const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${hasImageStep ? 'image-process' : plan ? 'plan-process' : processPhase}`)
-  const [singleSectionManual, setSingleSectionOpen] = useCollapseMemory(singleSection ? `work-process-section:${processScope}:${singleSection.key}` : undefined)
+  // Hydrating deferred reasoning can prepend a thinking row. Its key must
+  // not reset the disclosure just opened by the user or its scroll position.
+  const standaloneKey = singleSection?.segments.find(item => item.kind === 'tool' || item.kind === 'tools' || item.kind === 'collaboration')?.key ?? singleSection?.key
+  const [singleSectionManual, setSingleSectionOpen] = useCollapseMemory(standaloneKey ? `work-process-section:${processScope}:${standaloneKey}` : undefined)
   const singleSectionOpen = singleSectionManual ?? false
   const [revealedProcess, setRevealedProcess] = useRevealOpen(followupTarget)
   const processOpen = inlineProcess || revealedProcess || (processMemory ?? defaultProcessOpen ?? false)
@@ -376,7 +425,7 @@ export const MessageContent = memo(function MessageContent({
       collapseAnchor.current = bar.getBoundingClientRect().top
     }
     setRevealedProcess(false)
-    if (!processOpen && message.deferredReasoning?.messageIds.length) onLoadProcess?.()
+    if (!processOpen && !processWindow && message.deferredReasoning?.messageIds.length) void onLoadProcess?.()
     setProcessOpen(!processOpen)
   }
   useLayoutEffect(() => {
@@ -430,6 +479,8 @@ export const MessageContent = memo(function MessageContent({
     return item.kind === 'tool' || item.kind === 'tools' || item.kind === 'collaboration'
   })?.key
   const renderProcess = (segment: Extract<SessionPresentationSegment, { kind: 'process' }>, precomputed?: ReturnType<typeof sessionProcessSections>): ReactNode => {
+    // The page is already an explicitly opened tool group; don't require a second disclosure.
+    if (processWindow) return segment.segments.map(item => renderProcessItem(item))
     const sections = precomputed ?? sessionProcessSections(segment.segments, fileContext.sessionId, fileContext.receiptParentSessionId)
     // New prose ends the previous stage, even before the next tool arrives.
     // Hidden reasoning must not take over the visible stage's disclosure.
@@ -501,16 +552,19 @@ export const MessageContent = memo(function MessageContent({
               aria-label={processOpen ? '收起过程' : '展开过程'}
               onClick={toggleProcess}
             >
-              {turnFileChanges.totalFiles > 0 && !plan && processTools.length > 0 ? (
-                <span className="work-message__process-stat">共 {processTools.length} 步</span>
+              {turnFileChanges.totalFiles > 0 && !plan && stepCount > 0 ? (
+                <span className="work-message__process-stat">共 {stepCount} 步</span>
               ) : <>
                 <span>过程</span>
-                {plan ? <small aria-live="polite">{todoSummary(plan)}</small> : processTools.length ? <small>{processTools.length} 步</small> : null}
+                {plan ? <small aria-live="polite">{todoSummary(plan)}</small> : stepCount ? <small>{stepCount} 步</small> : null}
               </>}
               {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
               <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
             </button> : null}
-            {showProcessToggle && processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label="过程导航">
+            {processWindow && onLoadProcess && processOpen && !showAllContent ? (
+              <ProcessPager key={processScope} window={processWindow} active={active} load={onLoadProcess} />
+            ) : null}
+            {!processWindow && showProcessToggle && processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label="过程导航">
               {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
                 aria-label={direction === 'first' ? '查看最早步骤' : '查看最新步骤'} title={direction === 'first' ? '查看最早步骤' : '查看最新步骤'}
                 onClick={() => {
@@ -527,9 +581,9 @@ export const MessageContent = memo(function MessageContent({
               singleSection ? (
                 <div className="work-message__process work-message__process--standalone">
                   <ProcessSection
-                    key={singleSection.key}
+                    key={standaloneKey}
                     section={singleSection}
-                    memoryKey={`${processScope}:${singleSection.key}`}
+                    memoryKey={`${processScope}:${standaloneKey}`}
                     running={turnRunning}
                     isLatest={true}
                     stage={stage}
@@ -552,7 +606,7 @@ export const MessageContent = memo(function MessageContent({
                   style={revealedProcess ? { gridTemplateRows: '1fr', transition: 'none' } : undefined}>
                   <div className="work-process-stack">
                     {showDirectProcessPanel ? (
-                      <ProcessPanel running={turnRunning} memoryKey={`${processScope}:${processPhase}`}>
+                      <ProcessPanel running={turnRunning} memoryKey={panelKey}>
                         {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
                       </ProcessPanel>
                     ) : showFallbackProcessPanel ? (
@@ -562,7 +616,7 @@ export const MessageContent = memo(function MessageContent({
                           <span>其他执行记录</span>
                           {planToolStats.unassigned ? <small>{planToolStats.unassigned} 步</small> : null}
                         </summary>
-                        <ProcessPanel running={turnRunning} memoryKey={`${processScope}:${processPhase}`}>
+                        <ProcessPanel running={turnRunning} memoryKey={panelKey}>
                           {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
                         </ProcessPanel>
                       </details>

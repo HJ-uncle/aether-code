@@ -240,8 +240,7 @@ function ComposerView({
     setQuotedSnippets(quotedSnippetsByScope.get(historyScopeKey) ?? [])
   }, [historyScopeKey])
   useEffect(() => {
-    if (!insertQuoteRef) return
-    insertQuoteRef.current = (selectedText: string): void => {
+    const appendQuote = (selectedText: string): void => {
       const text = selectedText.trim()
       if (!text || controller.workspaceSelectionBusy) return
       setScopedQuotes((prev) => {
@@ -251,8 +250,15 @@ function ComposerView({
       })
       inputRef.current?.focus({ collapseToEnd: true })
     }
+    if (insertQuoteRef) insertQuoteRef.current = appendQuote
+    const onExternalQuote = (event: Event): void => {
+      const detail = (event as CustomEvent<{ text?: unknown }>).detail
+      if (typeof detail?.text === 'string') appendQuote(detail.text)
+    }
+    window.addEventListener('aether:composer-insert-quote', onExternalQuote)
     return () => {
-      insertQuoteRef.current = null
+      if (insertQuoteRef) insertQuoteRef.current = null
+      window.removeEventListener('aether:composer-insert-quote', onExternalQuote)
     }
   }, [insertQuoteRef, controller.workspaceSelectionBusy, setScopedQuotes])
   const references = useSessionReferenceNavigation()
@@ -849,7 +855,7 @@ function ComposerView({
       flushSessionDrafts(controller.draftSource)
     })
   }
-  const currentFollowupHint = !hasPrompt && !referencedAttachments.length ? (uploadSendBlockHint || '输入文字后，按 Enter 或发送按钮补充当前任务。')
+  const currentFollowupHint = !hasPrompt && !referencedAttachments.length ? (uploadSendBlockHint || '输入文字后，按 Enter 或发送按钮补充当前任务；切到「排到下一轮」可更换模型。')
     : controller.pendingInitialStart ? '首条消息正在发送，可继续编辑；发送后再补充。'
     : controller.stopping ? '正在停止当前任务，请稍候。'
     : rootFollowup.busy ? '正在发送补充，请稍候。'
@@ -1570,6 +1576,7 @@ function ComposerView({
                   controller.loading ||
                   (!queueIntent && ['running', 'waiting'].includes(controller.activeTask?.status ?? ''))
                 }
+                disabledReason={immediateIntent ? '立即补充沿用当前模型；切到「排到下一轮」可更换模型' : undefined}
                 onManage={() => openAppSettings('models')}
               />
               {taskActive && !runningImage && imageEditBase === undefined ?

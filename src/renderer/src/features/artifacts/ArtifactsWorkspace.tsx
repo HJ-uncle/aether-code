@@ -30,7 +30,7 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
   const localPositions = useRef(new Map<string, number>()).current
   const positions = localPositions
   const catalog = useMemo(() => sessionFinalResultCatalog(messages, sessionId), [messages, sessionId])
-  const canvas = useSessionCanvas()
+  const canvas = useSessionCanvas(active)
   const publicationVersion = canvas?.sessionId === sessionId ? canvas.version : 0
   const archivedMediaResults = useMemo(() => {
     const results = new Map<string, (typeof catalog.results)[number]>()

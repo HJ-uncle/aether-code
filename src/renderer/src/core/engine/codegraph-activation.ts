@@ -1,43 +1,53 @@
 import { useEffect } from 'react'
 import { request } from './client'
 import { getEngineSource, getExpectedEngine, isEngineReady } from './source'
+import { isSharedGitWorkspace, normalizeGitWorkspaceKey } from '../git/work-repository-selection'
 
 let owner: string | undefined
 let tail = Promise.resolve()
-let current: { source: number; path: string; sessionId: string; refresh: () => void } | undefined
+let current: { source: number; path: string; pathKey: string; sessionId: string; refresh: () => void } | undefined
 let leasedSource: number | undefined
 
-export async function reactivateProject(source: number, path: string, sessionId: string): Promise<void> {
-  if (current?.source !== source || current.path !== path || current.sessionId !== sessionId) return
+function codegraphPathKey(path: string): string {
+  return isSharedGitWorkspace(path) ? normalizeGitWorkspaceKey(path) : path.trim()
+}
+
+export async function reactivateProject(source: number, path: string, sessionId?: string): Promise<void> {
+  if (!current || current.source !== source || current.pathKey !== codegraphPathKey(path)) return
+  if (sessionId?.trim()) current.sessionId = sessionId
   current.refresh()
   await tail
 }
 
 // UI status watchers disappear when a popover closes. Keep a bounded fallback
-// only for explicitly started jobs, using the initiating session's scope.
-const jobs = new Map<string, ReturnType<typeof setTimeout>>()
+// only for explicitly started jobs, shared per project path.
+const jobs = new Map<string, { timer: ReturnType<typeof setTimeout>; sessionId?: string }>()
 export function observeIndex(source: number, path: string | null | undefined, sessionId: string | undefined, indexing: boolean): void {
   if (source !== getEngineSource()) return
-  const key = JSON.stringify([source, path || '', sessionId])
-  clearTimeout(jobs.get(key))
+  const normalized = path?.trim() ? codegraphPathKey(path) : ''
+  const key = JSON.stringify([source, normalized || sessionId || ''])
+  const existing = jobs.get(key)
+  if (existing) clearTimeout(existing.timer)
   jobs.delete(key)
   const done = (): void => {
     if (current?.source === source) current.refresh()
   }
   if (!indexing) return done()
+  const entry = { timer: undefined as unknown as ReturnType<typeof setTimeout>, sessionId: sessionId ?? existing?.sessionId }
   const expectedEngine = getExpectedEngine()
   let attempts = 0
   function schedule(): void {
     const timer = setTimeout(async () => {
       if (source !== getEngineSource()) { jobs.delete(key); return }
       const result = await request<{ indexing: boolean }>({ method: 'GET', path: '/codegraph/status',
-        expectedEngine, query: { path: path || undefined, sessionId } }).catch(() => null)
-      if (jobs.get(key) !== timer) return
+        expectedEngine, query: { path: path || undefined, sessionId: entry.sessionId } }).catch(() => null)
+      if (jobs.get(key)?.timer !== timer) return
       jobs.delete(key)
       if (result?.ok && !result.data?.indexing) done()
       else if (++attempts < 60 && (result?.ok || attempts < 3)) schedule()
     }, 5000)
-    jobs.set(key, timer)
+    entry.timer = timer
+    jobs.set(key, entry)
   }
   schedule()
 }
@@ -46,11 +56,12 @@ export function activateProject(source: number, path: string, sessionId?: string
   if (!sessionId?.trim() || !path.trim()) return () => {}
   const expectedEngine = getExpectedEngine()
   const windowOwner = owner ??= crypto.randomUUID()
+  const pathKey = codegraphPathKey(path)
   let timer: ReturnType<typeof setTimeout> | undefined
   let revision = 0
   let failures = 0
   let unsupported = false
-  const target = { source, path, sessionId, refresh: enqueue }
+  const target = { source, path, pathKey, sessionId, refresh: enqueue }
   current = target
   async function release(): Promise<void> {
     if (leasedSource !== source) return
@@ -66,7 +77,7 @@ export function activateProject(source: number, path: string, sessionId?: string
       if (!live()) return
       leasedSource = source
       const result = await request<{ leaseRequired?: boolean }>({ method: 'POST', path: '/codegraph/activate', expectedEngine,
-        body: { owner: windowOwner, path, sessionId } }).catch(() => null)
+        body: { owner: windowOwner, path: target.path, sessionId: target.sessionId } }).catch(() => null)
       if (!live()) return
       if (result?.ok) {
         failures = 0
@@ -95,7 +106,20 @@ export function activateProject(source: number, path: string, sessionId?: string
 }
 
 export function useCodeGraphActivation(source: number, path: string | null | undefined, sessionId?: string): void {
+  const pathKey = path?.trim() ? codegraphPathKey(path) : ''
+  const hasSession = Boolean(sessionId?.trim())
   useEffect(() => {
-    return path && source === getEngineSource() ? activateProject(source, path, sessionId) : undefined
-  }, [source, path, sessionId])
+    if (!pathKey || !path || !hasSession || source !== getEngineSource()) return undefined
+    if (current?.source === source && current.pathKey === pathKey && sessionId?.trim()) {
+      current.sessionId = sessionId
+      return undefined
+    }
+    return activateProject(source, path, sessionId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, pathKey, hasSession])
+  useEffect(() => {
+    if (pathKey && sessionId?.trim() && current?.source === source && current.pathKey === pathKey) {
+      current.sessionId = sessionId
+    }
+  }, [source, pathKey, sessionId])
 }

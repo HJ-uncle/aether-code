@@ -2,6 +2,7 @@ import { useEffect, type JSX, type RefObject } from 'react'
 import { Icon } from '@renderer/ui/icons'
 
 export const DOCUMENT_SEARCH_LIMIT = 2000
+export const DOCUMENT_SEARCH_YIELD_BUDGET_MS = 100
 
 export interface DocumentPageMatch {
   /** 0-based page/section index */
@@ -15,24 +16,135 @@ export interface DocumentSearchResult {
   truncated: boolean
 }
 
+export interface DocumentChunkedSearchOptions {
+  limit?: number
+  yieldBudgetMs?: number
+  signal?: AbortSignal
+  onProgress?: (partial: DocumentSearchResult) => void
+}
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+}
+
+function yieldToMainThread(): Promise<void> {
+  return new Promise<void>(resolve => setTimeout(resolve, 0))
+}
+
+/**
+ * Finds matches within a single page text using an already-lowercased needle.
+ * Returns `truncated: true` if `remainingLimit` was reached before scanning the whole page.
+ */
+export function searchSinglePageText(
+  pageText: string,
+  page: number,
+  lowerNeedle: string,
+  remainingLimit: number
+): DocumentSearchResult {
+  if (!lowerNeedle) {
+    return { matches: [], truncated: false }
+  }
+  const limit = Math.max(0, remainingLimit)
+  const matches: DocumentPageMatch[] = []
+  const haystack = pageText.toLowerCase()
+  let offset = 0
+  let indexInPage = 0
+  while (offset <= haystack.length - lowerNeedle.length) {
+    const found = haystack.indexOf(lowerNeedle, offset)
+    if (found < 0) break
+    if (matches.length >= limit) return { matches, truncated: true }
+    matches.push({ page, indexInPage })
+    indexInPage++
+    offset = found + lowerNeedle.length
+  }
+  return { matches, truncated: false }
+}
+
 export function searchPageTexts(pageTexts: string[], query: string, limit = DOCUMENT_SEARCH_LIMIT): DocumentSearchResult {
   const needle = query.trim().toLowerCase()
   if (!needle) return { matches: [], truncated: false }
   const matches: DocumentPageMatch[] = []
   for (let page = 0; page < pageTexts.length; page++) {
-    const haystack = pageTexts[page].toLowerCase()
-    let offset = 0
-    let indexInPage = 0
-    while (offset <= haystack.length - needle.length) {
-      const found = haystack.indexOf(needle, offset)
-      if (found < 0) break
-      if (matches.length >= limit) return { matches, truncated: true }
-      matches.push({ page, indexInPage })
-      indexInPage++
-      offset = found + needle.length
-    }
+    const pageResult = searchSinglePageText(pageTexts[page], page, needle, limit - matches.length)
+    for (const match of pageResult.matches) matches.push(match)
+    if (pageResult.truncated) return { matches, truncated: true }
   }
   return { matches, truncated: false }
+}
+
+/**
+ * Asynchronous 100ms-yield chunked document search so large PDF/DOCX/PPTX previews
+ * stay responsive while typing and can abort stale queries immediately.
+ */
+export async function searchPageTextsChunked(
+  pageTexts: readonly string[],
+  query: string,
+  options: DocumentChunkedSearchOptions = {}
+): Promise<DocumentSearchResult> {
+  const needle = query.trim().toLowerCase()
+  if (!needle || options.signal?.aborted) return { matches: [], truncated: false }
+
+  const limit = options.limit ?? DOCUMENT_SEARCH_LIMIT
+  const yieldBudgetMs = Math.max(1, options.yieldBudgetMs ?? DOCUMENT_SEARCH_YIELD_BUDGET_MS)
+  const matches: DocumentPageMatch[] = []
+  let sliceStart = nowMs()
+  let reportedCount = 0
+
+  for (let page = 0; page < pageTexts.length; page++) {
+    if (options.signal?.aborted) return { matches: [], truncated: false }
+    const pageResult = searchSinglePageText(pageTexts[page], page, needle, limit - matches.length)
+    for (const match of pageResult.matches) matches.push(match)
+    if (pageResult.truncated) {
+      const finalResult: DocumentSearchResult = { matches: [...matches], truncated: true }
+      options.onProgress?.(finalResult)
+      return finalResult
+    }
+    if (page + 1 < pageTexts.length && nowMs() - sliceStart >= yieldBudgetMs) {
+      if (matches.length !== reportedCount) {
+        reportedCount = matches.length
+        options.onProgress?.({ matches: [...matches], truncated: false })
+      }
+      await yieldToMainThread()
+      if (options.signal?.aborted) return { matches: [], truncated: false }
+      sliceStart = nowMs()
+    }
+  }
+
+  return { matches, truncated: false }
+}
+
+/**
+ * Lazily extracts plain text from sanitized HTML pages with 100ms-yield slicing
+ * and per-page caching, avoiding synchronous DOMParser stalls on large Office files.
+ */
+export async function extractHtmlPlainTextsChunked(
+  pages: readonly string[],
+  cache: Map<string, string>,
+  options: { yieldBudgetMs?: number; signal?: AbortSignal } = {}
+): Promise<string[]> {
+  const yieldBudgetMs = Math.max(1, options.yieldBudgetMs ?? DOCUMENT_SEARCH_YIELD_BUDGET_MS)
+  const texts = new Array<string>(pages.length)
+  let sliceStart = nowMs()
+
+  for (let index = 0; index < pages.length; index++) {
+    if (options.signal?.aborted) return []
+    const html = pages[index]
+    let plain = cache.get(html)
+    if (plain === undefined) {
+      plain = extractHtmlPlainText(html)
+      cache.set(html, plain)
+    }
+    texts[index] = plain
+    if (index + 1 < pages.length && nowMs() - sliceStart >= yieldBudgetMs) {
+      await yieldToMainThread()
+      if (options.signal?.aborted) return []
+      sliceStart = nowMs()
+    }
+  }
+
+  return texts
 }
 
 export function extractHtmlPlainText(html: string): string {

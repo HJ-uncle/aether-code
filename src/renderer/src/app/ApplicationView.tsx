@@ -25,6 +25,8 @@ import { ImageConversationProvider } from '../features/conversation/shared/image
 import { ToolImageGalleryProvider } from '../features/conversation/shared/ToolImageGalleryProvider'
 import { TaskActions } from '../features/sessions/TaskActions'
 import { SidebarHistory } from '../features/sessions/SidebarHistory'
+import { SessionPortabilityHost } from '../features/sessions/SessionPortabilityHost'
+import { PeerMeshDrawer } from '../features/mesh/PeerMeshDrawer'
 import { type SessionFileRevealRequest } from '../features/workspace/WorkspacePanel'
 import { sessionFinalResultCatalog } from '../features/artifacts/final-results'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
@@ -702,6 +704,7 @@ export function ApplicationView({ renderSettings }: {
   // its running work visible in the global activity tray even before it is
   // promoted into a project task.
   usePublishServiceTrayContext({ source: browserSource, sessionId: task?.id ?? controller.securitySessionId,
+    workspacePath: task?.workspacePath ?? controller.workspacePath ?? null,
     jobs: controller.commandJobs, tools: activityTools,
     onOpenTerminal: task ? openRunningTerminal : undefined,
     onOpenSubagents: task ? openSubagents : undefined,
@@ -1564,6 +1567,8 @@ export function ApplicationView({ renderSettings }: {
     </ToolImageGalleryProvider></ImageConversationProvider>
     {renderSettings(controller)}
     {menuDialogsHost}
+    <SessionPortabilityHost onOpenSession={openTask} />
+    <PeerMeshDrawer onOpenSession={openTask} />
     <UnsavedPreviewDialog />
     {workspaceDialog?.scope === workspaceOpenScope && controller.ready && <WorkspacePathDialog
       key={workspaceDialog.id} action="打开新工作区" history={controller.workspaceHistory}

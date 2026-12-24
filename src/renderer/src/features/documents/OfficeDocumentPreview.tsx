@@ -8,7 +8,7 @@ import { PreviewMessage, PreviewToolbar, PreviewZoom, usePreviewWidth } from './
 import { readPptxNotesForPreview, type PptxNotesPreview } from './pptx-notes'
 import { bridgeFrameSelection } from './document-selection'
 import { officeVisiblePage } from './office-visible-page'
-import { clearContainerHighlights, DocumentSearchBar, DocumentSearchTrigger, ensureIframeSearchStyle, extractHtmlPlainText, highlightContainerMatches, searchPageTexts, useDocumentSearchShortcut } from './document-search'
+import { clearContainerHighlights, DocumentSearchBar, DocumentSearchTrigger, ensureIframeSearchStyle, extractHtmlPlainTextsChunked, highlightContainerMatches, searchPageTextsChunked, useDocumentSearchShortcut, type DocumentPageMatch } from './document-search'
 
 const PAGE_GAP = 16
 const RECENT_PAGES = 3
@@ -94,8 +94,10 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
   const [notesOpen, setNotesOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [searchResult, setSearchResult] = useState<{ matches: DocumentPageMatch[]; truncated: boolean; searching: boolean }>({ matches: [], truncated: false, searching: false })
   const [activeMatchIndex, setActiveMatchIndex] = useState(0)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const pageTextCache = useRef<Map<string, string>>(new Map())
   const [visiblePage, setVisiblePage] = useState(1)
   const [pageHeights, setPageHeights] = useState<Record<number, number>>({})
   const [pageRetention, setPageRetention] = useState({ near: [0, 1], recent: [] as number[] })
@@ -103,6 +105,7 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
   if (source.data !== data || source.cacheKey !== cacheKey) {
     setPageHeights({})
     setPageRetention({ near: [0, 1], recent: [] })
+    pageTextCache.current.clear()
     setSource({ data, cacheKey }); setState(cachedPreview ?? {}); setVisiblePage(1); setNotesOpen(false)
   }
   const body = useRef<HTMLDivElement>(null), stableWidth = usePreviewWidth(body, active && Boolean(state.pages), 160)
@@ -169,8 +172,6 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
   }, [data, kind, cacheKey, cachedPreview])
   const scale = zoom || Math.min(1, Math.max(0.2, (stableWidth - 24) / (kind === 'pptx' ? 960 : 840)))
   const pages = state.pages ?? []
-  const pageTexts = useMemo(() => pages.map(extractHtmlPlainText), [pages])
-  const searchResult = useMemo(() => (searchOpen && searchQuery.trim() ? searchPageTexts(pageTexts, searchQuery) : { matches: [], truncated: false }), [searchOpen, searchQuery, pageTexts])
   const safeActiveMatchIndex = searchResult.matches.length ? Math.min(activeMatchIndex, searchResult.matches.length - 1) : 0
   const activeMatch = searchOpen ? searchResult.matches[safeActiveMatchIndex] : undefined
   const scrollToPage = useCallback((pageIndex: number) => {
@@ -183,10 +184,41 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
   }, [])
   useDocumentSearchShortcut(active, pages.length > 0, body, openSearch)
   useEffect(() => {
-    if (!searchOpen || !searchQuery.trim() || !searchResult.matches.length) return
+    if (!searchOpen || !searchQuery.trim() || !pages.length) {
+      setSearchResult({ matches: [], truncated: false, searching: false })
+      setActiveMatchIndex(0)
+      return
+    }
+    const controller = new AbortController()
+    setSearchResult({ matches: [], truncated: false, searching: true })
     setActiveMatchIndex(0)
-    scrollToPage(searchResult.matches[0].page)
-  }, [searchOpen, searchQuery, searchResult.matches, scrollToPage])
+    const timer = setTimeout(() => {
+      void (async () => {
+        const texts = await extractHtmlPlainTextsChunked(pages, pageTextCache.current, { signal: controller.signal })
+        if (controller.signal.aborted) return
+        let scrolledFirst = false
+        const finalResult = await searchPageTextsChunked(texts, searchQuery, {
+          signal: controller.signal,
+          onProgress: (partial) => {
+            if (controller.signal.aborted) return
+            setSearchResult({ ...partial, searching: true })
+            if (!scrolledFirst && partial.matches.length > 0) {
+              scrolledFirst = true
+              scrollToPage(partial.matches[0].page)
+            }
+          }
+        })
+        if (controller.signal.aborted) return
+        setSearchResult({ ...finalResult, searching: false })
+        if (!scrolledFirst && finalResult.matches.length > 0) {
+          scrollToPage(finalResult.matches[0].page)
+        }
+      })().catch(() => {
+        if (!controller.signal.aborted) setSearchResult({ matches: [], truncated: false, searching: false })
+      })
+    }, 100)
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [pages, searchOpen, searchQuery, scrollToPage])
   const stepSearch = (delta: number): void => {
     const total = searchResult.matches.length
     if (!total) return
@@ -255,7 +287,7 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
     {searchOpen ? <DocumentSearchBar inputRef={searchInputRef} query={searchQuery}
       placeholder={kind === 'pptx' ? '搜索演示文稿内容…' : '搜索 Word 文档内容…'}
       ariaLabel={kind === 'pptx' ? '演示文稿搜索' : 'Word 文档搜索'}
-      searching={false} matchCount={searchResult.matches.length} activeIndex={safeActiveMatchIndex} truncated={searchResult.truncated}
+      searching={searchResult.searching} matchCount={searchResult.matches.length} activeIndex={safeActiveMatchIndex} truncated={searchResult.truncated}
       onChange={setSearchQuery} onStep={stepSearch} onClose={() => setSearchOpen(false)} /> : null}
     <div className="document-preview__body document-preview__body--continuous" ref={body}
       data-document-pages={kind === 'pptx' ? pages.length : undefined} data-document-sections={kind === 'docx' ? pages.length : undefined}>

@@ -4,19 +4,87 @@ import { join } from 'node:path'
 import type { CanvasBoardReadResult } from '../shared/ipc'
 
 export type { CanvasBoardReadResult } from '../shared/ipc'
+
+const MAX_CANVAS_BOARD_CHARS = 128 * 1024 * 1024
+
+export class CanvasBoardValidationError extends Error {
+  readonly code = 'CANVAS_VALIDATION_ERROR'
+  constructor(message: string) {
+    super(message)
+    this.name = 'CanvasBoardValidationError'
+  }
+}
+
+export function isCanvasBoardValidationError(error: unknown): boolean {
+  return (
+    error instanceof CanvasBoardValidationError ||
+    Boolean(error && typeof error === 'object' && (error as { code?: unknown }).code === 'CANVAS_VALIDATION_ERROR')
+  )
+}
+
+export function canvasBoardFilePath(directory: string, key: string): string {
+  return join(directory, `${createHash('sha256').update(key).digest('hex')}.json`)
+}
+
+export function validateAndSerializeCanvasBoard(payload: Record<string, unknown> | string): string {
+  try {
+    if (typeof payload === 'string' && payload.length > MAX_CANVAS_BOARD_CHARS) {
+      throw new CanvasBoardValidationError('画布内容过大')
+    }
+    const value: unknown = typeof payload === 'string' ? JSON.parse(payload) : payload
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new CanvasBoardValidationError('画布格式无效')
+    }
+    const board = value as Record<string, unknown>
+    if (board.v !== 1 || !Array.isArray(board.nodes)) {
+      throw new CanvasBoardValidationError('画布格式无效')
+    }
+    const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload)
+    if (serialized.length > MAX_CANVAS_BOARD_CHARS) {
+      throw new CanvasBoardValidationError('画布内容过大')
+    }
+    return serialized
+  } catch (cause) {
+    if (cause instanceof CanvasBoardValidationError) throw cause
+    throw new CanvasBoardValidationError(cause instanceof Error ? cause.message : '画布格式无效')
+  }
+}
+
+export async function writeCanvasBoardAtomically(directory: string, key: string, serialized: string): Promise<void> {
+  await mkdir(directory, { recursive: true })
+  const file = canvasBoardFilePath(directory, key)
+  const temporary = `${file}.${process.pid}.tmp`
+  try {
+    await writeFile(temporary, serialized, 'utf8')
+    await rename(temporary, file)
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {})
+    console.error('[canvas-board] 保存失败', { key, error: String(error) })
+    throw new Error('本机未能保存画布。请保留当前窗口，释放存储空间后重试。')
+  }
+}
+
+export interface CanvasBoardStoreOptions {
+  /** Optional off-main-thread validator + atomic writer (e.g. Electron utilityProcess). */
+  offloadWrite?: (directory: string, key: string, payload: string) => Promise<void> | null
+}
+
 /** Accept the bridge's text snapshot without deep-cloning it across IPC.
- * Validation still happens here, but valid text is written without a second stringify. */
+ * Validation still happens off-main when the utility process is available,
+ * and valid text is written without a second stringify. */
 export class CanvasBoardStore {
   private readonly tails = new Map<string, Promise<void>>()
   private readonly removed = new Set<string>()
   private readonly directory: string
+  private readonly offloadWrite?: CanvasBoardStoreOptions['offloadWrite']
 
-  constructor(directory: string) {
+  constructor(directory: string, options: CanvasBoardStoreOptions = {}) {
     this.directory = directory
+    this.offloadWrite = options.offloadWrite
   }
 
   private file(key: string): string {
-    return join(this.directory, `${createHash('sha256').update(key).digest('hex')}.json`)
+    return canvasBoardFilePath(this.directory, key)
   }
 
   private enqueue<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -61,31 +129,36 @@ export class CanvasBoardStore {
     // A write arriving after remove is a new board generation. Queued writes
     // from before remove still run first, so they cannot resurrect deleted data.
     this.removed.delete(key)
+    if (typeof payload === 'string' && this.offloadWrite) {
+      if (payload.length > MAX_CANVAS_BOARD_CHARS) {
+        return Promise.reject(new CanvasBoardValidationError('画布内容过大'))
+      }
+      const offload = this.offloadWrite
+      return this.enqueue(key, async () => {
+        const offloaded = offload(this.directory, key, payload)
+        if (offloaded) {
+          try {
+            await offloaded
+            return
+          } catch (error) {
+            if (isCanvasBoardValidationError(error)) throw error
+            // Utility crashed or timed out; fall back to local validation + atomic write.
+          }
+        }
+        const serialized = validateAndSerializeCanvasBoard(payload)
+        await this.writeNow(key, serialized)
+      })
+    }
     let serialized: string
     try {
-      if (typeof payload === 'string' && payload.length > 128 * 1024 * 1024) throw new Error('画布内容过大')
-      const value: unknown = typeof payload === 'string' ? JSON.parse(payload) : payload
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('画布格式无效')
-      const board = value as Record<string, unknown>
-      if (board.v !== 1 || !Array.isArray(board.nodes)) throw new Error('画布格式无效')
-      serialized = typeof payload === 'string' ? payload : JSON.stringify(payload)
-      if (serialized.length > 128 * 1024 * 1024) throw new Error('画布内容过大')
+      serialized = validateAndSerializeCanvasBoard(payload)
     } catch (cause) {
-      return Promise.reject(cause instanceof Error ? cause : new Error('画布格式无效'))
+      return Promise.reject(cause instanceof Error ? cause : new CanvasBoardValidationError('画布格式无效'))
     }
     return this.enqueue(key, () => this.writeNow(key, serialized))
   }
   private async writeNow(key: string, serialized: string): Promise<void> {
-    await mkdir(this.directory, { recursive: true })
-    const file = this.file(key), temporary = `${file}.${process.pid}.tmp`
-    try {
-      await writeFile(temporary, serialized, 'utf8')
-      await rename(temporary, file)
-    } catch (error) {
-      await rm(temporary, { force: true }).catch(() => {})
-      console.error('[canvas-board] 保存失败', { key, error: String(error) })
-      throw new Error('本机未能保存画布。请保留当前窗口，释放存储空间后重试。')
-    }
+    await writeCanvasBoardAtomically(this.directory, key, serialized)
   }
 
   remove(key: string): Promise<void> {

@@ -45,14 +45,17 @@ export function useConversationHistoryPrefetch({
   loadedSetRef.current = new Set(loadedTurnIds)
   const loadRef = useRef(loadDisplayTurn)
   loadRef.current = loadDisplayTurn
-  const lastRangeRef = useRef<PrefetchViewportRange | null>(null)
   const taskIdRef = useRef(taskId)
-  taskIdRef.current = taskId
-
-  useEffect(() => {
+  const sequence = useRef(0)
+  // The child can request the first page from a layout effect, before the
+  // parent's passive effects run. Never clear that new in-flight request.
+  if (taskIdRef.current !== taskId) {
+    taskIdRef.current = taskId
     inFlightRef.current.clear()
     attemptRef.current.clear()
-    lastRangeRef.current = null
+  }
+
+  useEffect(() => {
     setFailedTurnIds(previous => (previous.size ? new Set() : previous))
     setRetryingTurnId(null)
   }, [taskId])
@@ -73,7 +76,7 @@ export function useConversationHistoryPrefetch({
   const requestBackground = useCallback((userMessageId: string): void => {
     if (!userMessageId || loadedSetRef.current.has(userMessageId) || inFlightRef.current.has(userMessageId)) return
     const ownerTaskId = taskIdRef.current
-    const token = (attemptRef.current.get(userMessageId) ?? 0) + 1
+    const token = ++sequence.current
     attemptRef.current.set(userMessageId, token)
     inFlightRef.current.add(userMessageId)
     const finish = (ok: boolean): void => {
@@ -96,7 +99,7 @@ export function useConversationHistoryPrefetch({
     void loadRef.current(userMessageId, true).then(finish, () => finish(false))
   }, [])
 
-  const scheduleFromRange = useCallback((range: PrefetchViewportRange): void => {
+  const handleViewportRange = useCallback((range: PrefetchViewportRange): void => {
     if (!active) return
     const nextId = pickNextPrefetchTurnId(
       catalogRef.current,
@@ -108,18 +111,6 @@ export function useConversationHistoryPrefetch({
     if (nextId) requestBackground(nextId)
   }, [active, requestBackground])
 
-  const handleViewportRange = useCallback((range: PrefetchViewportRange): void => {
-    lastRangeRef.current = range
-    scheduleFromRange(range)
-  }, [scheduleFromRange])
-
-  // Re-evaluate the active viewport after each page lands so multi-page gaps
-  // continue filling seamlessly without polling timers.
-  useEffect(() => {
-    if (!active || !lastRangeRef.current) return
-    scheduleFromRange(lastRangeRef.current)
-  }, [active, catalog, loadedTurnIds, scheduleFromRange])
-
   const ensureTurn = useCallback((userMessageId: string): void => {
     requestBackground(userMessageId)
   }, [requestBackground])
@@ -127,7 +118,7 @@ export function useConversationHistoryPrefetch({
   const retryTurn = useCallback(async (userMessageId: string): Promise<boolean> => {
     if (!userMessageId) return false
     const ownerTaskId = taskIdRef.current
-    const token = (attemptRef.current.get(userMessageId) ?? 0) + 1
+    const token = ++sequence.current
     attemptRef.current.set(userMessageId, token)
     inFlightRef.current.add(userMessageId)
     setFailedTurnIds(previous => {

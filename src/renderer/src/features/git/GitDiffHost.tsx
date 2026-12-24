@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useSyncExternalStore, type JSX } from 'react'
 import { getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { retainSessionGitStore } from '@renderer/core/git/session-git-store'
+import { isSharedGitWorkspace, normalizeGitWorkspaceKey } from '@renderer/core/git/work-repository-selection'
 import { useSessionState } from '../sessions/state'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -15,8 +16,20 @@ export function GitDiffHost(): JSX.Element | null {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const state = useSessionState(getEngineStorageKey())
   const sessionId = state.activeTaskId ?? state.homeSessionId
-  const current = request?.source === source && request.sessionId === sessionId
-  useEffect(() => request && current ? retainSessionGitStore(request.store) : undefined, [request, current])
+  const workspacePath = state.activeTaskId
+    ? state.tasks.find(task => task.id === state.activeTaskId)?.workspacePath
+    : state.homeWorkspacePath
+  const sameProject = Boolean(
+    request &&
+    workspacePath &&
+    isSharedGitWorkspace(workspacePath) &&
+    isSharedGitWorkspace(request.target.root) &&
+    normalizeGitWorkspaceKey(workspacePath) === normalizeGitWorkspaceKey(request.target.root)
+  )
+  const current = Boolean(
+    request && request.source === source && (request.sessionId === sessionId || sameProject)
+  )
+  useEffect(() => request && current ? retainSessionGitStore(request.store, request.sessionId) : undefined, [request, current])
   useEffect(() => { if (request && !current) closeGitDiff(request.id) }, [request, current])
   if (!request || !current) return null
   const close = (): void => closeGitDiff(request.id)

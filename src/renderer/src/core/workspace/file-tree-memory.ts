@@ -2,7 +2,12 @@ import type { FsEntry } from '@shared/ipc'
 
 export const FILE_TREE_MEMORY_KEY = 'aether.fileTreeMemory.v1'
 
-export interface FileTreeScope { key: string; root: string }
+export interface FileTreeScope {
+  key: string
+  root: string
+  legacyKey?: string
+  legacyMatcher?: (key: string) => boolean
+}
 export interface FileTreeMemory {
   expanded: string[]
   selection: string[]
@@ -36,10 +41,40 @@ export function isFileTreePathWithin(root: string, candidate: string): boolean {
   return path === base || (base === '/' ? path.startsWith('/') && !path.startsWith('//') : path.startsWith(`${base}/`))
 }
 
-/** Runtime generations expire on reconnect. Preferences belong to the stable
- * engine/account, session and actual root, independently of the Code selection. */
+function isAbsoluteTreePath(root: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(root.trim())
+}
+
+function matchesLegacyWorkTreeKey(key: string, source: string, rootKey: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(key)
+    return (
+      Array.isArray(parsed) &&
+      parsed.length === 4 &&
+      parsed[0] === 'work' &&
+      parsed[1] === source &&
+      typeof parsed[2] === 'string' &&
+      parsed[3] === rootKey
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Runtime generations expire on reconnect. Work preferences share by normalized
+ * root (with legacy per-session fallback); Code keeps its connection-scoped key. */
 export function createFileTreeScope(mode: 'code' | 'work', source: string, sessionId: string, root: string): FileTreeScope {
-  return { key: JSON.stringify([mode, source, sessionId, fileTreePathKey(root)]), root }
+  const rootKey = fileTreePathKey(root)
+  const legacyKey = JSON.stringify([mode, source, sessionId, rootKey])
+  if (mode === 'work' && isAbsoluteTreePath(root)) {
+    return {
+      key: JSON.stringify([mode, source, rootKey]),
+      root,
+      legacyKey,
+      legacyMatcher: (key) => matchesLegacyWorkTreeKey(key, source, rootKey)
+    }
+  }
+  return { key: legacyKey, root }
 }
 
 function defaultMemory(root: string): FileTreeMemory {
@@ -80,13 +115,31 @@ function readTable(storage?: TreeMemoryStorage): Record<string, unknown> {
   } catch { return {} }
 }
 
+function resolveStoredMemory(scope: FileTreeScope, table: Record<string, unknown>): unknown {
+  if (Object.hasOwn(table, scope.key)) return table[scope.key]
+  if (scope.legacyKey && Object.hasOwn(table, scope.legacyKey)) return table[scope.legacyKey]
+  if (scope.legacyMatcher) {
+    const keys = Object.keys(table)
+    for (let i = keys.length - 1; i >= 0; i--) {
+      if (scope.legacyMatcher(keys[i])) return table[keys[i]]
+    }
+  }
+  return undefined
+}
+
 export function readFileTreeMemory(scope: FileTreeScope, storage = browserStorage()): FileTreeMemory {
-  return sanitizeMemory(scope, readTable(storage)[scope.key])
+  return sanitizeMemory(scope, resolveStoredMemory(scope, readTable(storage)))
 }
 
 export function writeFileTreeMemory(scope: FileTreeScope, patch: Partial<FileTreeMemory>, storage = browserStorage()): FileTreeMemory {
   const table = readTable(storage)
-  const next = sanitizeMemory(scope, { ...sanitizeMemory(scope, table[scope.key]), ...patch })
+  const next = sanitizeMemory(scope, { ...sanitizeMemory(scope, resolveStoredMemory(scope, table)), ...patch })
+  if (scope.legacyKey && scope.legacyKey !== scope.key) delete table[scope.legacyKey]
+  if (scope.legacyMatcher) {
+    for (const key of Object.keys(table)) {
+      if (key !== scope.key && scope.legacyMatcher(key)) delete table[key]
+    }
+  }
   delete table[scope.key]
   table[scope.key] = next
   // Keep recent scopes bounded without ever rewriting Code's legacy expandedDirs.

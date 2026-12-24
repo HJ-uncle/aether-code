@@ -23,6 +23,7 @@ import {
   toGitPathspec,
   toRipgrepGlobs
 } from '../search/exclude'
+import { hardenGitArgs } from '../git/git-security'
 import type { SerializedSearchTools } from './protocol'
 
 const SKIP_DIRS = new Set(['.git'])
@@ -408,7 +409,7 @@ async function isGitRepositoryRoot(
 
   let isRepoRoot = false
   try {
-    const { stdout } = await execFileAsync(git, ['rev-parse', '--show-toplevel'], {
+    const { stdout } = await execFileAsync(git, hardenGitArgs(['rev-parse', '--show-toplevel'], { allowHooks: false }), {
       cwd: root,
       env,
       windowsHide: true
@@ -446,15 +447,13 @@ async function gitGrep(
       rejectPromise(new Error('regex requires JavaScript semantics'))
       return
     }
-    const args = [
-      '-c',
-      'core.quotePath=false',
+    const args = hardenGitArgs([
       'grep',
       '-n',
       '-I',
       '--untracked',
       options.useRegex ? '-E' : '-F'
-    ]
+    ], { allowHooks: false })
     if (!options.caseSensitive) args.push('-i')
     if (options.wholeWord) args.push('-w')
     const includes = splitGlobs(options.include)

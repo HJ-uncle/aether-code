@@ -172,6 +172,8 @@ export interface GitStoreOptions {
   captureTarget?: () => Promise<TransportTarget>
   identity?: () => string
   draftKey?: string
+  /** Matches legacy per-session draft slots belonging to the same repository for migration. */
+  legacyDraftMatch?: (slotKey: string) => boolean
   initialCwd?: string
 }
 
@@ -300,7 +302,17 @@ export function createGitStore(options: GitStoreOptions = {}) {
   }
 
   function loadCommitDraft(cwd: string): string {
-    return readCommitDrafts()[options.draftKey ?? cwd] ?? ''
+    const table = readCommitDrafts()
+    const slot = options.draftKey ?? cwd
+    if (table[slot]) return table[slot]
+    if (options.legacyDraftMatch) {
+      const keys = Object.keys(table)
+      for (let i = keys.length - 1; i >= 0; i--) {
+        const key = keys[i]
+        if (options.legacyDraftMatch(key)) return table[key]
+      }
+    }
+    return ''
   }
 
   let commitDraftTimer = 0
@@ -313,6 +325,11 @@ export function createGitStore(options: GitStoreOptions = {}) {
     commitDraftTimer = window.setTimeout(() => {
       const table = readCommitDrafts(storageKey)
       const slot = options.draftKey ?? cwd
+      if (options.legacyDraftMatch) {
+        for (const key of Object.keys(table)) {
+          if (key !== slot && options.legacyDraftMatch(key)) delete table[key]
+        }
+      }
       if (!text.trim()) {
         delete table[slot]
       } else {
@@ -601,8 +618,12 @@ export function createGitStore(options: GitStoreOptions = {}) {
     return run
   }
 
-  async function readStatus(_target: GitTarget, capturedClient: ScopedGitClient) {
-    return capturedClient.gitStatus()
+  async function readStatus(
+    _target: GitTarget,
+    capturedClient: ScopedGitClient,
+    mode: 'complete' | 'tracked' = 'complete'
+  ) {
+    return mode === 'tracked' ? capturedClient.gitStatus({ mode: 'tracked' }) : capturedClient.gitStatus()
   }
 
   async function doRefresh(target: GitTarget, background: boolean): Promise<void> {
@@ -627,9 +648,47 @@ export function createGitStore(options: GitStoreOptions = {}) {
       const snapshotClient = await getClient()
       if (!current()) return
       const refreshSnapshot = async (): Promise<void> => {
+        // Two-phase fast paint on first foreground load of local repos:
+        // Phase 1 ('tracked') paints branch & tracked changes without full untracked/numstat scan,
+        // then Phase 2 ('complete') seamlessly fills untracked files and line stats.
+        if (!background && !state.loaded && snapshotClient.supportsTrackedFastPath()) {
+          const fastRes = await lane.schedule(() => {
+            assertGitTarget(target)
+            return current() ? readStatus(target, snapshotClient, 'tracked') : Promise.resolve(undefined)
+          }, false)
+          if (fastRes && current() && fastRes.success && fastRes.isRepo === true) {
+            const fastFiles = fastRes.files ?? []
+            const embeddedFast = fastRes.branchInfo
+            const fastBranch = embeddedFast ? embeddedFast.branch : state.branch
+            const fastUpstream = embeddedFast ? embeddedFast.upstream : state.upstream
+            const fastAhead = embeddedFast ? embeddedFast.ahead : state.ahead
+            const fastBehind = embeddedFast ? embeddedFast.behind : state.behind
+            setState({
+              isRepo: true,
+              files: fastFiles,
+              merging: fastRes.merging ?? false,
+              mergeMessage: fastRes.mergeMessage ?? '',
+              branch: fastBranch,
+              upstream: fastUpstream,
+              ahead: fastAhead,
+              behind: fastBehind,
+              status: {
+                isRepo: true,
+                branch: fastBranch,
+                ahead: fastAhead,
+                behind: fastBehind,
+                changes: fastFiles
+              },
+              loaded: true,
+              loading: false,
+              errorMessage: '',
+              errorCode: undefined
+            })
+          }
+        }
         const statusRes = await lane.schedule(() => {
           assertGitTarget(target)
-          return current() ? readStatus(target, snapshotClient) : Promise.resolve(undefined)
+          return current() ? readStatus(target, snapshotClient, 'complete') : Promise.resolve(undefined)
         }, background)
         if (!statusRes) return
         if (!current()) return

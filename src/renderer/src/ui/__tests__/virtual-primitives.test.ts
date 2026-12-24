@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   hydrateOffThreadStorage,
+  isOffThreadStorageReady,
   onOffThreadStorageHydrated,
   readOffThreadJson,
   resetOffThreadStorageForTests,
@@ -106,7 +107,44 @@ describe('P1 Stage 3: off-thread storage & virtual log primitives', () => {
     }
   })
 
+  it('joins the pending session restore before creating a home session and preserves the existing task', async () => {
+    const key = 'aether.work.state.v1'
+    const old = { tasks: [{ id: 'work-saved' }], activeTaskId: 'work-saved' }
+    let complete!: () => void
+    const loadAll = vi.fn(() => new Promise<{ ok: boolean; entries: Record<string, unknown> }>(resolve => {
+      complete = () => resolve({ ok: true, entries: { [key]: old } })
+    }))
+    const set = vi.fn(() => true)
+    Object.assign(window, { aether: { storage: { loadAll, set, isAvailable: () => true } } })
+    const startup = hydrateOffThreadStorage()
+    const mount = hydrateOffThreadStorage().then(ready => {
+      if (ready) writeOffThreadJson(key, { ...(readOffThreadJson(key) ?? {}), homeSessionId: 'work-home' })
+    })
+    await Promise.resolve()
+    expect(isOffThreadStorageReady()).toBe(false)
+    expect(set).not.toHaveBeenCalled()
+    expect(loadAll).toHaveBeenCalledTimes(1)
+    complete()
+    await Promise.all([startup, mount])
+    expect(isOffThreadStorageReady()).toBe(true)
+    expect(set).toHaveBeenCalledWith(key, { ...old, homeSessionId: 'work-home' })
+  })
+
+  it('keeps an unreadable store distinct from an empty one and allows a retry', async () => {
+    const loadAll = vi.fn().mockResolvedValueOnce({ ok: false, entries: {} })
+      .mockRejectedValueOnce(new Error('temporarily offline'))
+      .mockResolvedValueOnce({ ok: true, entries: { saved: 42 } })
+    Object.assign(window, { aether: { storage: { loadAll, isAvailable: () => true } } })
+    expect(await hydrateOffThreadStorage()).toBe(false)
+    expect(await hydrateOffThreadStorage()).toBe(false)
+    expect(isOffThreadStorageReady()).toBe(false)
+    expect(await hydrateOffThreadStorage()).toBe(true)
+    expect(readOffThreadJson('saved')).toBe(42)
+    expect(loadAll).toHaveBeenCalledTimes(3)
+  })
+
   it('gracefully falls back to localStorage when utility storage bridge is unavailable', () => {
+    expect(isOffThreadStorageReady()).toBe(true)
     writeOffThreadJson('aether:fallback-key', { ok: 1 })
     expect(localStorage.getItem('aether:fallback-key')).toBe('{"ok":1}')
     expect(readOffThreadJson('aether:fallback-key')).toEqual({ ok: 1 })

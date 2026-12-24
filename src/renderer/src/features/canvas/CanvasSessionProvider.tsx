@@ -44,7 +44,8 @@ interface CanvasActions {
   sessionId: string
   pin: (result: FinalResult, item: FinalResultItem, size?: { width: number; height: number }) => void
   revealMedia: (result: FinalResult, item: FinalResultItem) => void
-  publications: () => Iterable<FinalResult>,
+  publications: () => Iterable<FinalResult>
+  acquirePublications: () => () => void
   version: number
   positions: Map<string, number>
   prepare: (text: string) => void
@@ -52,7 +53,14 @@ interface CanvasActions {
   imageEditBaseStatus: 'checking' | 'supported' | 'unavailable'
 }
 const CanvasContext = createContext<CanvasActions | null>(null)
-export const useSessionCanvas = (): CanvasActions | null => useContext(CanvasContext)
+/** A badge or a message action only needs the current board. Request the archive
+ * while a surface that actually presents historical publications is visible. */
+export function useSessionCanvas(recoverPublications = false): CanvasActions | null {
+  const canvas = useContext(CanvasContext)
+  const acquire = canvas?.acquirePublications
+  useEffect(() => recoverPublications ? acquire?.() : undefined, [recoverPublications, acquire])
+  return canvas
+}
 const EMPTY_CANVAS_NODES: readonly CanvasNode[] = []
 const EMPTY_CANVAS_SUMMARY: CanvasContentSummary = { total: 0, generating: 0, images: 0, videos: 0, audios: 0, notes: 0, label: '' }
 const subscribeEmptyCanvas = (): (() => void) => () => {}
@@ -93,34 +101,27 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
   const seenLegacyMessages = useMemo(() => new WeakSet<object>(), [board])
   const messagesRef = useRef(controller.messages)
   messagesRef.current = controller.messages
-  const restoringPublications = useRef<{ board: CanvasBoard; sessionId: string } | null>(null)
+  const [publicationReaders, setPublicationReaders] = useState(0)
+  const acquirePublications = useCallback(() => {
+    setPublicationReaders(n => n + 1)
+    return () => setPublicationReaders(n => n - 1)
+  }, [])
   const [publicationRecovery, retryPublicationRecovery] = useState(0)
-  const displayTurns = controller.displayTurns
-  const displayLoadedTurnIds = controller.displayLoadedTurnIds
-  const displayHistoryLoading = controller.displayHistoryLoading
-  const displayHistoryError = controller.displayHistoryError
-  const loadDisplayTurn = controller.loadDisplayTurn
-  const missingPublications = Boolean(displayTurns?.some(turn => !displayLoadedTurnIds.includes(turn.userMessageId)))
+  const { displayTurns, displayLoadedTurnIds, displayHistoryLoading, displayHistoryError, loadDisplayTurn } = controller
+  const recover = publicationReaders > 0 && Boolean(displayTurns && displayLoadedTurnIds.length < displayTurns.length)
 
   useEffect(() => {
-    if (!board || !boardReady || !sessionId || !controller.historyReady || !current() ||
-      !missingPublications || displayHistoryLoading || displayHistoryError || restoringPublications.current) return
-    const restoration = { board, sessionId }
-    restoringPublications.current = restoration
-    // Canvas needs the complete publication catalog, not only the visible tail.
-    // Each page is published as it arrives; conversation DOM remains windowed.
-    void loadDisplayTurn(undefined, true, true).then(() => {
-      if (restoringPublications.current !== restoration) return
-      restoringPublications.current = null
-      // A foreground navigation can supersede this idle read. Resume from the
-      // pages already cached rather than restarting or losing older publications.
-      retryPublicationRecovery(value => value + 1)
+    if (!recover || !board || !boardReady || !sessionId || !controller.historyReady || !current() ||
+      displayHistoryLoading || displayHistoryError) return
+    const abort = new AbortController()
+    // Closing the last consumer stops the next batch, including when an older
+    // page finishes after closing. Foreground navigation will resume this effect.
+    void loadDisplayTurn(undefined, { complete: true, background: true, signal: abort.signal }).then(ok => {
+      if (ok && !abort.signal.aborted) retryPublicationRecovery(value => value + 1)
     })
-    return () => {
-      if (restoringPublications.current === restoration) restoringPublications.current = null
-    }
-  }, [board, boardReady, sessionId, controller.historyReady, current, missingPublications,
-    displayHistoryLoading, displayHistoryError, loadDisplayTurn, publicationRecovery])
+    return () => abort.abort()
+  }, [board, boardReady, sessionId, controller.historyReady, current, recover,
+    displayHistoryLoading, displayHistoryError, loadDisplayTurn])
 
   const syncDigest = useMemo(() => {
     if (!board || !boardReady || !sessionId || !controller.historyReady) {
@@ -324,7 +325,7 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
     } catch (error) { toast.info(error instanceof Error ? error.message : '无法准备出图，请稍后重试。') }
   }, [current, prepareDraft, onDraftReady])
   const actions = useMemo<CanvasActions | null>(() => board && sessionId ? { board, ready: boardReady, sessionId,
-    publications: () => publicationHistory?.values() ?? [], version: publicationRecovery, positions,
+    acquirePublications, publications: () => publicationHistory?.values() ?? [], version: publicationRecovery, positions,
     pin(result, item, size) {
       if (!current() || result.sessionId !== sessionId) return
       try { board.addImage(result, item, size, publicationHistory?.values()); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : '无法在画布中查看这张图。') }
@@ -366,7 +367,7 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
       }
     }
   } : null, [board, boardReady, sessionId, current, onOpen, selected, delegate, choices, apply, loaded, loading, refresh, source,
-    controller.addImage, controller.setCanvasImageEditBase, onDraftReady, publicationHistory, imageEditBaseStatus, publicationRecovery, positions])
+    controller.addImage, controller.setCanvasImageEditBase, onDraftReady, publicationHistory, imageEditBaseStatus, publicationRecovery, acquirePublications, positions])
   return <CanvasContext.Provider value={actions}>{children}
     {pending ? <Dialog title="选择出图模型" width={380} onClose={() => setPrompt(null)}
       footer={choices.length ? <button type="button" className="btn btn--primary" disabled={!choices.some(m => m.id === pending.modelId)} onClick={() => apply(pending.text, pending.modelId)}>放入输入框</button>

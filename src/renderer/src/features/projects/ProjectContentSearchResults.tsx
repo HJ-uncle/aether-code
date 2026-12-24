@@ -17,6 +17,7 @@ import { Icon } from '@renderer/ui/icons'
 import { Select, type SelectOption } from '@renderer/ui/Select'
 import type { MessageRevealTarget } from '../sessions/conversation-fork'
 import type { SessionTask } from '../sessions/state'
+import { matchTitleFastLane } from './title-fast-lane'
 
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const MAX_SESSION_FILTER_OPTIONS = 100
@@ -93,6 +94,21 @@ function HighlightedSnippet({ snippet }: { snippet: ConversationSearchSnippet })
   </span>
 }
 
+function HighlightedInlineText({
+  text,
+  ranges
+}: {
+  text: string
+  ranges: ReadonlyArray<readonly [number, number]>
+}): JSX.Element {
+  const parts = sliceHighlightedText(text, ranges as Array<[number, number]>)
+  return <>
+    {parts.map((part, index) => part.highlighted
+      ? <mark key={index} className="work-content-search__mark">{part.text}</mark>
+      : <span key={index}>{part.text}</span>)}
+  </>
+}
+
 export function ProjectContentSearchResults({
   query,
   scopeLabel,
@@ -101,6 +117,8 @@ export function ProjectContentSearchResults({
   onSelectSession,
   timePreset = 'all',
   onTimePresetChange,
+  sinceMs,
+  untilMs,
   roleFilter = 'all',
   onRoleFilterChange,
   sort = 'recent',
@@ -123,6 +141,8 @@ export function ProjectContentSearchResults({
   onSelectSession?: (sessionId: string) => void
   timePreset?: ConversationSearchTimePreset
   onTimePresetChange?: (preset: ConversationSearchTimePreset) => void
+  sinceMs?: number
+  untilMs?: number
   roleFilter?: ConversationSearchRoleFilter
   onRoleFilterChange?: (role: ConversationSearchRoleFilter) => void
   sort?: ConversationSearchSort
@@ -141,7 +161,21 @@ export function ProjectContentSearchResults({
   const scrollRef = useRef<HTMLDivElement>(null)
   const initialScrollAppliedRef = useRef(false)
   const prevResetKeyRef = useRef(scrollResetKey)
-  const hasHits = state.hits.length > 0
+  const fastLaneMatches = useMemo(() => {
+    if (state.validationError) return []
+    return matchTitleFastLane({
+      query,
+      tasks: scopeTasks,
+      contentHits: state.hits,
+      selectedSessionId,
+      roleFilter,
+      matchMode,
+      caseMode,
+      sinceMs,
+      untilMs
+    })
+  }, [query, scopeTasks, state.hits, state.validationError, selectedSessionId, roleFilter, matchMode, caseMode, sinceMs, untilMs])
+  const hasHits = state.hits.length > 0 || fastLaneMatches.length > 0
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (scrollResetKey !== undefined && prevResetKeyRef.current !== scrollResetKey) {
@@ -158,7 +192,8 @@ export function ProjectContentSearchResults({
   const scanned = state.progress?.scannedSessions ?? state.progress?.scanned ?? 0
   const total = state.progress?.totalSessions ?? state.progress?.total ?? 0
   const progressPercent = total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0
-  const showScanningEmpty = state.status === 'scanning' && state.hits.length === 0
+  const showScanningEmpty = state.status === 'scanning' && state.hits.length === 0 && fastLaneMatches.length === 0
+  const showScanningBanner = state.status === 'scanning' && state.hits.length === 0 && fastLaneMatches.length > 0
   const effectiveCaseSensitive = resolveConversationSearchCaseSensitive(query, matchMode, caseMode)
   const hasActiveFilter = Boolean(selectedSessionId) || timePreset !== 'all' || roleFilter !== 'all'
   const showControls = Boolean(onSelectSession || onTimePresetChange || onRoleFilterChange || onSortChange)
@@ -219,6 +254,7 @@ export function ProjectContentSearchResults({
           <span>关键词：“{query}”</span>
           {modeTags.length > 0 && <><span>·</span><span>{modeTags.join(' / ')}</span></>}
           {state.hits.length > 0 && <><span>·</span><span>命中 {state.hits.length} 个会话</span></>}
+          {fastLaneMatches.length > 0 && <><span>·</span><span>标题即时命中 {fastLaneMatches.length} 个</span></>}
           {total > 0 && <><span>·</span><span>已扫描 {scanned}/{total}</span></>}
         </p>
       </div>
@@ -315,7 +351,7 @@ export function ProjectContentSearchResults({
       </span>
     </div>}
 
-    {state.status === 'done' && state.hits.length === 0 && <div className="work-content-search__empty" role="status">
+    {state.status === 'done' && state.hits.length === 0 && fastLaneMatches.length === 0 && <div className="work-content-search__empty" role="status">
       <Icon name="search" size={28} />
       <strong>未找到匹配的对话内容</strong>
       <p>
@@ -328,9 +364,49 @@ export function ProjectContentSearchResults({
       )}
     </div>}
 
-    {state.hits.length > 0 && <div ref={scrollRef} className="work-content-search__scroll"
+    {hasHits && <div ref={scrollRef} className="work-content-search__scroll"
       onScroll={onScrollTopChange ? event => onScrollTopChange(event.currentTarget.scrollTop) : undefined}>
-      <ul className="work-content-search__list">
+      {showScanningBanner && <div className="work-content-search__fast-status" role="status">
+        <Icon name="search" size={14} />
+        <span>正在继续扫描历史对话正文{total > 0 ? `（已扫描 ${scanned}/${total}）` : '…'}</span>
+      </div>}
+      {fastLaneMatches.length > 0 && <div className="work-content-search__fast-lane" aria-label="标题即时匹配">
+        <div className="work-content-search__fast-lane-head">
+          <span>标题 / 路径即时匹配</span>
+          <span>{fastLaneMatches.length} 个会话</span>
+        </div>
+        <ul className="work-content-search__fast-lane-list">
+          {fastLaneMatches.map(item => (
+            <li key={item.task.id}>
+              <button
+                type="button"
+                className="work-content-search__fast-lane-item"
+                onClick={() => onOpenTask(item.task.id)}
+              >
+                <Icon name="chat" size={14} />
+                <span className="work-content-search__fast-lane-title">
+                  {item.matchedField === 'title'
+                    ? <HighlightedInlineText text={item.task.title || item.task.id} ranges={item.matchRanges} />
+                    : (item.task.title || item.task.id)}
+                </span>
+                {item.matchedField === 'path' && item.task.workspacePath && (
+                  <span className="work-content-search__fast-lane-path" title={item.task.workspacePath}>
+                    <HighlightedInlineText text={item.task.workspacePath} ranges={item.matchRanges} />
+                  </span>
+                )}
+                <span className="work-content-search__badge">{item.matchedField === 'title' ? '标题命中' : '路径命中'}</span>
+                {item.task.updatedAt ? <time dateTime={new Date(item.task.updatedAt).toISOString()}>{dateFormatter.format(item.task.updatedAt)}</time> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>}
+      {state.status === 'done' && state.hits.length === 0 && fastLaneMatches.length > 0 && (
+        <p className="work-content-search__fast-lane-note" role="status">
+          历史消息正文中没有找到“{query}”，以上为当前范围内标题或路径匹配的会话。
+        </p>
+      )}
+      {state.hits.length > 0 && <ul className="work-content-search__list">
         {state.hits.map((hit, hitIndex) => {
           const task = tasksById.get(hit.sessionId)
           const title = task?.title || hit.sessionTitle || hit.sessionId
@@ -363,7 +439,7 @@ export function ProjectContentSearchResults({
             </ul>
           </li>
         })}
-      </ul>
+      </ul>}
       {state.hasMore && <button type="button" className="work-project-detail__more"
         disabled={state.status === 'scanning'} onClick={state.loadMore}>
         {state.status === 'scanning' ? '正在继续扫描…' : '继续扫描更多会话'}

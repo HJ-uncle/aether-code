@@ -461,6 +461,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
         scopeTasks={contentSearchScope.tasks}
         selectedSessionId={effectiveContentSessionId} onSelectSession={setContentSessionId}
         timePreset={contentTimePreset} onTimePresetChange={changeContentTimePreset}
+        sinceMs={contentTimeBounds.sinceMs} untilMs={contentTimeBounds.untilMs}
         roleFilter={contentRoleFilter} onRoleFilterChange={setContentRoleFilter}
         sort={contentSort} onSortChange={setContentSort}
         onResetFilters={resetContentFilters}

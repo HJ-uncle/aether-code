@@ -146,5 +146,5 @@ function UserMessageImageThumbnail({ file, root, sessionId }: {
   file: ChatAttachment; root: string | null; sessionId?: string
 }): JSX.Element | null {
   const src = useAttachmentImageSrc(root, file, sessionId)
-  return src ? <img className="mention-chip__image" src={src} alt="" /> : null
+  return src ? <img className="mention-chip__image" src={src} alt="" loading="lazy" decoding="async" /> : null
 }

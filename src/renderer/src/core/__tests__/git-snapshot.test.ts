@@ -133,4 +133,10 @@ it('ignores read-only and unrelated hints without dropping writes', () => {
   expect(hint('write_file', 'b')).toBe(false)
   expect(hint('write_file')).toBe(true)
   expect(hint('execute_cmd')).toBe(true)
+
+  const sharedHint = (name: string, sessionId = 'a') => gitStreamInvalidates({ type: 'payload', streamId: 'x',
+    payload: { toolEnd: { name, sessionId } } }, 'general', id => id === 'a' || id === 'b')
+  expect(sharedHint('read_file', 'a')).toBe(false)
+  expect(sharedHint('write_file', 'a')).toBe(true)
+  expect(sharedHint('write_file', 'b')).toBe(false)
 })

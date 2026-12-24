@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { ImageViewerDialog } from './ImageViewerDialog'
 import type { ToolBrowserSnapshot } from './browser-snapshot'
@@ -9,10 +9,45 @@ function SessionScreenshot({ screenshot, title = '页面截图' }: { screenshot:
   const source = screenshot.dataUrl
   const [expanded, setExpanded] = useState(false)
   const [failedSource, setFailedSource] = useState('')
-  return <figure className="tool-result__image">
+  const figureRef = useRef<HTMLElement>(null)
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
+
+  useEffect(() => {
+    if (visible) return
+    const node = figureRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '320px 0px' }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [visible])
+
+  return <figure ref={figureRef} className="tool-result__image">
     {failedSource === source ? <div className="tool-result__image-error" role="status">页面截图暂时无法显示</div> : (
       <button type="button" className="tool-result__preview" aria-label={`放大查看 ${title}`} onClick={() => setExpanded(true)}>
-        <img src={source} width={screenshot.width} height={screenshot.height} alt={title} decoding="async" onError={() => setFailedSource(source)} />
+        {visible ? (
+          <img src={source} width={screenshot.width} height={screenshot.height} alt={title} loading="lazy" decoding="async" onError={() => setFailedSource(source)} />
+        ) : (
+          <span
+            className="tool-result__image-placeholder"
+            style={{
+              display: 'block',
+              width: '100%',
+              aspectRatio: screenshot.width > 0 && screenshot.height > 0 ? `${screenshot.width} / ${screenshot.height}` : '16 / 10'
+            }}
+            aria-label={title}
+          />
+        )}
       </button>
     )}
     <ImageViewerDialog src={source} title={title} open={expanded && failedSource !== source} onClose={() => setExpanded(false)} />

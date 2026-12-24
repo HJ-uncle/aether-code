@@ -427,7 +427,11 @@ export class NextTurnDispatcher {
         throw new NextTurnQueueError('AUTHORITY', '待恢复的任务已变化，请同步当前任务后重试')
       if (context.root.status === 'running' || context.root.status === 'waiting') { delete job.error; return }
       if (!entry.envelope.recovery && context.root.status !== 'succeeded' && (!state.resumeAnchor || canonicalAdmissionJson(state.resumeAnchor) !== canonicalAdmissionJson(context.predecessor))) {
-        const result = await this.service.mutate(job.capability, state.revision, randomUUID(), { kind: 'pause', reason: '上一轮未成功，确认后恢复队列' })
+        const pauseReason =
+          context.root.status === 'cancelled' || context.root.status === 'interrupted'
+            ? '上一轮已中断，后续待发队列已自动暂停'
+            : '上一轮执行失败，后续待发队列已自动暂停'
+        const result = await this.service.mutate(job.capability, state.revision, randomUUID(), { kind: 'pause', reason: pauseReason })
         this.observe(job, result.state)
         this.publish(result.state.scope, result.state.revision); return
       }

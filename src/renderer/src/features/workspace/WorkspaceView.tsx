@@ -563,7 +563,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     () => [...(controller.activeTask?.sources ?? []), ...controller.attachments],
     [controller.activeTask?.sources, controller.attachments]
   )
-  const canvas = useSessionCanvas()
+  const canvas = useSessionCanvas(active && id === 'canvas')
   return <div
     className={`work-workspace__body work-workspace__body--${id}`}
     hidden={hidden}

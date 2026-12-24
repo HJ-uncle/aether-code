@@ -12,7 +12,7 @@ import { BrowserSettingsStore } from './settings'
 import { ExternalBrowserBackend } from './external-backend'
 import { BrowserNetworkCollector } from './network-collector'
 import type { BrowserNetworkDetail, BrowserNetworkDetailOptions, BrowserNetworkList, BrowserNetworkQuery } from '../../shared/browser-network'
-import type { BrowserConnectInput } from '../../shared/browser-api'
+import type { BrowserConnectInput, BrowserPickedElement } from '../../shared/browser-api'
 import { browserError, clampBounds, contextsMatch, normalizeBrowserUrl, pendingBrowserEngineMatches, validateContext, validateViewport, validateZoom } from './validation'
 import { BrowserInputQueueError, OwnedBrowserInputQueue, type BrowserInputLease } from './owned-input-queue'
 import { BrowserLocalFiles, isLocalFileUrl, userLocalPath, type LocalBrowserGrant } from './local-files'
@@ -560,6 +560,187 @@ export class BrowserService {
   async read(tabId: string, kind: BrowserReadKind): Promise<BrowserToolResult> {
     try { return { success: true, output: await this.readEntry(this.entry(tabId), kind) } }
     catch (error) { return { success: false, error: browserError(error) } }
+  }
+
+  /**
+   * One-shot element picker for Site Annotation. Injects a temporary hover highlight overlay
+   * via executeJavaScript (zero resident script, never steals DevTools CDP) and tears it down
+   * on click, Escape, navigation, tab close or explicit cancelPickElement.
+   */
+  async pickElement(tabId: string): Promise<BrowserPickedElement | null> {
+    const entry = this.entry(tabId)
+    if (entry.localFile || entry.localDirectory) {
+      throw new Error('本地文件预览不支持网页元素点选，可直接写整页批注')
+    }
+    const url = entry.view.webContents.getURL() || entry.state.url || ''
+    if (!url || /^(?:about:|chrome:|devtools:|edge:|view-source:)/i.test(url)) {
+      throw new Error('当前页面不支持元素点选，请打开普通网页或直接写整页批注')
+    }
+    const wc = entry.view.webContents
+    if (wc.isDestroyed()) return null
+    await this.cancelPickElement(tabId).catch(() => undefined)
+
+    const pickerScript = `(() => {
+      const KEY = '__aetherElementPicker';
+      if (window[KEY] && typeof window[KEY].cancel === 'function') {
+        try { window[KEY].cancel(); } catch {}
+      }
+      return new Promise((resolve) => {
+        const host = document.createElement('div');
+        host.setAttribute('data-aether-picker', '1');
+        host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;pointer-events:none;box-sizing:border-box;border:2px solid #3b82f6;background:rgba(59,130,246,0.14);border-radius:3px;display:none;';
+        const badge = document.createElement('div');
+        badge.style.cssText = 'position:fixed;pointer-events:none;padding:2px 6px;border-radius:3px;background:#1e3a8a;color:#fff;font:11px/1.35 system-ui,sans-serif;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;display:none;';
+        host.appendChild(box);
+        host.appendChild(badge);
+        (document.documentElement || document.body).appendChild(host);
+
+        const cssEscape = (v) => {
+          if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(v);
+          return String(v).replace(/[^a-zA-Z0-9_-]/g, '\\\\$&');
+        };
+        const buildSelector = (el) => {
+          const parts = [];
+          let cur = el;
+          for (let depth = 0; cur && cur.nodeType === 1 && depth < 4; depth++) {
+            const tag = cur.tagName.toLowerCase();
+            if (cur.id) {
+              parts.unshift('#' + cssEscape(cur.id));
+              break;
+            }
+            const testId = cur.getAttribute('data-testid');
+            if (testId) {
+              parts.unshift(tag + '[data-testid="' + testId.replace(/"/g, '\\\\"') + '"]');
+              break;
+            }
+            let seg = tag;
+            if (typeof cur.className === 'string' && cur.className.trim()) {
+              const cls = cur.className.trim().split(/\\s+/).slice(0, 2).map(cssEscape).join('.');
+              if (cls) seg += '.' + cls;
+            }
+            const parent = cur.parentElement;
+            if (parent) {
+              const sameTag = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+              if (sameTag.length > 1) {
+                seg += ':nth-of-type(' + (sameTag.indexOf(cur) + 1) + ')';
+              }
+            }
+            parts.unshift(seg);
+            if (tag === 'body' || tag === 'main') break;
+            cur = parent;
+          }
+          return parts.join(' > ');
+        };
+        const safeText = (el) => {
+          if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable) return '';
+          const raw = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+          return raw.slice(0, 240);
+        };
+
+        let settled = false;
+        const cleanup = (value) => {
+          if (settled) return;
+          settled = true;
+          window.removeEventListener('mousemove', onMove, true);
+          window.removeEventListener('click', onClick, true);
+          window.removeEventListener('keydown', onKeyDown, true);
+          try { host.remove(); } catch {}
+          if (window[KEY] && window[KEY].cancel === cancel) delete window[KEY];
+          resolve(value);
+        };
+        const cancel = () => cleanup(null);
+        window[KEY] = { cancel };
+
+        const onMove = (e) => {
+          const target = document.elementFromPoint(e.clientX, e.clientY);
+          if (!target || host.contains(target)) {
+            box.style.display = 'none';
+            badge.style.display = 'none';
+            return;
+          }
+          const r = target.getBoundingClientRect();
+          box.style.display = 'block';
+          box.style.left = r.left + 'px';
+          box.style.top = r.top + 'px';
+          box.style.width = Math.max(2, r.width) + 'px';
+          box.style.height = Math.max(2, r.height) + 'px';
+          badge.style.display = 'block';
+          badge.textContent = buildSelector(target);
+          badge.style.left = Math.max(4, Math.min(window.innerWidth - 180, r.left)) + 'px';
+          badge.style.top = (r.top > 24 ? r.top - 22 : r.bottom + 4) + 'px';
+        };
+        const onClick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          const target = document.elementFromPoint(e.clientX, e.clientY);
+          if (!target || host.contains(target)) { cleanup(null); return; }
+          const r = target.getBoundingClientRect();
+          const cs = window.getComputedStyle(target);
+          cleanup({
+            selector: buildSelector(target),
+            tag: target.tagName.toLowerCase(),
+            id: target.id || undefined,
+            className: typeof target.className === 'string' && target.className.trim() ? target.className.trim().slice(0, 160) : undefined,
+            text: safeText(target) || undefined,
+            pageUrl: location.href,
+            pageTitle: document.title || undefined,
+            rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+            styles: {
+              color: cs.color || undefined,
+              backgroundColor: cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' ? cs.backgroundColor : undefined,
+              fontSize: cs.fontSize || undefined,
+              padding: cs.padding && cs.padding !== '0px' ? cs.padding : undefined,
+              margin: cs.margin && cs.margin !== '0px' ? cs.margin : undefined
+            }
+          });
+        };
+        const onKeyDown = (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            cleanup(null);
+          }
+        };
+        window.addEventListener('mousemove', onMove, true);
+        window.addEventListener('click', onClick, true);
+        window.addEventListener('keydown', onKeyDown, true);
+      });
+    })()`
+
+    return await new Promise<BrowserPickedElement | null>((resolve, reject) => {
+      let done = false
+      const finish = (value: BrowserPickedElement | null, error?: unknown): void => {
+        if (done) return
+        done = true
+        wc.removeListener('did-start-navigation', onCancel)
+        wc.removeListener('destroyed', onCancel)
+        entry.closed.signal.removeEventListener('abort', onCancel)
+        if (error !== undefined) reject(error)
+        else resolve(value)
+      }
+      const onCancel = (): void => finish(null)
+      wc.once('did-start-navigation', onCancel)
+      wc.once('destroyed', onCancel)
+      entry.closed.signal.addEventListener('abort', onCancel, { once: true })
+      wc.focus()
+      wc.executeJavaScript(pickerScript, true)
+        .then((result) => finish((result as BrowserPickedElement | null) ?? null))
+        .catch((error) => {
+          if (wc.isDestroyed() || entry.closed.signal.aborted) finish(null)
+          else finish(null, error)
+        })
+    })
+  }
+
+  async cancelPickElement(tabId: string): Promise<void> {
+    const entry = this.tabs.get(tabId)
+    if (!entry || entry.view.webContents.isDestroyed()) return
+    await entry.view.webContents
+      .executeJavaScript(`(() => { const p = window.__aetherElementPicker; if (p && typeof p.cancel === 'function') p.cancel(); })()`, true)
+      .catch(() => undefined)
   }
 
   network(tabId: string, query?: BrowserNetworkQuery): BrowserNetworkList {

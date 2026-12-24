@@ -2,10 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { useApp } from '@renderer/core/app-context'
 import { getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { useSessionState } from '@renderer/features/sessions/state'
-import { ACTION_LABELS, DEFAULT_GUARDIAN_CONFIG, GUARDIAN_TIMEOUT_MAX_MS, GUARDIAN_TIMEOUT_MIN_MS, MODE_DESCRIPTORS, SECURITY_AUDIT_EVENT_LABELS,
-  clampGuardianTimeoutMs, deletePolicy, getGuardianConfig, getSourceChangeProtection, listPolicies, normalizeGuardianModelKey, resetPolicies,
-  setSourceChangeProtection, updateGuardianConfig, updatePolicy,
-  type GuardianConfig, type PolicyAction, type PolicyRule, type SecurityMode } from '@renderer/core/engine/security'
+import { ACTION_LABELS, DEFAULT_GUARDIAN_CONFIG, DEFAULT_NETWORK_POLICY_CONFIG, GUARDIAN_TIMEOUT_MAX_MS, GUARDIAN_TIMEOUT_MIN_MS, MODE_DESCRIPTORS, SANDBOX_DOMAIN_PRESETS, SECURITY_AUDIT_EVENT_LABELS,
+  clampGuardianTimeoutMs, deletePolicy, getGuardianConfig, getNetworkPolicy, getSourceChangeProtection, listPolicies, normalizeGuardianModelKey, parseDomainListInput, resetPolicies,
+  setSourceChangeProtection, updateGuardianConfig, updateNetworkPolicy, updatePolicy,
+  type GuardianConfig, type NetworkPolicyConfig, type PolicyAction, type PolicyRule, type SecurityMode } from '@renderer/core/engine/security'
 import { changeSecurityMode, useSecurityMode } from '@renderer/core/engine/security-store'
 import { Icon } from '@renderer/ui/icons'
 import { Dialog } from '@renderer/ui/Dialog'
@@ -53,6 +53,11 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
   const [guardianLoading, setGuardianLoading] = useState(false)
   const [guardianSaving, setGuardianSaving] = useState(false)
   const [guardianError, setGuardianError] = useState('')
+  const [networkPolicy, setNetworkPolicy] = useState<NetworkPolicyConfig>(DEFAULT_NETWORK_POLICY_CONFIG)
+  const [allowDomainsInput, setAllowDomainsInput] = useState('')
+  const [networkPolicyLoading, setNetworkPolicyLoading] = useState(false)
+  const [networkPolicySaving, setNetworkPolicySaving] = useState(false)
+  const [networkPolicyError, setNetworkPolicyError] = useState('')
   const [busy, setBusy] = useState(false)
   const [query, setQuery] = useState('')
   const [actionFilter, setActionFilter] = useState('all')
@@ -107,7 +112,23 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
       if (current()) setGuardianLoading(false)
     }
   }, [current])
-  useEffect(() => { if (ready) { void loadRules(); void loadSourceProtection(); void loadGuardian() } }, [ready, loadRules, loadSourceProtection, loadGuardian])
+  const loadNetworkPolicy = useCallback(async (): Promise<void> => {
+    if (!current()) return
+    setNetworkPolicyLoading(true)
+    setNetworkPolicyError('')
+    try {
+      const cfg = await getNetworkPolicy()
+      if (current()) {
+        setNetworkPolicy(cfg)
+        setAllowDomainsInput(cfg.allowDomains.join('\n'))
+      }
+    } catch (error) {
+      if (current()) setNetworkPolicyError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (current()) setNetworkPolicyLoading(false)
+    }
+  }, [current])
+  useEffect(() => { if (ready) { void loadRules(); void loadSourceProtection(); void loadGuardian(); void loadNetworkPolicy() } }, [ready, loadRules, loadSourceProtection, loadGuardian, loadNetworkPolicy])
   useEffect(() => { if (ready) void refreshMode(sessionId) }, [ready, sessionId, refreshMode])
   useLayoutEffect(() => {
     if (!focusAfterRemoval.current) return
@@ -201,6 +222,45 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
     } finally {
       if (current()) setGuardianSaving(false)
     }
+  }
+  const parsedAllowDomains = parseDomainListInput(allowDomainsInput)
+  const allowDomainsDirty = parsedAllowDomains.join('\n') !== networkPolicy.allowDomains.join('\n')
+  const saveSandboxProxyPolicy = async (patch?: Partial<NetworkPolicyConfig>): Promise<void> => {
+    if (!ready || !current() || networkPolicySaving) return
+    const nextAllowDomains = patch?.allowDomains ?? parsedAllowDomains
+    const nextEnabled = patch?.sandboxProxyEnabled ?? networkPolicy.sandboxProxyEnabled
+    const previous = networkPolicy
+    const nextPolicy: NetworkPolicyConfig = {
+      ...networkPolicy,
+      ...patch,
+      sandboxProxyEnabled: nextEnabled,
+      allowDomains: nextAllowDomains,
+      allowListEnabled: nextAllowDomains.length > 0 ? true : networkPolicy.allowListEnabled,
+      blockPrivateIP: true
+    }
+    setNetworkPolicy(nextPolicy)
+    setAllowDomainsInput(nextAllowDomains.join('\n'))
+    setNetworkPolicySaving(true)
+    setNetworkPolicyError('')
+    try {
+      const saved = await updateNetworkPolicy(nextPolicy)
+      if (current()) {
+        setNetworkPolicy(saved)
+        setAllowDomainsInput(saved.allowDomains.join('\n'))
+      }
+    } catch (error) {
+      if (current()) {
+        setNetworkPolicy(previous)
+        setAllowDomainsInput(previous.allowDomains.join('\n'))
+        setNetworkPolicyError(error instanceof Error ? error.message : String(error))
+      }
+    } finally {
+      if (current()) setNetworkPolicySaving(false)
+    }
+  }
+  const appendDomainPreset = (domains: readonly string[]): void => {
+    const merged = parseDomainListInput([...parsedAllowDomains, ...domains].join('\n'))
+    setAllowDomainsInput(merged.join('\n'))
   }
   const guardianDirty =
     normalizeGuardianModelKey(guardianModelInput) !== guardian.modelKey ||
@@ -326,6 +386,75 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
         </div>
       </div>
       {guardianError ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setGuardianError('')}>{guardianError}</InlineNotice> : null}
+    </section>
+
+    <section className="security-section" aria-label="沙箱域名出网代理">
+      <ResourceSettingsHeader
+        title="沙箱域名出网代理（proxy-only）"
+        description="默认关闭，安全模式下沙箱命令与扩展保持完全断网。开启并配置白名单后，仅放行白名单域名的 HTTP/HTTPS 流量，经由本机认证代理过滤并强制阻断私网与云元数据地址（SSRF）。"
+      />
+      <div className="resource-list security-proxy-card" role="list" aria-label="沙箱域名出网代理设置">
+        <article role="listitem" className="resource-row">
+          <div className="resource-row__main">
+            <span className="resource-row__copy">
+              <strong>安全模式下启用沙箱域名级出网代理</strong>
+              <span className="security-rule__description">白名单为空时自动保持完全断网（fail-closed）；HTTPS 使用 CONNECT 隧道直连已校验 IP，不做 TLS 解密且防止 DNS 重绑定。</span>
+            </span>
+          </div>
+          <div className="resource-row__actions">
+            <Toggle
+              checked={networkPolicy.sandboxProxyEnabled}
+              disabled={!ready || networkPolicyLoading || networkPolicySaving}
+              label="安全模式下启用沙箱域名级出网代理"
+              onChange={next => void saveSandboxProxyPolicy({ sandboxProxyEnabled: next })}
+            />
+          </div>
+        </article>
+        <div className="security-proxy-fields">
+          <label className="security-guardian-field">
+            <span>允许访问的域名白名单（每行一个，支持 *.domain.com；当前 {parsedAllowDomains.length} 项）</span>
+            <textarea
+              className="field__input security-proxy-textarea"
+              aria-label="允许访问的域名白名单"
+              rows={3}
+              placeholder={'registry.npmjs.org\npypi.org\ngithub.com'}
+              value={allowDomainsInput}
+              disabled={!ready || networkPolicyLoading || networkPolicySaving}
+              onChange={event => setAllowDomainsInput(event.target.value)}
+            />
+          </label>
+          <div className="security-proxy-toolbar">
+            <div className="security-proxy-presets" aria-label="常用只读包源预设">
+              <span className="security-proxy-presets__label">快捷追加：</span>
+              {SANDBOX_DOMAIN_PRESETS.map(preset => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className="btn btn--ghost security-proxy-preset"
+                  disabled={!ready || networkPolicyLoading || networkPolicySaving}
+                  onClick={() => appendDomainPreset(preset.domains)}
+                >
+                  + {preset.label}
+                </button>
+              ))}
+            </div>
+            <div className="security-guardian-actions">
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={!ready || networkPolicyLoading || networkPolicySaving || !allowDomainsDirty}
+                onClick={() => void saveSandboxProxyPolicy()}
+              >
+                {networkPolicySaving ? '保存中…' : '保存白名单'}
+              </button>
+            </div>
+          </div>
+          <p className="security-proxy-note">
+            跨平台边界：macOS Seatbelt / Linux bwrap 仅放行本地代理连接；Windows AppContainer 下 proxy-only 依赖本机策略代理约束公网域名（含本地回环通信能力），若需严格零内网暴露请关闭此开关保持完全断网。所有拦截记录均写入安全审计日志。
+          </p>
+        </div>
+      </div>
+      {networkPolicyError ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setNetworkPolicyError('')}>{networkPolicyError}</InlineNotice> : null}
     </section>
 
     <section ref={rulesSection} tabIndex={-1} className="security-section" aria-label="策略规则">

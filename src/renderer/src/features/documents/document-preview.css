@@ -117,3 +117,15 @@
 .document-preview__search-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
 .document-preview__search-btn:disabled { opacity: 0.4; cursor: default; }
 .document-preview__search-btn:focus-visible, .document-preview__search-scope:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.document-preview__annotate-trigger { display: inline-flex; align-items: center; gap: 4px; height: var(--control-h); padding: 0 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-muted); font: 12px/1 var(--font-ui); cursor: pointer; }
+.document-preview__annotate-trigger:hover, .document-preview__annotate-trigger[aria-pressed='true'] { background: var(--bg-hover); color: var(--accent); }
+.document-preview__annotation-toast { margin: 0; padding: 4px 12px; border-bottom: 1px solid var(--border); background: var(--bg-surface); color: var(--accent); font-size: 11px; }
+.document-preview__annotation-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-surface); font-size: 12px; }
+.document-preview__annotation-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--fg-muted); }
+.document-preview__annotation-head button { border: 0; background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; }
+.document-preview__annotation-excerpt { margin: 0; padding: 4px 8px; border-left: 2px solid var(--accent); background: var(--bg-panel); color: var(--fg-muted); font-size: 11px; white-space: pre-wrap; overflow: hidden; text-overflow: ellipsis; }
+.document-preview__annotation-row { display: flex; align-items: flex-end; gap: 8px; }
+.document-preview__annotation-row textarea { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-input); color: var(--fg); font: 12px/1.45 var(--font-ui); resize: vertical; }
+.document-preview__annotation-row textarea:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+.document-preview__annotation-send { flex: none; height: 28px; padding: 0 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent); color: var(--accent-fg, #fff); font: 12px/1 var(--font-ui); cursor: pointer; }
+.document-preview__annotation-send:disabled { opacity: 0.45; cursor: not-allowed; }

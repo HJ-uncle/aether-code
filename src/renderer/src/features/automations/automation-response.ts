@@ -28,13 +28,13 @@ export function isAutomationConfiguration(value: unknown): value is CronConfigur
   if (!record(value) || value.version !== 2 || !isAutomationSchedule(value.schedule) || !record(value.target)) return false
   const target = value.target
   return (target.kind === 'standalone' || target.kind === 'session' && text(target.sessionId) || target.kind === 'workspace' && text(target.sourceSessionId))
-    && ['all_runs', 'silent'].includes(String(value.notificationPolicy)) && ['general', 'code'].includes(String(value.toolProfile))
+    && ['all_runs', 'on_alert', 'silent'].includes(String(value.notificationPolicy)) && ['general', 'code'].includes(String(value.toolProfile))
 }
 export function validateAutomationCapabilities(value: unknown): CronCapabilities {
   if (!record(value) || value.version !== 2 || typeof value.executionSupported !== 'boolean'
     || !Array.isArray(value.schedules) || !value.schedules.every(item => ['once', 'interval', 'calendar', 'legacy'].includes(item))
     || !Array.isArray(value.targets) || !value.targets.every(item => ['session', 'standalone', 'workspace'].includes(item))
-    || !Array.isArray(value.notificationPolicies) || !value.notificationPolicies.every(item => ['all_runs', 'silent'].includes(item))
+    || !Array.isArray(value.notificationPolicies) || !value.notificationPolicies.every(item => ['all_runs', 'on_alert', 'silent'].includes(item))
     || value.overlapPolicy !== 'skip' || value.missedRunPolicy !== 'skip' || value.manualRun !== false || value.authEnabledDispatch !== false
     || ['runHistory', 'ownedCancellation', 'persistentNotifications'].some(key => typeof value[key] !== 'boolean')) invalid('能力')
   return value as unknown as CronCapabilities

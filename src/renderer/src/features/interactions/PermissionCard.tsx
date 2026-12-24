@@ -1,6 +1,7 @@
-import { useId, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import type { PendingInteraction } from '@renderer/core/engine/pending'
 import { useModels } from '@renderer/core/engine/model-store'
+import { getGuardianConfig, updateGuardianConfig } from '@renderer/core/engine/security'
 import { Icon } from '@renderer/ui/icons'
 import { FileGlyph } from '../explorer/FileGlyph'
 import {
@@ -9,6 +10,16 @@ import {
   type PermissionSection,
   type PermissionValueNode
 } from './permission-presentation'
+import {
+  dismissGuardianEnableNudge,
+  observeGuardianPendingReview,
+  recordManualPermissionApproval,
+  resetGuardianStreak,
+  shouldShowGuardianEnableNudge
+} from './guardian-streak'
+
+let cachedGuardianProbe: { enabled: boolean; checkedAt: number } | null = null
+const GUARDIAN_PROBE_TTL_MS = 30_000
 import { groupAgentTools } from '../agents/agent-tool-groups'
 import { usePendingCardBodySpace } from './usePendingCardBodySpace'
 import { isCommandExecutionTool } from './tool-permission-presentation'
@@ -19,6 +30,7 @@ interface Props {
   blocked: boolean
   submitting: 'reply' | 'full-access' | null
   onReply: (values: string[], fullAccess?: boolean) => void
+  sessionId?: string
   allowFullAccess?: boolean
   allowAutomaticWait?: boolean
   docked?: boolean
@@ -265,6 +277,7 @@ export function PermissionCard({
   blocked,
   submitting,
   onReply,
+  sessionId,
   allowFullAccess = true,
   allowAutomaticWait = true,
   docked = false
@@ -275,7 +288,87 @@ export function PermissionCard({
     panelId = useId()
   const [selectedPage, setSelectedPage] = useState<string | null>(null)
   const [detailsExpanded, setDetailsExpanded] = useState(false)
+  const [guardianDisableState, setGuardianDisableState] = useState<'idle' | 'saving' | 'disabled' | 'error'>('idle')
+  const [guardianEnabled, setGuardianEnabled] = useState<boolean | null>(() => {
+    if (pending.guardianReview) return true
+    if (cachedGuardianProbe && Date.now() - cachedGuardianProbe.checkedAt < GUARDIAN_PROBE_TTL_MS) {
+      return cachedGuardianProbe.enabled
+    }
+    return null
+  })
+  const [guardianNudgeState, setGuardianNudgeState] = useState<'idle' | 'saving' | 'enabled' | 'dismissed' | 'error'>('idle')
   const panel = useRef<HTMLDivElement>(null)
+  const guardianPendingKey = pending.requestId || pending.toolCallId || pending.question
+  const guardianStreakWarning = useMemo(
+    () => observeGuardianPendingReview(sessionId, guardianPendingKey, pending.guardianReview),
+    [sessionId, guardianPendingKey, pending.guardianReview]
+  )
+  useEffect(() => {
+    if (pending.guardianReview) {
+      setGuardianEnabled(true)
+      cachedGuardianProbe = { enabled: true, checkedAt: Date.now() }
+      return
+    }
+    if (cachedGuardianProbe && Date.now() - cachedGuardianProbe.checkedAt < GUARDIAN_PROBE_TTL_MS) {
+      setGuardianEnabled(cachedGuardianProbe.enabled)
+      return
+    }
+    let alive = true
+    void getGuardianConfig()
+      .then((cfg) => {
+        cachedGuardianProbe = { enabled: cfg.enabled, checkedAt: Date.now() }
+        if (alive) setGuardianEnabled(cfg.enabled)
+      })
+      .catch(() => {
+        if (alive) setGuardianEnabled(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [pending.guardianReview])
+  const showGuardianEnableNudge =
+    guardianNudgeState !== 'dismissed' &&
+    guardianNudgeState !== 'enabled' &&
+    shouldShowGuardianEnableNudge(sessionId, {
+      guardianEnabled,
+      allowFullAccess,
+      hasGuardianReview: Boolean(pending.guardianReview)
+    })
+  const handleReplyWithTracking = (answers: string[], fullAccess?: boolean): void => {
+    if (answers.includes('approved') && !fullAccess && !pending.guardianReview) {
+      recordManualPermissionApproval(sessionId, guardianPendingKey)
+    }
+    onReply(answers, fullAccess)
+  }
+  const handleEnableGuardianFromNudge = async (): Promise<void> => {
+    if (guardianNudgeState === 'saving') return
+    setGuardianNudgeState('saving')
+    try {
+      const updated = await updateGuardianConfig({ enabled: true })
+      cachedGuardianProbe = { enabled: updated.enabled, checkedAt: Date.now() }
+      setGuardianEnabled(updated.enabled)
+      setGuardianNudgeState(updated.enabled ? 'enabled' : 'error')
+    } catch {
+      setGuardianNudgeState('error')
+    }
+  }
+  const handleDismissGuardianNudge = (): void => {
+    dismissGuardianEnableNudge()
+    setGuardianNudgeState('dismissed')
+  }
+  const handleDisableGuardian = async (): Promise<void> => {
+    if (guardianDisableState === 'saving' || guardianDisableState === 'disabled') return
+    setGuardianDisableState('saving')
+    try {
+      await updateGuardianConfig({ enabled: false })
+      cachedGuardianProbe = { enabled: false, checkedAt: Date.now() }
+      setGuardianEnabled(false)
+      resetGuardianStreak(sessionId)
+      setGuardianDisableState('disabled')
+    } catch {
+      setGuardianDisableState('error')
+    }
+  }
   const modelLabel = (value: string): string => {
     const model = models.find((item) => item.id === value || item.modelId === value)
     return model?.displayName || model?.modelId || value
@@ -452,6 +545,42 @@ export function PermissionCard({
       {rawButton}
     </div>
   ) : null
+  const resolvedConfirmLabel =
+    presentation.guardianNotice && presentation.confirmLabel === '允许'
+      ? '仍要允许'
+      : presentation.confirmLabel
+  const guardianNudgeBar = showGuardianEnableNudge ? (
+    <div className={`work-permission__guardian-nudge${compactDockedCommand ? ' work-permission__guardian-nudge--compact' : ''}`} role="note">
+      <Icon name="shield" size={13} />
+      <span className="work-permission__guardian-text">
+        已连续多次手动确认，可开启 <strong>Guardian</strong> 自动放行低风险操作
+        {guardianNudgeState === 'error' ? '（开启失败，请稍后在设置中重试）' : ''}
+      </span>
+      <div className="work-permission__guardian-nudge-actions">
+        <button
+          type="button"
+          className="btn btn--sm btn--primary"
+          disabled={guardianNudgeState === 'saving'}
+          onClick={() => void handleEnableGuardianFromNudge()}
+        >
+          {guardianNudgeState === 'saving' ? '开启中…' : '一键开启'}
+        </button>
+        <button
+          type="button"
+          className="btn btn--sm"
+          disabled={guardianNudgeState === 'saving'}
+          onClick={handleDismissGuardianNudge}
+        >
+          不再提示
+        </button>
+      </div>
+    </div>
+  ) : guardianNudgeState === 'enabled' ? (
+    <div className={`work-permission__guardian-nudge${compactDockedCommand ? ' work-permission__guardian-nudge--compact' : ''}`} role="status">
+      <Icon name="shield" size={13} />
+      <span className="work-permission__guardian-text">已开启 Guardian 自动审查，后续低风险操作将自动放行。</span>
+    </div>
+  ) : null
   const headingTitle = dockedSourceConflict ? `源码冲突 · ${presentation.title}` : presentation.title
   if (compactDockedCommand) {
     return (
@@ -494,9 +623,9 @@ export function PermissionCard({
                 className={`btn${option.value === 'approved' ? ' btn--primary' : ''}`}
                 disabled={blocked}
                 title={option.description}
-                onClick={() => onReply([option.value])}
+                onClick={() => handleReplyWithTracking([option.value])}
               >
-                {option.value === 'approved' ? presentation.confirmLabel : option.label}
+                {option.value === 'approved' ? resolvedConfirmLabel : option.label}
               </button>
             ))}
           </div>
@@ -519,6 +648,35 @@ export function PermissionCard({
             </span>
           </div>
         ) : null}
+        {guardianStreakWarning ? (
+          <div
+            className={`work-permission__guardian-breaker work-permission__guardian-breaker--compact work-permission__guardian-breaker--${guardianStreakWarning.kind}`}
+            role="status"
+          >
+            <span className="work-permission__guardian-text">
+              <strong>{guardianDisableState === 'disabled' ? '已关闭 Guardian 自动审查' : guardianStreakWarning.headline}</strong>
+              <span className="work-permission__guardian-reason">
+                {' · '}
+                {guardianDisableState === 'disabled'
+                  ? '后续操作将直接由你确认，不再等待自动审查。'
+                  : guardianDisableState === 'error'
+                    ? '关闭自动审查失败，请稍后在设置中手动调整。'
+                    : guardianStreakWarning.detail}
+              </span>
+            </span>
+            {guardianStreakWarning.canDisableGuardian && guardianDisableState !== 'disabled' ? (
+              <button
+                type="button"
+                className="btn btn--sm"
+                disabled={guardianDisableState === 'saving'}
+                onClick={() => void handleDisableGuardian()}
+              >
+                {guardianDisableState === 'saving' ? '关闭中…' : '暂关自动审查'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {guardianNudgeBar}
         {detailsExpanded ? (
           <section id={`${panelId}-details`} className="work-permission__command-details" aria-label="命令详情">
             {reasonText ? <p className="work-permission__reason">{reasonText}</p> : null}
@@ -631,6 +789,34 @@ export function PermissionCard({
           </span>
         </div>
       ) : null}
+      {guardianStreakWarning ? (
+        <div
+          className={`work-permission__guardian-breaker work-permission__guardian-breaker--${guardianStreakWarning.kind}`}
+          role="status"
+        >
+          <span className="work-permission__guardian-text">
+            <strong>{guardianDisableState === 'disabled' ? '已关闭 Guardian 自动审查' : guardianStreakWarning.headline}</strong>
+            <span className="work-permission__guardian-reason">
+              {' · '}
+              {guardianDisableState === 'disabled'
+                ? '后续操作将直接由你确认，不再等待自动审查。'
+                : guardianDisableState === 'error'
+                  ? '关闭自动审查失败，请稍后在设置中手动调整。'
+                  : guardianStreakWarning.detail}
+            </span>
+          </span>
+          {guardianStreakWarning.canDisableGuardian && guardianDisableState !== 'disabled' ? (
+            <button
+              type="button"
+              className="btn btn--sm"
+              disabled={guardianDisableState === 'saving'}
+              onClick={() => void handleDisableGuardian()}
+            >
+              {guardianDisableState === 'saving' ? '关闭中…' : '暂关自动审查'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {hasOverview ? (
         <div className="work-permission__overview">
           {presentation.summary ? (
@@ -734,6 +920,7 @@ export function PermissionCard({
         </div>
       ) : null}
 
+      {guardianNudgeBar}
       <footer className="work-permission__footer">
         {canGrantFullAccess ? (
           <button
@@ -742,7 +929,7 @@ export function PermissionCard({
             disabled={blocked}
             aria-label="本会话改为完全访问并放行"
             title="仅对本会话生效：放行当前操作，后续操作确认自动通过；提问仍需回答，可读写工作区外文件"
-            onClick={() => onReply(['approved'], true)}
+            onClick={() => handleReplyWithTracking(['approved'], true)}
           >
             <Icon name="shield" size={14} />
             {submitting === 'full-access' ? '切换并放行中…' : '完全访问并放行'}
@@ -758,9 +945,9 @@ export function PermissionCard({
                 className={`btn${primaryChoice ? (presentation.destructive && option.value === 'approved' ? ' btn--danger' : ' btn--primary') : ''}`}
                 disabled={blocked}
                 title={dockedSourceConflict ? dockedSourceChangeOptionTitle(option.description) : option.description}
-                onClick={() => onReply([option.value])}
+                onClick={() => handleReplyWithTracking([option.value])}
               >
-                {option.value === 'approved' ? presentation.confirmLabel : option.label}
+                {option.value === 'approved' ? resolvedConfirmLabel : option.label}
               </button>
             )
           })}

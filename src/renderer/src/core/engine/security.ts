@@ -445,3 +445,118 @@ export async function updateGuardianConfig(patch: Partial<GuardianConfig>): Prom
   }
   return normalizeGuardianConfig(result.data ?? body)
 }
+
+// ==================== 沙箱域名出网代理策略（proxy-only） ====================
+
+export interface NetworkPolicyConfig {
+  allowedProtocols: string[]
+  denyListEnabled: boolean
+  denyDomains: string[]
+  denyCidrs: string[]
+  allowListEnabled: boolean
+  allowDomains: string[]
+  blockPrivateIP: boolean
+  sandboxProxyEnabled: boolean
+  sandboxAllowedPorts: number[]
+  dnsCacheTtl: number
+  maxResponseBytes: number
+  timeoutMs: number
+}
+
+export const DEFAULT_NETWORK_POLICY_CONFIG: NetworkPolicyConfig = {
+  allowedProtocols: ['https:', 'http:'],
+  denyListEnabled: true,
+  denyDomains: ['metadata.google.internal', 'metadata.aws.internal'],
+  denyCidrs: [],
+  allowListEnabled: false,
+  allowDomains: [],
+  blockPrivateIP: true,
+  sandboxProxyEnabled: false,
+  sandboxAllowedPorts: [80, 443],
+  dnsCacheTtl: 300,
+  maxResponseBytes: 5 * 1024 * 1024,
+  timeoutMs: 30_000
+}
+
+export const SANDBOX_DOMAIN_PRESETS: ReadonlyArray<{ label: string; domains: readonly string[] }> = [
+  { label: 'npm', domains: ['registry.npmjs.org'] },
+  { label: 'PyPI', domains: ['pypi.org', 'files.pythonhosted.org'] },
+  { label: 'GitHub', domains: ['github.com', 'api.github.com', 'raw.githubusercontent.com'] },
+  { label: 'Go / Cargo', domains: ['proxy.golang.org', 'crates.io', 'static.crates.io'] }
+]
+
+/** 解析用户输入的域名白名单文本（支持换行、逗号、分号与空格分隔，自动去重与小写规范化）。 */
+export function parseDomainListInput(raw: string): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const part of raw.split(/[\s,;，；]+/)) {
+    const cleaned = part
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .replace(/:\d+$/, '')
+      .replace(/\.$/, '')
+    if (!cleaned || seen.has(cleaned)) continue
+    seen.add(cleaned)
+    result.push(cleaned)
+  }
+  return result
+}
+
+export function normalizeNetworkPolicyConfig(raw: unknown): NetworkPolicyConfig {
+  const record = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+  const toStringList = (value: unknown, fallback: string[]): string[] =>
+    Array.isArray(value)
+      ? Array.from(new Set(value.map(item => String(item).trim().toLowerCase()).filter(Boolean)))
+      : [...fallback]
+  const toPortList = (value: unknown, fallback: number[]): number[] => {
+    if (!Array.isArray(value)) return [...fallback]
+    const ports = Array.from(new Set(value.map(Number).filter(p => Number.isInteger(p) && p >= 1 && p <= 65535)))
+    return ports.length > 0 ? ports : [...fallback]
+  }
+  return {
+    allowedProtocols: toStringList(record.allowedProtocols, DEFAULT_NETWORK_POLICY_CONFIG.allowedProtocols),
+    denyListEnabled: typeof record.denyListEnabled === 'boolean' ? record.denyListEnabled : DEFAULT_NETWORK_POLICY_CONFIG.denyListEnabled,
+    denyDomains: toStringList(record.denyDomains, DEFAULT_NETWORK_POLICY_CONFIG.denyDomains),
+    denyCidrs: toStringList(record.denyCidrs, DEFAULT_NETWORK_POLICY_CONFIG.denyCidrs),
+    allowListEnabled: typeof record.allowListEnabled === 'boolean' ? record.allowListEnabled : DEFAULT_NETWORK_POLICY_CONFIG.allowListEnabled,
+    allowDomains: toStringList(record.allowDomains, DEFAULT_NETWORK_POLICY_CONFIG.allowDomains),
+    blockPrivateIP: typeof record.blockPrivateIP === 'boolean' ? record.blockPrivateIP : DEFAULT_NETWORK_POLICY_CONFIG.blockPrivateIP,
+    sandboxProxyEnabled: record.sandboxProxyEnabled === true,
+    sandboxAllowedPorts: toPortList(record.sandboxAllowedPorts, DEFAULT_NETWORK_POLICY_CONFIG.sandboxAllowedPorts),
+    dnsCacheTtl: typeof record.dnsCacheTtl === 'number' && Number.isFinite(record.dnsCacheTtl) ? record.dnsCacheTtl : DEFAULT_NETWORK_POLICY_CONFIG.dnsCacheTtl,
+    maxResponseBytes: typeof record.maxResponseBytes === 'number' && Number.isFinite(record.maxResponseBytes) ? record.maxResponseBytes : DEFAULT_NETWORK_POLICY_CONFIG.maxResponseBytes,
+    timeoutMs: typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs) ? record.timeoutMs : DEFAULT_NETWORK_POLICY_CONFIG.timeoutMs
+  }
+}
+
+function isNetworkPolicyEndpointUnsupported(result: { code: number; message: string }): boolean {
+  if (result.code === 404 || result.code === 405 || result.code === 501) return true
+  return /\b(?:404|405|501)\b|not\s+found|cannot\s+(?:get|put|post)\s+\/api\/v1\/security\/network-policy/i.test(result.message)
+}
+
+/** 读取网络与沙箱代理策略；旧引擎未实现 /security/network-policy 时优雅降级为默认关闭。 */
+export async function getNetworkPolicy(): Promise<NetworkPolicyConfig> {
+  const result = await request<unknown>({ method: 'GET', path: '/security/network-policy' })
+  if (!result.ok) {
+    if (isNetworkPolicyEndpointUnsupported(result)) return { ...DEFAULT_NETWORK_POLICY_CONFIG }
+    throw new Error(result.message || '读取沙箱网络代理设置失败')
+  }
+  return normalizeNetworkPolicyConfig(result.data)
+}
+
+/** 更新网络与沙箱代理策略；旧引擎未实现时优雅降级不报错。 */
+export async function updateNetworkPolicy(patch: Partial<NetworkPolicyConfig>): Promise<NetworkPolicyConfig> {
+  const result = await request<unknown>({
+    method: 'PUT',
+    path: '/security/network-policy',
+    body: patch
+  })
+  if (!result.ok) {
+    if (isNetworkPolicyEndpointUnsupported(result)) return normalizeNetworkPolicyConfig(patch)
+    throw new Error(result.message || '保存沙箱网络代理设置失败')
+  }
+  return normalizeNetworkPolicyConfig(result.data ?? patch)
+}
+

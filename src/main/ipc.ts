@@ -40,6 +40,15 @@ import type {
 import { engineRequest, engineUpload, isResultImageUnavailable, readResultImage, readResultImageThumbnail } from './engine/client'
 import { cancelRemoteAttachmentUpload, uploadRemoteAttachment } from './engine/upload-remote-attachment'
 import { saveWorkspaceFile } from './engine/save-workspace-file'
+import {
+  authorizeDroppedSessionBundle,
+  estimateSessionExport,
+  exportSessionBundle,
+  importSessionBundle,
+  inspectSessionBundle,
+  pickSessionImportBundle,
+  rollbackSessionImport
+} from './engine/session-portability'
 import { authorizeMediaAsset, saveMediaAsset } from './engine/media-stream'
 import { cancelFfmpegInstall, clearManagedFfmpeg, installManagedFfmpeg, pickFfmpegDirectory } from './engine/ffmpeg-installer'
 import { inspectLocalToolchains } from './local-toolchains-probe'
@@ -69,8 +78,9 @@ import {
   resizeTerminal,
   writeTerminal
 } from './terminal/pty-service'
+import { TerminalOutputCoalescer } from './terminal/output-coalescer'
 import { remoteTerminalService } from './terminal/remote-terminal'
-import { replaceWorkspace, resolveSearchToolsForUtility, searchWorkspace, previewReplaceWorkspace } from './search/search-service'
+import { replaceWorkspace, resolveSearchToolsForUtilityAsync, searchWorkspace, previewReplaceWorkspace } from './search/search-service'
 import { recordNativeDiagnostic } from './native-diagnostics'
 import { backgroundUtilitySupervisor } from './utility/supervisor'
 import { getSettings, updateSettings } from './settings-store'
@@ -611,6 +621,34 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     const owner = assertTrustedRenderer(event, '成果下载')
     return saveWorkspaceFile(input, owner)
   })
+  ipcMain.handle(IPC.invoke.sessionExportEstimate, (event, input) => {
+    assertTrustedRenderer(event, '会话导出预估')
+    return estimateSessionExport(input)
+  })
+  ipcMain.handle(IPC.invoke.sessionExportBundle, (event, input) => {
+    const owner = assertTrustedRenderer(event, '导出会话包')
+    return exportSessionBundle(input, owner)
+  })
+  ipcMain.handle(IPC.invoke.sessionPickImportBundle, (event) => {
+    const owner = assertTrustedRenderer(event, '选择会话包')
+    return pickSessionImportBundle(owner)
+  })
+  ipcMain.handle(IPC.invoke.sessionAuthorizeDroppedBundle, (event, filePath: unknown) => {
+    const owner = assertTrustedRenderer(event, '拖入会话包')
+    return authorizeDroppedSessionBundle(filePath, owner)
+  })
+  ipcMain.handle(IPC.invoke.sessionInspectBundle, (event, input) => {
+    const owner = assertTrustedRenderer(event, '预检会话包')
+    return inspectSessionBundle(input, owner)
+  })
+  ipcMain.handle(IPC.invoke.sessionImportBundle, (event, input) => {
+    const owner = assertTrustedRenderer(event, '导入会话包')
+    return importSessionBundle(input, owner)
+  })
+  ipcMain.handle(IPC.invoke.sessionRollbackImport, (event, input) => {
+    assertTrustedRenderer(event, '撤回会话导入')
+    return rollbackSessionImport(input)
+  })
   ipcMain.handle(IPC.invoke.engineAuthorizeMediaAsset, (event, input) => {
     const owner = assertTrustedRenderer(event, '媒体流式播放')
     return authorizeMediaAsset(input, owner)
@@ -847,6 +885,9 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   )
 
   backgroundUtilitySupervisor.configureKvDir(join(app.getPath('userData'), 'utility-kv'))
+  backgroundUtilitySupervisor.configureNextStepCachePath(
+    join(app.getPath('userData'), 'next-step-recommendations.db')
+  )
 
   ipcMain.handle(IPC.invoke.kvLoadAll, async (event) => {
     assertTrustedRenderer(event, '异步持久化状态读取')
@@ -964,18 +1005,27 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     return { engineScope, sessionId, answerKey }
   }
 
-  ipcMain.handle(IPC.invoke.nextStepCacheRead, (event, target: unknown) => {
+  ipcMain.handle(IPC.invoke.nextStepCacheRead, async (event, target: unknown) => {
     assertTrustedRenderer(event, '下一步建议缓存读取')
-    return nextStepCacheStore.read(parseNextStepTarget(target))
+    const parsed = parseNextStepTarget(target)
+    const delegated = await backgroundUtilitySupervisor.readNextStepCache(parsed)
+    if (delegated !== null) return delegated
+    return nextStepCacheStore.read(parsed)
   })
   ipcMain.handle(IPC.invoke.nextStepCacheWrite, (event, target: unknown, items: unknown) => {
     assertTrustedRenderer(event, '下一步建议缓存写入')
     if (!Array.isArray(items)) throw new Error('下一步建议缓存内容无效')
-    nextStepCacheStore.write(parseNextStepTarget(target), items)
+    const parsed = parseNextStepTarget(target)
+    if (!backgroundUtilitySupervisor.writeNextStepCache(parsed, items)) {
+      nextStepCacheStore.write(parsed, items)
+    }
   })
   ipcMain.handle(IPC.invoke.nextStepCacheInvalidate, (event, target: unknown) => {
     assertTrustedRenderer(event, '下一步建议缓存失效')
-    nextStepCacheStore.invalidate(parseNextStepTarget(target))
+    const parsed = parseNextStepTarget(target)
+    if (!backgroundUtilitySupervisor.invalidateNextStepCache(parsed)) {
+      nextStepCacheStore.invalidate(parsed)
+    }
   })
   ipcMain.handle(IPC.invoke.nextStepCacheDeleteSession, (event, engineScope: unknown, sessionId: unknown) => {
     assertTrustedRenderer(event, '下一步建议缓存删除')
@@ -985,7 +1035,9 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     ) {
       throw new Error('下一步建议缓存会话标识无效')
     }
-    nextStepCacheStore.deleteSession(engineScope, sessionId)
+    if (!backgroundUtilitySupervisor.deleteNextStepCacheSession(engineScope, sessionId)) {
+      nextStepCacheStore.deleteSession(engineScope, sessionId)
+    }
   })
 
   // ── 设置 ──
@@ -1209,7 +1261,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ): void => handleTrusted(channel, 'Git 操作', (event, ...args: Args) => guard(() => handler(event, ...args)))
 
   handleGit(IPC.invoke.gitInit, (_e, cwd: string) => gitService.init(cwd))
-  handleGit(IPC.invoke.gitStatus, (_e, cwd: string) => gitService.status(cwd))
+  handleGit(IPC.invoke.gitStatus, (_e, cwd: string, options?: { mode?: 'complete' | 'tracked' }) => gitService.status(cwd, options))
   handleGit(IPC.invoke.gitLeaseStatus, async (_e, cwd: string) => ({ success: true, lease: await mainGitLeaseStatus(cwd) }))
   handleGit(IPC.invoke.gitRecoverLease, async (_e, cwd: string, generation: string) => ({ success: true, lease: await recoverMainGitLease(cwd, generation) }))
   handleGit(IPC.invoke.gitOutputList, async (_e, cwd?: string) => ({ success: true, entries: listGitOutput(cwd) }))
@@ -1416,6 +1468,9 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   handleGit(IPC.invoke.gitShowCommitFile, (_e, cwd: string, hash: string, path: string) =>
     gitService.showCommitFile(cwd, hash, path)
   )
+  handleGit(IPC.invoke.gitCompareBranch, (_e, cwd: string, baseRef: string) =>
+    gitService.compareBranch(cwd, baseRef)
+  )
   handleGit(IPC.invoke.gitFileHistory, (_e, cwd: string, path: string, limit?: number, cursor?: string) =>
     gitService.fileHistory(cwd, path, limit, cursor)
   )
@@ -1463,7 +1518,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
         query,
         resolvedOptions,
         resolvedExcludes,
-        resolveSearchToolsForUtility()
+        await resolveSearchToolsForUtilityAsync()
       )
       if (utilityPromise) {
         try {
@@ -1506,7 +1561,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
         options,
         replaceText,
         resolvedExcludes,
-        resolveSearchToolsForUtility()
+        await resolveSearchToolsForUtilityAsync()
       )
       if (utilityPromise) {
         try {
@@ -1521,21 +1576,44 @@ export function registerIpcHandlers(quitApplication: () => void): void {
 
   // ── 终端（node-pty，多实例按 id 路由）──
   // 数据回发绑定到发起窗口：单窗口应用下等价于全局广播，但语义上更准确。
+  // 高频输出按发起窗口走 16ms 合帧背压，退出/关闭前先同步冲刷确保不丢尾字节。
+  const terminalCoalescers = new Map<number, TerminalOutputCoalescer>()
+  const terminalCoalescerFor = (sender: WebContents): TerminalOutputCoalescer => {
+    const existing = terminalCoalescers.get(sender.id)
+    if (existing) return existing
+    const created = new TerminalOutputCoalescer({
+      emit: (id, chunk) => {
+        if (!sender.isDestroyed()) sender.send(IPC.event.terminalData, { id, chunk })
+      }
+    })
+    terminalCoalescers.set(sender.id, created)
+    sender.once('destroyed', () => {
+      created.dispose()
+      if (terminalCoalescers.get(sender.id) === created) terminalCoalescers.delete(sender.id)
+    })
+    return created
+  }
+
   handleTrusted(IPC.invoke.terminalCreate, '创建终端', async (event, input: TerminalCreateInput) => {
     const sender = event.sender
+    const coalescer = terminalCoalescerFor(sender)
     if (engineHost.getSnapshot().mode === 'remote') {
       await engineHost.prepareRequestHeaders()
       return remoteTerminalService.create(input, {
-        onData: (id, chunk) => { if (!sender.isDestroyed()) sender.send(IPC.event.terminalData, { id, chunk }) },
-        onExit: (info) => { if (!sender.isDestroyed()) sender.send(IPC.event.terminalExit, info) }
+        onData: (id, chunk) => { coalescer.push(id, chunk) },
+        onExit: (info) => {
+          coalescer.flush(info.id)
+          if (!sender.isDestroyed()) sender.send(IPC.event.terminalExit, info)
+        }
       })
     }
     return createTerminal(
       input,
       (id, chunk) => {
-        if (!sender.isDestroyed()) sender.send(IPC.event.terminalData, { id, chunk })
+        coalescer.push(id, chunk)
       },
       (info) => {
+        coalescer.flush(info.id)
         if (!sender.isDestroyed()) sender.send(IPC.event.terminalExit, info)
       }
     )
@@ -1548,7 +1626,8 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     if (remoteTerminalService.owns(id)) return remoteTerminalService.resize(id, cols, rows)
     return resizeTerminal(id, cols, rows)
   })
-  handleTrusted(IPC.invoke.terminalDispose, '关闭终端', (_event, id: string) => {
+  handleTrusted(IPC.invoke.terminalDispose, '关闭终端', (event, id: string) => {
+    terminalCoalescers.get(event.sender.id)?.drop(id)
     if (remoteTerminalService.owns(id)) return remoteTerminalService.dispose(id)
     return disposeTerminal(id)
   })

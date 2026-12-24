@@ -53,7 +53,7 @@ import {
   shouldSkipCachedView,
   buildVersionFingerprint,
   fingerprintMatchesActivity,
-  fingerprintMatchesRootRun,
+  fingerprintMatchesStatus,
   sessionViewCache
 } from './session-view-cache'
 import type { SessionTaskActivity } from '@renderer/features/sessions/state'
@@ -166,6 +166,9 @@ export type TimelineItem =
   | { kind: 'interaction' }
 
 export interface ChatMessage {
+  processWindow?: EngineHistoryRow['processWindow']
+  /** Search returns physical text rows; playback can merge them into one reply. */
+  historyTextRows?: { id: string; start: number }[]
   finalResult?: import('@shared/final-result').FinalResult
   publishedChildFence?: import('@shared/published-child').PublishedChildFence
   runId?: string
@@ -350,6 +353,17 @@ export interface ChatSessionModelContext {
   compaction?: RootRunCompaction
 }
 
+export interface DisplayReadOptions {
+  complete?: boolean
+  background?: boolean
+  fullBodies?: boolean
+  processPage?: number | 'summary'
+  signal?: AbortSignal
+  selectedTurnIds?: ReadonlySet<string>
+  /** An export reads a consistent transcript without replacing the reader's page. */
+  onTranscript?: (messages: ChatMessage[], turns: DisplayHistoryTurn[], loaded: string[]) => void
+}
+
 const DISPLAY_HISTORY_COMMIT_DELAY_MS = 32
 
 export function useChat(options: {
@@ -391,7 +405,8 @@ export function useChat(options: {
   displayHistoryLoading: boolean
   displayHistoryError: string | null
   displayHistoryCompleteness: DisplayHistoryCompleteness | null
-  loadDisplayTurn: (sessionId: string, userMessageId?: string, complete?: boolean, background?: boolean, fullBodies?: boolean) => Promise<boolean>
+  retainDisplayViewport: (sessionId: string, ids: string[]) => void
+  loadDisplayTurn: (sessionId: string, userMessageId?: string, options?: DisplayReadOptions) => Promise<boolean>
   /** 会话待办清单（引擎 todo 工具维护，随 \x00__todo__ 帧整表下发） */
   todos: EngineTodo[]
   assignTodos: (groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]) => Map<string, EngineTodo[]>
@@ -666,6 +681,10 @@ export function useChat(options: {
   }, [cancelDisplayHistoryCommit])
   useEffect(() => cancelDisplayHistoryCommit, [cancelDisplayHistoryCommit])
   const displayLiveTurnIdsRef = useRef(new Set<string>())
+  const displayViewportRef = useRef<{ sessionId: string; ids: string[] } | null>(null)
+  const retainDisplayViewport = useCallback((sessionId: string, ids: string[]) => {
+    displayViewportRef.current = { sessionId, ids }
+  }, [])
   const displayReadQueueRef = useRef(new DisplayHistoryReadScheduler())
   const displayForegroundCountRef = useRef(0)
   const displayForegroundEpochRef = useRef(0)
@@ -681,6 +700,7 @@ export function useChat(options: {
     hydratedDisplayKeyRef.current = null
     cancelDisplayHistoryCommit()
     displayHistoryRef.current = null
+    displayViewportRef.current = null
     displayLiveTurnIdsRef.current.clear()
     displayReadQueueRef.current.reset()
     displayForegroundEpochRef.current += 1
@@ -1874,12 +1894,13 @@ export function useChat(options: {
     if (hydration && hydration.source === source && hydration.sessionId === snapshot.sessionId &&
       hydration.snapshotId === snapshot.publishedUsage?.snapshotId) hydration.activate()
   }, [])
-  const loadDisplayTurn = useCallback((sessionId: string, userMessageId?: string, complete = false, background = false, fullBodies = false): Promise<boolean> => {
+  const loadDisplayTurn = useCallback((sessionId: string, userMessageId?: string, options: DisplayReadOptions = {}): Promise<boolean> => {
+    const { complete = false, background = false, fullBodies = false, processPage, signal, onTranscript } = options
     if (commandOwner !== 'work' || !sessionId || !isEngineReady() || renderSource !== getEngineSource() ||
       viewSessionRef.current !== sessionId) return Promise.resolve(false)
     const scope = recoveryScope(sessionId)
     // Until DELETE settles the engine still serves the old turn, including on tail refresh.
-    const current = (): boolean => scopeIsCurrent(scope) && !historyMutationGuard.blocked(scope) &&
+    const current = (): boolean => !signal?.aborted && scopeIsCurrent(scope) && !historyMutationGuard.blocked(scope) &&
       pendingDeleteRef.current?.sessionId !== sessionId
     if (!current()) return Promise.resolve(false)
     const read = async (scheduledCurrent: () => boolean): Promise<boolean> => {
@@ -1890,11 +1911,14 @@ export function useChat(options: {
         const boundBodies = (cache: DisplayHistoryCache): DisplayHistoryCache => {
           if (complete) return cache
           const keep = new Set(cache.page.turns.slice(-6).map(turn => turn.userMessageId))
+          const viewport = displayViewportRef.current
+          const visible = viewport?.sessionId === sessionId ? viewport.ids : []
+          for (const id of visible) keep.add(id)
           for (const id of cache.page.loadedTurnIds) keep.add(id)
           const active = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
           if (active?.userMessageId) keep.add(active.userMessageId)
           if (userMessageId) keep.add(userMessageId)
-          return boundDisplayHistoryBodies(cache, keep)
+          return boundDisplayHistoryBodies(cache, keep, undefined, undefined, userMessageId ?? visible[0])
         }
         const ingestDisplayRuns = (cache: DisplayHistoryCache): void => {
           for (const run of cache.page.rootRuns ?? []) {
@@ -1920,22 +1944,41 @@ export function useChat(options: {
           if (complete && !userMessageId && previous.page.turns.every(turn => previous.bodies.has(turn.userMessageId))) return true
           if (!complete && userMessageId && previous.bodies.has(userMessageId)) return true
         }
-        const loaded = await loadCompleteDisplayHistory({ sessionId, previous, userMessageId, complete,
+        // Explicit reveals and export request ordinary rows. Only viewport
+        // reads and a process page opt in to the smaller display projection.
+        const windowed = !fullBodies && (background || !complete && (!userMessageId || processPage !== undefined))
+        const selectedTurnIds = onTranscript && complete ? options.selectedTurnIds : undefined
+        const sparse = selectedTurnIds && previous && selectedTurnIds.size * 2 < previous.page.turns.length
+        let limit = (userMessageId && !complete) || sparse ? 1 : 10
+        if (background && userMessageId && !complete && previous) {
+          const start = previous.page.turns.findIndex(turn => turn.userMessageId === userMessageId)
+          while (start >= 0 && limit < 5 && start + limit < previous.page.turns.length &&
+            !previous.bodies.has(previous.page.turns[start + limit].userMessageId)) limit++
+        }
+        const loaded = await loadCompleteDisplayHistory({ sessionId, previous, userMessageId, complete, limit, fullBodies, allowProcessWindows: windowed, selectedTurnIds,
           current: valid,
-           onPage: cache => {
+          onPage: !complete || onTranscript ? undefined : cache => {
             if (!valid()) return
-             const bounded = boundBodies(cache)
-             ingestDisplayRuns(bounded)
-             publishDisplayHistory(bounded, background)
+            const bounded = boundBodies(cache)
+            ingestDisplayRuns(bounded)
+            publishDisplayHistory(bounded, background)
           },
-           request: (anchor, limit, index?: DisplayHistoryPage) => engine.request<unknown>({ method: 'GET', path: '/conversation/display',
-             query: { sessionId, initialDisplay: fullBodies ? '0' : '1', limit: String(limit), groupRootFollowups: 'true', groupSteers: 'true',
-               ...(index ? { includeTurns: '0', indexRevision: index.revision, indexMutationRevision: index.mutationRevision } : {}),
-               ...(anchor ? { anchorMessageId: anchor } : {}) } }) })
+          request: (anchor, limit, index?: DisplayHistoryPage) => engine.request<unknown>({ method: 'GET', path: '/conversation/display',
+            query: { sessionId, initialDisplay: fullBodies ? '0' : '1', limit: String(limit), groupRootFollowups: 'true', groupSteers: 'true',
+              ...(windowed ? { displayMode: 'window' } : {}),
+              ...(typeof processPage === 'number' && anchor === userMessageId ? { processPage: String(processPage) } : {}),
+              ...(index ? { includeTurns: '0', indexRevision: index.revision, indexMutationRevision: index.mutationRevision } : {}),
+              ...(anchor ? { anchorMessageId: anchor } : {}) } }) })
         if (!loaded || !valid()) return false
-         const { cache: loadedCache, missingAnchor } = loaded
-         const cache = boundBodies(loadedCache)
-         ingestDisplayRuns(cache)
+        const { cache: loadedCache, missingAnchor } = loaded
+        if (onTranscript) {
+          if (missingAnchor) return false
+          onTranscript(mergeDisplayHistory(loadedCache, messagesRef.current, displayLiveTurnIdsRef.current,
+            [...rootRunsRef.current.values()]), loadedCache.page.turns, [...loadedCache.bodies.keys()])
+          return true
+        }
+        const cache = boundBodies(loadedCache)
+        ingestDisplayRuns(cache)
         displayUnsupportedRef.current = false
         const mutated = previous?.sessionId === sessionId && previous.page.mutationRevision !== cache.page.mutationRevision
         if (mutated) {
@@ -1955,7 +1998,7 @@ export function useChat(options: {
           displayUnsupportedRef.current = unsupported
           // Background viewport prefetches report retryable failures locally on
           // the affected row instead of interrupting reading with a top banner.
-          if (!background || unsupported) {
+          if ((!background && typeof processPage !== 'number' && !onTranscript) || unsupported) {
             setDisplayHistoryError(cause instanceof Error ? cause.message : '加载完整对话失败，请重试')
           }
         }
@@ -2002,27 +2045,38 @@ export function useChat(options: {
     const source = scope.source
     const generation = ++historyRequestRef.current
     const current = () => scopeIsCurrent(scope) && generation === historyRequestRef.current && !activeStreamRef.current
+    const started = performance.now()
+    let stage = 'capabilities'
+    // Only fixed labels, numeric codes and duration. No request, message or session identifiers.
+    const recordFailure = (code: number): void => {
+      console.warn('[chat-recovery] snapshot failed', { stage, code: Number.isFinite(code) ? code : 0, elapsedMs: Math.round(performance.now() - started) })
+    }
     try {
       const capabilities = await engine.getSubagentCapabilities()
       const protocol = capabilities.protocol
       if (!current()) return { kind: 'stale' }
+      stage = 'request'
       const [result] = await Promise.all([
-        engine.request<ChatRecoverySnapshot>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}), method: 'GET', path: '/chat/snapshot', query: { sessionId, ...(commandOwner === 'work' ? { initialDisplay: '1' } : {}), ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : {}) } }),
+        engine.request<ChatRecoverySnapshot>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}), method: 'GET', path: '/chat/snapshot', query: { sessionId, ...(commandOwner === 'work' ? { initialDisplay: '1', displayMode: 'window' } : {}), ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : {}) } }),
         capabilities.childRecovery ? Promise.resolve() : refreshSubagentRuns(sessionId).catch(() => {})
       ])
       if (!current()) return { kind: 'stale' }
       if (!result.ok || !result.data || result.data.schemaVersion !== 1 || result.data.sessionId !== sessionId ||
         result.data.eventId !== null && !parseEngineStreamCursor(result.data.eventId)) {
+        if (result.ok) stage = 'validation'
+        recordFailure(result.code)
         const message = !result.ok && result.message ? result.message : '无法读取任务历史，正在重新连接'
         setHistoryError(message)
         const failure = result.ok ? 'retry' : recoveryFailure(result.code, message)
         if (typeof failure === 'object') sessionViewCache.invalidate(source, getEngineStorageKey(), sessionId)
         return typeof failure === 'object' ? { kind: 'blocked', message: failure.blocked } : { kind: 'retry' }
       }
+      stage = 'child-recovery'
       const snapshot = capabilities.childRecovery
         ? await prepareInView(result.data, source, () => scopeIsCurrent(scope) && generation === historyRequestRef.current)
         : result.data
       if (!current()) return { kind: 'stale' }
+      stage = 'replay'
       const restored = restoreChatSnapshot(snapshot)
       displayLiveTurnIdsRef.current.clear()
       if (snapshot.source !== 'persisted' && snapshot.run) displayLiveTurnIdsRef.current.add(snapshot.run.userMessageId)
@@ -2110,6 +2164,7 @@ export function useChat(options: {
       const message = cause instanceof Error ? cause.message : '无法读取任务历史，正在重新连接'
       setHistoryError(message)
       const code = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'number' ? cause.code : 0
+      recordFailure(code)
       const failure = recoveryFailure(code, message)
       if (typeof failure === 'object') sessionViewCache.invalidate(source, getEngineStorageKey(), sessionId)
       return typeof failure === 'object' ? { kind: 'blocked', message: failure.blocked } : { kind: 'retry' }
@@ -2331,10 +2386,11 @@ export function useChat(options: {
         return resumeStream(sessionId)
       }
 
-      const cursorUnchanged = !statusLastEventId || statusLastEventId === consumedEventIdRef.current
-      const runUnchanged = fingerprintMatchesRootRun(fingerprint, statusRun)
+      const unchanged = fingerprintMatchesStatus(fingerprint, statusRun, {
+        finished: result.data.finished, lastEventId: statusLastEventId
+      })
       const emptyConsistent = statusRun !== undefined || restoredEmptySessionRef.current === sessionId || messagesRef.current.length > 0
-      if (!viewStaleRef.current && runUnchanged && cursorUnchanged && emptyConsistent) {
+      if (!viewStaleRef.current && unchanged && emptyConsistent) {
         if (streamingRef.current) setStreaming(false)
         void refreshCommandJobs(sessionId).catch(() => {})
         void refreshSubagentRuns(sessionId).catch(() => {})
@@ -3181,6 +3237,7 @@ export function useChat(options: {
     displayHistoryError,
     displayHistoryCompleteness: displayHistory?.page.completeness ?? null,
     loadDisplayTurn,
+    retainDisplayViewport,
     todos,
     assignTodos,
     pendingMcpElicitations,

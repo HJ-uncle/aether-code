@@ -15,10 +15,15 @@ import {
   subscribeEngineSource
 } from '@renderer/core/engine/source'
 import { sortedBranchesOf, type GitStoreState } from '@renderer/core/git/git-store'
-import { retainSessionGitStore, sessionGitStoreFor } from '@renderer/core/git/session-git-store'
+import {
+  bindSessionGitStore,
+  retainSessionGitStore,
+  sessionGitStoreFor
+} from '@renderer/core/git/session-git-store'
 import { wireGitStoreLiveSync } from '@renderer/core/git/store-live-sync'
 import {
   getWorkGitRepository,
+  gitRepositoryKey,
   subscribeWorkGitRepository
 } from '@renderer/core/git/work-repository-selection'
 import { runGitRemoteAction } from '@renderer/core/git/git-remote-actions'
@@ -33,6 +38,7 @@ import { Popover } from '@renderer/ui/Popover'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { pickDivergedStrategy } from './DivergedStrategyDialog'
 import { buildGitStatusBarViewModel } from './git-status-bar-model'
+import { sessionMatchesGitWorkspace } from './git-workspace-session'
 
 function relativeTime(iso: string): string {
   const t = new Date(iso).getTime()
@@ -98,13 +104,16 @@ export function GitStatusBarWidget(): JSX.Element | null {
 
   if (!sessionId || !cwd || !engineReady) return null
 
+  const repoKey = gitRepositoryKey(cwd, repositoryPath, sessionId)
+
   return (
     <SessionGitStatusBarWidget
-      key={JSON.stringify([source, sessionId, cwd, repositoryPath])}
+      key={JSON.stringify([source, repoKey])}
       source={source}
       sessionId={sessionId}
       cwd={cwd}
       repositoryPath={repositoryPath}
+      repoKey={repoKey}
     />
   )
 }
@@ -113,13 +122,17 @@ function SessionGitStatusBarWidget({
   source,
   sessionId,
   cwd,
-  repositoryPath
+  repositoryPath,
+  repoKey
 }: {
   source: number
   sessionId: string
   cwd: string
   repositoryPath: string
+  repoKey: string
 }): JSX.Element | null {
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
   const store = useMemo(
     () => sessionGitStoreFor(source, sessionId, cwd, repositoryPath),
     [source, sessionId, cwd, repositoryPath]
@@ -136,18 +149,20 @@ function SessionGitStatusBarWidget({
   const probedRemotesRef = useRef('')
 
   useEffect(() => retainSessionGitStore(store), [store])
+  useEffect(() => bindSessionGitStore(store, sessionId), [store, sessionId])
 
   useEffect(() => {
     return wireGitStoreLiveSync({
       store,
-      target: () => JSON.stringify([source, sessionId, cwd, repositoryPath]),
+      target: () => JSON.stringify([source, repoKey]),
       cwd: () => cwd || null,
       eligible: () => Boolean(cwd && isEngineReady()),
-      sessionId: () => sessionId,
+      sessionId: () => sessionIdRef.current,
+      matchesSession: (id) => sessionMatchesGitWorkspace(id, sessionIdRef.current, cwd),
       profile: 'general',
       initialDelayMs: 400
     })
-  }, [store, source, sessionId, cwd, repositoryPath])
+  }, [store, source, repoKey, cwd])
 
   // 本地分支未绑定上游时，按仓库按需探测一次远程列表，以决定是否显示「发布分支」按钮
   useEffect(() => {

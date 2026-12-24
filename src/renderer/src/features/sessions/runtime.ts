@@ -2,13 +2,14 @@ import type { CommandJobSnapshot } from '@shared/command-job'
 import type { EngineTodo, McpElicitationWireEvent } from '@shared/ipc'
 import { EMPTY_MCP_EVENT_STATE } from '@renderer/core/engine/mcp-elicitation-state'
 import { AttachmentUploadQueue, type PendingUpload } from './attachment-upload-queue'
+import { SESSION_IMPORTED_EVENT } from './session-portability'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
 import { parseGeneratedSessionTitle, sessionTaskTitle, SESSION_TITLE_SYSTEM_PROMPT, sessionTitlePrompt } from './task-title'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
 import { consumedSessionResourcePatch, sessionResourceSelection } from '../workspace/resource-selection'
-import { useChat, type ChatAttachment, type ChatMessage, type ChatSendAdmission, type SendOptions } from '@renderer/core/engine/useChat'
+import { useChat, type DisplayReadOptions, type ChatAttachment, type ChatMessage, type ChatSendAdmission, type SendOptions } from '@renderer/core/engine/useChat'
 import { attachmentSha256, ChatRequestRejectedError } from '@renderer/core/engine/chat-send-request'
 import { MEDIA_TURN_CONNECTION_CHANGED, readMediaTurnOverrides, type MediaTurnField, type MediaTurnOverrides, type MediaTurnSlot } from '@shared/media-turn-overrides-contract'
 import { MEDIA_TURN_DELEGATES, directMediaFromDraft, editMediaTurnDraft, mediaTurnDraftForHistory, mediaTurnDraftIssue, mediaTurnOverridesFromDraft, restoreMediaTurnDelegates, retainMediaTurnDelegates, retainMediaTurnPrimary, retainMediaTurnSlot, selectedMediaTurnModels, type MediaTurnDraft } from '@renderer/core/engine/media-turn-draft'
@@ -2125,6 +2126,19 @@ export function useSessionController(options?: SessionControllerOptions) {
     [engineReady, flushSessionDrafts, hydrateCachedView, source, isHistoryReady, chat.historyError, triggerForceHistory]
   )
 
+  useEffect(() => {
+    const onSessionImported = (event: Event): void => {
+      const detail = (event as CustomEvent<{ sessionId?: string; source?: string }>).detail
+      if (!detail?.sessionId || (detail.source !== undefined && detail.source !== source)) return
+      if (detail.sessionId === activeId) {
+        detachView({ sessionId: detail.sessionId, saveSnapshot: false })
+        triggerForceHistory()
+      }
+    }
+    window.addEventListener(SESSION_IMPORTED_EVENT, onSessionImported)
+    return () => window.removeEventListener(SESSION_IMPORTED_EVENT, onSessionImported)
+  }, [activeId, source, detachView, triggerForceHistory])
+
   const renameTask = useCallback(
     (id: string, title: string): void => {
       const next = title.trim().replace(/\s+/g, ' ').slice(0, 80)
@@ -3923,7 +3937,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     [activeId, chat.loadArchive]
   )
   const loadDisplayTurn = useCallback(
-    (userMessageId?: string, complete = false, background = false, fullBodies = false) => activeId ? chat.loadDisplayTurn(activeId, userMessageId, complete, background, fullBodies) : Promise.resolve(false),
+    (userMessageId?: string, options?: DisplayReadOptions) => activeId ? chat.loadDisplayTurn(activeId, userMessageId, options) : Promise.resolve(false),
     [activeId, chat.loadDisplayTurn]
   )
   const clearError = useCallback(() => setError(null), [])
@@ -4026,6 +4040,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     displayHistoryError: restored ? chat.displayHistoryError : null,
     displayHistoryCompleteness: restored ? chat.displayHistoryCompleteness : null,
     loadDisplayTurn,
+    retainDisplayViewport: chat.retainDisplayViewport,
     pendingUploads,
     retryUpload: (id: string) => { if (pendingUploads.some(item => item.id === id)) void uploads.retry(id, runUpload) },
     removeUpload: uploads.remove,

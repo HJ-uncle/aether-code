@@ -18,6 +18,8 @@ import path from 'node:path'
 import type {
   GitBlameLine,
   GitBlameResult,
+  GitBranchCompareFile,
+  GitBranchCompareResult,
   GitBranchInfo,
   GitBranchInfoResult,
   GitBranchListResult,
@@ -44,6 +46,7 @@ import type {
   GitResult,
   GitStashEntry,
   GitStashListResult,
+  GitStatusMode,
   GitStatusResult,
   GitSuggestMessageResult,
   GitTagListResult,
@@ -53,6 +56,7 @@ import type {
 import { classifyGitError, gitErrorMessage } from '../../shared/git-error-state'
 import { assertAllowed } from '../fs/file-service'
 import { gitProcessEnvironment, resolveGitExecutable } from './git-resolver'
+import { hardenGitArgs } from './git-security'
 import { withMainGitOperation, mainGitProcessScope } from './git-operation'
 import { repositoryFailureMetadata } from './repository-lease'
 import { parseGitRemotes } from './parsers'
@@ -299,7 +303,7 @@ async function runGit(cwd: string, args: string[]): Promise<string>{
   const startedAt = Date.now()
   try {
     const out = await withGitLockRetry(() =>
-      mainGitProcessScope().run(resolveGitExecutable(), ['-c','core.quotePath=false',...args], {cwd,env:gitProcessEnvironment(),timeoutMs,maxBytes:GIT_MAX_BUFFER})
+      mainGitProcessScope().run(resolveGitExecutable(), hardenGitArgs(args), {cwd,env:gitProcessEnvironment(),timeoutMs,maxBytes:GIT_MAX_BUFFER})
     )
     recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: true })
     return out
@@ -315,7 +319,7 @@ async function runGitWithInput(cwd: string, args: string[], input: string): Prom
   const startedAt = Date.now()
   try {
     await withGitLockRetry(() =>
-      mainGitProcessScope().run(resolveGitExecutable(), ['-c','core.quotePath=false',...args], {cwd,env:gitProcessEnvironment(),input,timeoutMs,maxBytes:GIT_MAX_BUFFER}).then(()=>undefined)
+      mainGitProcessScope().run(resolveGitExecutable(), hardenGitArgs(args), {cwd,env:gitProcessEnvironment(),input,timeoutMs,maxBytes:GIT_MAX_BUFFER}).then(()=>undefined)
     )
     recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: true })
   } catch (error) {
@@ -400,21 +404,24 @@ function mapChangeType(code: string | undefined): GitChangeType | null {
 const inFlightStatus = new Map<string, Promise<GitStatusResult>>()
 
 /**
- * 读取工作区状态：`status --porcelain=v2 --untracked-files=all --renames`，
- * 再补 numstat（暂存区与工作区各一次）与合并状态（MERGE_HEAD/MERGE_MSG）。
+ * 读取工作区状态：
+ * - `mode: 'tracked'`（快车道）：跳过全目录 `--untracked-files=all` 扫描与逐文件行数统计，几十毫秒返回分支与已追踪变更；
+ * - `mode: 'complete'`（默认）：完整 `--untracked-files=all` + numstat + 合并状态。
  */
-export async function status(cwd: string): Promise<GitStatusResult>{
-  const key = process.platform === 'win32' ? resolveCwd(cwd).toLowerCase() : resolveCwd(cwd)
+export async function status(cwd: string, options?: { mode?: GitStatusMode }): Promise<GitStatusResult>{
+  const mode: GitStatusMode = options?.mode === 'tracked' ? 'tracked' : 'complete'
+  const normalizedCwd = process.platform === 'win32' ? resolveCwd(cwd).toLowerCase() : resolveCwd(cwd)
+  const key = `${mode}:${normalizedCwd}`
   const existing = inFlightStatus.get(key)
   if (existing) return existing
-  const pending = runStatus(cwd).finally(() => {
+  const pending = runStatus(cwd, mode).finally(() => {
     if (inFlightStatus.get(key) === pending) inFlightStatus.delete(key)
   })
   inFlightStatus.set(key, pending)
   return pending
 }
 
-async function runStatus(cwd: string): Promise<GitStatusResult>{
+async function runStatus(cwd: string, mode: GitStatusMode): Promise<GitStatusResult>{
   return withMainGitOperation(cwd, async () => {
   const root = resolveCwd(cwd)
   try {
@@ -430,10 +437,11 @@ async function runStatus(cwd: string): Promise<GitStatusResult>{
     return fail(error) as GitStatusResult
   }
   if (!repository) {
-    return { success: true, isRepo: false, files: [] }
+    return { success: true, isRepo: false, files: [], phase: mode }
   }
   try {
-    const out = await runGit(root, ['-c', 'status.relativePaths=true', 'status', '--porcelain=v2', '--branch', '--show-stash', '--untracked-files=all', '--renames'])
+    const untrackedArg = mode === 'tracked' ? '--untracked-files=no' : '--untracked-files=all'
+    const out = await runGit(root, ['-c', 'status.relativePaths=true', 'status', '--porcelain=v2', '--branch', '--show-stash', untrackedArg, '--renames'])
     const files: GitFileChange[] = []
 
     for (const line of out.split('\n')) {
@@ -500,9 +508,11 @@ async function runStatus(cwd: string): Promise<GitStatusResult>{
       }
     }
 
-    await fillStatusStats(root, files, args => runGit(root, args))
+    if (mode === 'complete') {
+      await fillStatusStats(root, files, args => runGit(root, args))
+    }
     const mergeState = await readMergeState(root)
-    return { success: true, isRepo: true, files, ...mergeState,
+    return { success: true, isRepo: true, files, phase: mode, ...mergeState,
       branchInfo: parseBranchInfo(out),
       headOid: /^# branch\.oid (\S+)/m.exec(out)?.[1],
       stashCount: Number(/^# stash (\d+)/m.exec(out)?.[1] ?? 0)
@@ -2185,6 +2195,111 @@ export async function showCommitFile(cwd: string, hash: string, filePath: string
     return fail(error)
   }
 
+  }, true, false)
+}
+
+/**
+ * 本地分支对比（baseRef...HEAD）：只读查询 merge-base、领先提交数与文件差异清单。
+ * 拒绝以 `-` 开头或含控制字符的 ref，避免 git 参数注入。
+ */
+export async function compareBranch(cwd: string, baseRef: string): Promise<GitBranchCompareResult> {
+  return withMainGitOperation(cwd, async () => {
+    const root = resolveCwd(cwd)
+    const ref = baseRef.trim()
+    if (!ref || ref.startsWith('-') || /[\0\r\n]/.test(ref)) {
+      return { success: false, error: '基准分支名无效。' }
+    }
+    try {
+      const headRef = (await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim() || 'HEAD'
+      let mergeBase = ref
+      try {
+        const resolved = (await runGit(root, ['merge-base', ref, 'HEAD'])).trim()
+        if (resolved) mergeBase = resolved
+      } catch {
+        // 无共同祖先时直接以 ref 为对比基线
+      }
+      let commitCount = 0
+      try {
+        const countRaw = (await runGit(root, ['rev-list', '--count', `${mergeBase}..HEAD`])).trim()
+        commitCount = Number.parseInt(countRaw, 10) || 0
+      } catch {
+        commitCount = 0
+      }
+      const [statusOut, numstatOut] = await Promise.all([
+        runGit(root, ['diff', '--name-status', '-M', '-z', mergeBase, 'HEAD']),
+        runGit(root, ['diff', '--numstat', '-M', '-z', mergeBase, 'HEAD'])
+      ])
+
+      const files: GitBranchCompareFile[] = []
+      const byPath = new Map<string, GitBranchCompareFile>()
+      const statusTokens = statusOut.split('\0')
+      for (let i = 0; i < statusTokens.length; ) {
+        const rawCode = statusTokens[i++]
+        if (!rawCode) continue
+        const code = rawCode.replace(/\d+$/, '').toUpperCase() || 'M'
+        if (code === 'R' || code === 'C') {
+          const oldPath = statusTokens[i++]
+          const nextPath = statusTokens[i++]
+          if (!nextPath) continue
+          const entry: GitBranchCompareFile = {
+            path: nextPath,
+            oldPath: oldPath || undefined,
+            code,
+            additions: 0,
+            deletions: 0,
+            binary: false
+          }
+          files.push(entry)
+          byPath.set(nextPath, entry)
+        } else {
+          const nextPath = statusTokens[i++]
+          if (!nextPath) continue
+          const entry: GitBranchCompareFile = {
+            path: nextPath,
+            code,
+            additions: 0,
+            deletions: 0,
+            binary: false
+          }
+          files.push(entry)
+          byPath.set(nextPath, entry)
+        }
+      }
+
+      const numTokens = numstatOut.split('\0')
+      for (let i = 0; i < numTokens.length; ) {
+        const rec = numTokens[i++]
+        if (!rec) continue
+        const parts = rec.split('\t')
+        if (parts.length < 3) continue
+        const [addStr, delStr, maybePath] = parts
+        let filePath = maybePath
+        if (filePath === '') {
+          // -z -M 重命名格式：<add>\t<del>\t\0<oldPath>\0<newPath>\0
+          i += 1 // skip oldPath
+          filePath = numTokens[i++] ?? ''
+        }
+        const entry = byPath.get(filePath)
+        if (!entry) continue
+        if (addStr === '-' || delStr === '-') {
+          entry.binary = true
+        } else {
+          entry.additions = Number.parseInt(addStr, 10) || 0
+          entry.deletions = Number.parseInt(delStr, 10) || 0
+        }
+      }
+
+      return {
+        success: true,
+        baseRef: ref,
+        headRef,
+        mergeBase,
+        commitCount,
+        files
+      }
+    } catch (error) {
+      return fail(error)
+    }
   }, true, false)
 }
 

@@ -11,6 +11,7 @@ export interface DocumentMenuOptions {
   active?: boolean
   onAddFile?: () => void
   onAddSelection?: (text: string) => void
+  onAnnotateSelection?: (text: string) => void
   hasContent?: boolean
   getContentRoot?: (target: HTMLElement | null) => HTMLElement | null
   getExtraItems?: () => ContextMenuItem[]
@@ -48,6 +49,7 @@ interface MenuSnapshot extends MenuRequest {
   root?: string | null
   addFile?: () => void
   addSelection?: (text: string) => void
+  annotateSelection?: (text: string) => void
   extraItems?: ContextMenuItem[]
 }
 
@@ -103,7 +105,7 @@ export function useDocumentContextMenu(rootRef: RefObject<HTMLElement | null>, o
     const path = current.path && current.root && !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(current.path)
       ? `${current.root.replace(/[\\/]+$/, '')}/${current.path.replace(/^[\\/]+/, '')}` : current.path
     setSnapshot({ ...request, requestId: ++nextRequestId.current, scope: JSON.stringify([current.identity, current.path, current.root]), selectionRoot: root, text,
-      path, root: current.root, addFile: current.onAddFile, addSelection: current.onAddSelection, extraItems: current.getExtraItems?.(),
+      path, root: current.root, addFile: current.onAddFile, addSelection: current.onAddSelection, annotateSelection: current.onAnnotateSelection, extraItems: current.getExtraItems?.(),
       hasContent: request.hasContent ?? current.hasContent ?? Boolean(current.getText?.() || root.innerText?.trim()),
       restoreFocus: request.restoreFocus ?? (() => rootRef.current?.focus({ preventScroll: true })),
       selectAll: request.selectAll ?? (() => selectContent(root)) })
@@ -187,6 +189,8 @@ export function useDocumentContextMenu(rootRef: RefObject<HTMLElement | null>, o
   const items: ContextMenuItem[] = snapshot ? [
     ...(snapshot.addSelection && snapshot.text ? [{ id: 'add-selection', label: '添加选区到对话',
       onSelect: () => { if (latest.current.active !== false && snapshot.text) snapshot.addSelection?.(snapshot.text) } }] : []),
+    ...(snapshot.annotateSelection && snapshot.text ? [{ id: 'annotate-selection', label: '添加批注并发给 AI…',
+      onSelect: () => { if (latest.current.active !== false && snapshot.text) snapshot.annotateSelection?.(snapshot.text) } }] : []),
     ...(snapshot.addFile ? [{ id: 'add-file', label: '添加到对话',
       onSelect: () => { if (latest.current.active !== false) snapshot.addFile?.() } }] : []),
     ...(snapshot.extraItems ?? []).map((item, index) => ({ ...item, separatorBefore: index === 0 || item.separatorBefore })),

@@ -42,6 +42,8 @@ interface PopoverProps {
   open?: boolean
   /** Prevent opening the trigger while an action is unavailable. */
   disabled?: boolean
+  /** Optional tooltip for the trigger wrapper (remains reachable when the inner control is disabled). */
+  triggerTitle?: string
   /** Whether closing the overlay restores focus to the trigger automatically. */
   restoreFocus?: boolean
   fitHeight?: boolean
@@ -86,6 +88,7 @@ export function Popover({
   onOpenChange,
   open: controlledOpen,
   disabled = false,
+  triggerTitle,
   restoreFocus,
   fitHeight = false
 }: PopoverProps): JSX.Element {
@@ -226,6 +229,7 @@ export function Popover({
     <OverlayScope id={overlay.id}><div className={`popover${className ? ` ${className}` : ''}`} ref={triggerRef}>
       <div
         className={`popover__trigger${disabled ? ' is-disabled' : ''}`}
+        title={triggerTitle}
         onClick={() => {
           if (!disabled) setOpen(!open)
         }}

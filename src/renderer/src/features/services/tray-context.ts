@@ -6,6 +6,7 @@ import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/so
 interface ServiceTrayContext {
   source: number
   sessionId: string | null
+  workspacePath?: string | null
   jobs: CommandJobSnapshot[]
   tools: ToolActivity[]
   onOpenTerminal?: (jobId?: string) => void
@@ -28,7 +29,7 @@ export function usePublishServiceTrayContext(context: ServiceTrayContext): void 
     owner = identity
     snapshot = context
     emit()
-  }, [identity, context.source, context.sessionId, context.jobs, context.tools, context.onOpenTerminal, context.onOpenSubagents, context.onOpenGit])
+  }, [identity, context.source, context.sessionId, context.workspacePath, context.jobs, context.tools, context.onOpenTerminal, context.onOpenSubagents, context.onOpenGit])
   useLayoutEffect(() => () => {
     if (owner !== identity) return
     owner = null

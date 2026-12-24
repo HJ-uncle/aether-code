@@ -109,6 +109,28 @@ export interface GitBranchInfo {
   behind: number | null
 }
 
+/** 本地分支对比（base...HEAD）中的单个改动文件 */
+export interface GitBranchCompareFile {
+  path: string
+  oldPath?: string
+  /** A / M / D / R / C */
+  code: string
+  additions: number
+  deletions: number
+  binary: boolean
+}
+
+/** 本地分支对比结果（只读，走 background-utility 卸载） */
+export interface GitBranchCompareResult extends GitResult {
+  baseRef?: string
+  headRef?: string
+  /** git merge-base baseRef HEAD 的提交哈希（无共同祖先时退回 baseRef） */
+  mergeBase?: string
+  /** baseRef..HEAD 领先提交数 */
+  commitCount?: number
+  files?: GitBranchCompareFile[]
+}
+
 // ==================== 接口返回 ====================
 
 /** 失败归类：渲染层据此决定给用户哪条出路，不依赖中文文案做判断 */
@@ -154,11 +176,15 @@ export interface GitDivergenceResult extends GitResult {
   behind?: number
 }
 
+export type GitStatusMode = 'complete' | 'tracked'
+
 export interface GitStatusResult extends GitResult {
   /** Optional porcelain snapshot; older engines require separate reads. */
   branchInfo?: GitBranchInfo
   headOid?: string
   stashCount?: number
+  /** Two-phase refresh indicator: 'tracked' omits untracked scan and numstat for fast first paint. */
+  phase?: GitStatusMode
   /** 当前目录是否为 Git 仓库 */
   isRepo?: boolean
   files?: GitFileChange[]

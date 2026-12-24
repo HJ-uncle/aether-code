@@ -6,7 +6,7 @@ import { pdfPreviewRenderIdentity } from './pdf-preview-render'
 import { startPdfTextLayer, type PdfTextStatus } from './pdf-preview-text'
 import { DOCUMENT_LIMITS, ensureMapGetOrInsertComputed, pdfCanvasSize, previewErrorMessage } from './document-kind'
 import { PreviewMessage, PreviewPageCount, PreviewToolbar, PreviewZoom, usePreviewVisibility, usePreviewWidth } from './preview-controls'
-import { clearContainerHighlights, DocumentSearchBar, DocumentSearchTrigger, highlightContainerMatches, searchPageTexts, useDocumentSearchShortcut, type DocumentPageMatch } from './document-search'
+import { clearContainerHighlights, DOCUMENT_SEARCH_LIMIT, DOCUMENT_SEARCH_YIELD_BUDGET_MS, DocumentSearchBar, DocumentSearchTrigger, highlightContainerMatches, searchSinglePageText, useDocumentSearchShortcut, type DocumentPageMatch } from './document-search'
 
 type PdfPreviewProps = { data: ArrayBuffer; name: string; sessionKey: string; active?: boolean; onRetry?: () => void }
 
@@ -197,32 +197,58 @@ export default function PdfDocumentPreview({ data, name, sessionKey, active = tr
       setActiveMatchIndex(0)
       return
     }
-    let cancelled = false
-    setSearchResult(previous => ({ ...previous, searching: true }))
+    const controller = new AbortController()
+    setSearchResult({ matches: [], truncated: false, searching: true })
+    setActiveMatchIndex(0)
     const timer = setTimeout(() => {
       void (async () => {
-        const texts: string[] = []
+        const needle = searchQuery.trim().toLowerCase()
+        if (!needle) return
+        const matches: DocumentPageMatch[] = []
+        let truncated = false
+        let scrolledFirst = false
+        let reportedCount = 0
+        let sliceStart = performance.now()
+
         for (let page = 1; page <= pdf.numPages; page++) {
-          if (cancelled) return
+          if (controller.signal.aborted) return
           let text = pageTextCache.current.get(page)
           if (text === undefined) {
             const docPage = await pdf.getPage(page)
+            if (controller.signal.aborted) return
             const content = await docPage.getTextContent()
+            if (controller.signal.aborted) return
             text = content.items.map(item => ('str' in item ? item.str : '')).join('')
             pageTextCache.current.set(page, text)
           }
-          texts.push(text)
+          const pageResult = searchSinglePageText(text, page - 1, needle, DOCUMENT_SEARCH_LIMIT - matches.length)
+          for (const match of pageResult.matches) matches.push(match)
+          if (!scrolledFirst && matches.length > 0) {
+            scrolledFirst = true
+            scrollToPage(matches[0].page)
+          }
+          if (pageResult.truncated) {
+            truncated = true
+            break
+          }
+          if (page < pdf.numPages && performance.now() - sliceStart >= DOCUMENT_SEARCH_YIELD_BUDGET_MS) {
+            if (matches.length !== reportedCount) {
+              reportedCount = matches.length
+              setSearchResult({ matches: [...matches], truncated: false, searching: true })
+            }
+            await new Promise<void>(resolve => setTimeout(resolve, 0))
+            if (controller.signal.aborted) return
+            sliceStart = performance.now()
+          }
         }
-        if (cancelled) return
-        const result = searchPageTexts(texts, searchQuery)
-        setSearchResult({ ...result, searching: false })
-        setActiveMatchIndex(0)
-        if (result.matches.length) scrollToPage(result.matches[0].page)
+        if (controller.signal.aborted) return
+        setSearchResult({ matches, truncated, searching: false })
+        if (!scrolledFirst && matches.length) scrollToPage(matches[0].page)
       })().catch(() => {
-        if (!cancelled) setSearchResult({ matches: [], truncated: false, searching: false })
+        if (!controller.signal.aborted) setSearchResult({ matches: [], truncated: false, searching: false })
       })
-    }, 150)
-    return () => { cancelled = true; clearTimeout(timer) }
+    }, 120)
+    return () => { controller.abort(); clearTimeout(timer) }
   }, [pdf, searchOpen, searchQuery, scrollToPage])
   const stepSearch = (delta: number): void => {
     const total = searchResult.matches.length

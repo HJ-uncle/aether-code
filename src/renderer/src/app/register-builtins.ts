@@ -12,6 +12,11 @@ import { registerWorkspaceMenuCommands } from '@renderer/features/workspace/work
 import { registerBrowserLocalCommands, registerTerminalMenuCommands } from './menu-contributions'
 import { registerGitMenuCommands } from '@renderer/features/git/git-menu'
 import { registerHelpCommands } from '@renderer/features/help/help-menu'
+import { getEngineStorageKey } from '@renderer/core/engine/source'
+import { toast } from '@renderer/core/toast'
+import { getSessionState } from '@renderer/features/sessions/state'
+import { requestSessionExportDialog, requestSessionImportDialog } from '@renderer/features/sessions/session-portability'
+import { requestPeerMeshDrawer } from '@renderer/features/mesh/peer-mesh-client'
 
 export function registerContributions(): () => void {
   const disposeBrowser = registerBrowserContribution()
@@ -28,6 +33,19 @@ export function registerContributions(): () => void {
       run: () => stopEngine().then(() => undefined) },
     { id: 'aether.engine.restart', title: '重启引擎', category: '引擎', when: '!engineBusy',
       run: () => restartEngine().then(() => undefined) },
+    { id: 'aether.session.importBundle', title: '导入会话包…', category: '会话', when: 'engineReady',
+      run: () => { requestSessionImportDialog() } },
+    { id: 'aether.mesh.open', title: '设备协同与局域网同步…', category: '会话', when: 'engineReady',
+      run: () => { requestPeerMeshDrawer() } },
+    { id: 'aether.session.exportBundle', title: '导出当前会话包…', category: '会话', when: 'engineReady',
+      run: () => {
+        const activeId = getSessionState(getEngineStorageKey()).activeTaskId
+        if (!activeId) {
+          toast.info('当前没有打开的会话可导出')
+          return
+        }
+        requestSessionExportDialog(activeId)
+      } },
     { id: 'aether.terminal.newLocal', title: '新建终端', category: '终端', run: () => requestSessionTerminal('new') },
     { id: 'aether.panel.terminal', title: '切换终端面板', category: '视图', run: () => requestSessionTerminal('toggle') },
     { id: 'aether.view.models', title: '管理模型', category: '视图', run: () => openAppSettings('models') },

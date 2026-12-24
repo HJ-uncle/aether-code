@@ -16,6 +16,10 @@
   /* 与顶部菜单栏同底色，左侧导航栏不再露出更深的 --bg-app。 */
   background: var(--bg-sidebar);
 }
+.mode-deck > .application-loading {
+  align-items: center;
+  justify-content: center;
+}
 .work-settings-dialog {
   height: min(780px, calc(100vh - 48px));
   max-width: calc(100vw - 48px);

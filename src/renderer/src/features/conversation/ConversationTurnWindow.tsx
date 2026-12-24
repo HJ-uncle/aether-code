@@ -11,6 +11,7 @@ const OVERSCAN = 480
 
 export interface ConversationWindowEntry {
   id: string
+  gap?: boolean
   messages?: readonly ChatMessage[]
 }
 
@@ -18,7 +19,7 @@ export interface ConversationWindowEntry {
 // not charge the same text twice. Never scan message bodies or serialize tools.
 const WINDOW_CONTENT_BUDGET = 32 * 1024
 export function shouldWindowConversation(items: readonly ConversationWindowEntry[]): boolean {
-  if (items.length > CONVERSATION_WINDOW_THRESHOLD) return true
+  if (items.length > CONVERSATION_WINDOW_THRESHOLD || items.some(item => item.gap)) return true
   if (items.length < 4) return false
   let remaining = WINDOW_CONTENT_BUDGET
   for (const item of items) {
@@ -119,6 +120,7 @@ export function conversationWindowVisibleRows(
 
 export function ConversationTurnWindow<T extends ConversationWindowEntry = ConversationWindowItem>({
   items,
+  catalogCount = items.length,
   renderItem,
   sessionKey,
   initialHeights,
@@ -133,6 +135,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   onLayout
 }: {
   items: readonly T[]
+  catalogCount?: number
   renderItem?: (item: T, index: number) => ReactNode
   /** Identifies the active session so reusing this window instance swaps height caches cleanly. */
   sessionKey?: string
@@ -150,7 +153,12 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   onReveal?: (turnId: string) => void
   onLayout?: (previousRows: readonly ConversationWindowRow[], rows: readonly ConversationWindowRow[]) => void
 }): JSX.Element {
-  const virtual = useMemo(() => shouldWindowConversation(items), [items])
+  // Keep the measured subtree (including focus and open process panels) when
+  // the last gap disappears. A different session makes its own layout choice.
+  const layoutMode = useRef({ sessionKey, virtual: false })
+  const virtual = useMemo(() => shouldWindowConversation(items), [items]) ||
+    (layoutMode.current.sessionKey === sessionKey && layoutMode.current.virtual)
+  useLayoutEffect(() => { layoutMode.current = { sessionKey, virtual } }, [sessionKey, virtual])
   const rootRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<{ top: number; height: number; ready: boolean; direction: PrefetchDirection }>({ top: 0, height: 600, ready: false, direction: 'idle' })
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => (initialHeights?.size ? new Map(initialHeights) : new Map()))
@@ -240,6 +248,9 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
         next.set(id, height)
       }
       if (next) {
+        // Gap identities change as pages arrive. They are not durable anchors.
+        const gaps = new Set(itemsRef.current.filter(item => item.gap).map(item => item.id))
+        for (const id of next.keys()) if (id.startsWith('gap:') && !gaps.has(id)) next.delete(id)
         heightsRef.current = next
         heightsChangeCallback.current?.(next)
         return next
@@ -311,9 +322,14 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
       })
       return
     }
-    if (!viewport.ready) return
-    onViewportRange(computePrefetchRange(rows, windowTop, viewport.height, viewport.direction))
-  }, [virtual, onViewportRange, items.length, rows, windowTop, viewport.height, viewport.ready, viewport.direction])
+    if (!viewport.ready || target) return
+    // Never queue a gap read using the estimates from before the first layout.
+    // A settled tail only fills actual holes on screen, not an idle buffer
+    // behind it (which can otherwise compete with the next session click).
+    if (atTail && visible.some(row => !heights.has(row.id))) return
+    const range = computePrefetchRange(rows, windowTop, viewport.height, viewport.direction)
+    onViewportRange(atTail ? { ...range, direction: 'idle', prefetchStart: range.visibleStart } : range)
+  }, [virtual, onViewportRange, items, rows, windowTop, viewport.height, viewport.ready, viewport.direction, atTail, heights, visible, target])
   useLayoutEffect(() => {
     const root = rootRef.current, parent = scrollRef.current
     if (!root || !parent || !virtual) return
@@ -376,7 +392,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
     renderItem ? renderItem(item, index) : (item as unknown as ConversationWindowItem).node
   return <div ref={rootRef} className={`conversation-turn-window${virtual ? ' is-virtual' : ''}`}
     data-virtualized={virtual || undefined} data-window-start={start} data-window-end={end}
-    data-window-count={items.length}
+    data-window-count={catalogCount} data-layout-count={items.length}
     style={virtual ? { height: total } : undefined}>
     {virtual
       ? visible.map(row => {

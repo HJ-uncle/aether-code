@@ -16,6 +16,7 @@ import {
   buildVersionFingerprint,
   fingerprintMatchesActivity,
   fingerprintMatchesRootRun,
+  fingerprintMatchesStatus,
   sessionViewCache,
   type SessionViewSnapshot
 } from '../../renderer/src/core/engine/session-view-cache'
@@ -99,6 +100,21 @@ function makeSnapshot(overrides: Partial<SessionViewSnapshot> = {}): SessionView
     ...overrides
   }
 }
+
+test('a retained replay cursor does not invalidate the same completed persistent page', () => {
+  const run = makeRun()
+  const page = buildVersionFingerprint(run, null)
+  const status = { finished: true, lastEventId: 'retained:42' }
+  expect(fingerprintMatchesStatus(page, run, status)).toBe(true)
+  expect(fingerprintMatchesStatus(page, { ...run, version: 4 }, status)).toBe(false)
+  expect(fingerprintMatchesStatus(page, { ...run, attemptId: 'next' }, status)).toBe(false)
+  expect(fingerprintMatchesStatus(page, run, { ...status, finished: false })).toBe(false)
+  expect(fingerprintMatchesStatus(buildVersionFingerprint(run, 'retained:41'), run, status)).toBe(false)
+  for (const state of ['waiting', 'running', 'failed', 'cancelled'] as const) {
+    const other = makeRun({ status: state })
+    expect(fingerprintMatchesStatus(buildVersionFingerprint(other, null), other, status)).toBe(false)
+  }
+})
 
 test.each(['running', 'waiting'] as const)('checks %s snapshots before publishing the cached view', status => {
   const run = makeRun({ status })

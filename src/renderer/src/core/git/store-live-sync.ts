@@ -17,13 +17,18 @@ function mayChangeFiles(value: unknown): boolean {
   return typeof name !== 'string' || !READ_ONLY.has(name)
 }
 
-/** Only the transport's current source/session may invalidate this store. */
-export function gitStreamInvalidates(event: StreamEvent, profile: 'code' | 'general', sessionId?: string): boolean {
+/** Only the transport's current source/matching session may invalidate this store. */
+export function gitStreamInvalidates(
+  event: StreamEvent,
+  profile: 'code' | 'general',
+  sessionId?: string | ((eventSessionId: string) => boolean)
+): boolean {
   if (event.type !== 'payload') return false
   const payload = event.payload
   if (!payload.fileChange && !mayChangeFiles(payload.toolResult) && !mayChangeFiles(payload.toolEnd)) return false
   const stream = getStreamOwner(event.streamId, getEngineSource())
-  if (!stream || stream.profile !== profile || sessionId && stream.sessionId !== sessionId) return false
+  if (!stream || stream.profile !== profile) return false
+  if (typeof sessionId === 'function' ? !sessionId(stream.sessionId) : sessionId && stream.sessionId !== sessionId) return false
   const owner = [payload.fileChange, payload.toolResult, payload.toolEnd]
     .flatMap(value => value && typeof value === 'object' && 'sessionId' in value && typeof value.sessionId === 'string'
       ? [value.sessionId] : [])
@@ -37,6 +42,7 @@ export function wireGitStoreLiveSync(options: {
   cwd: () => string | null
   eligible: () => boolean
   sessionId?: () => string | undefined
+  matchesSession?: (sessionId: string) => boolean
   profile: 'code' | 'general'
   /** Optional startup yield so session-switch chat loads are not contended by an immediate Git scan. */
   initialDelayMs?: number
@@ -75,7 +81,7 @@ export function wireGitStoreLiveSync(options: {
   }
   const unsubscribe = options.subscribe?.(wake)
   const disposeStream = onStreamEvent(event => {
-    if (eligible() && gitStreamInvalidates(event, options.profile, options.sessionId?.())) scheduler.changed()
+    if (eligible() && gitStreamInvalidates(event, options.profile, options.matchesSession ?? options.sessionId?.())) scheduler.changed()
   })
   const initialCwd = options.cwd()
   if (initialCwd) void window.aether?.git?.watchStart?.(initialCwd)

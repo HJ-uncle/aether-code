@@ -3,7 +3,7 @@ import net from 'node:net'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ENGINE_RPC_DEFAULT_SUBSCRIPTIONS,
   ENGINE_RPC_ENV,
@@ -317,6 +317,31 @@ describe('EngineRpcClient & dual-mode local RPC transport', () => {
       params: { runId: 'run-zh-1', status: 'completed', note: chinesePayload }
     })
     unsub()
+  })
+
+  it('assembles a large snapshot without repeatedly copying the received prefix', async () => {
+    const answer = '任务结果🚀'.repeat(128 * 1024)
+    const server = await createMockRpcServer((socket, msg) => {
+      if (msg.method === 'rpc.authenticate') {
+        sendFrame(socket, { jsonrpc: '2.0', id: msg.id, result: { ok: true, protocolVersion: 1, instanceId: 'test', capabilities: [] } })
+        return
+      }
+      sendFrame(socket, { jsonrpc: '2.0', id: msg.id, result: { status: 200, encoding: 'json', body: answer } })
+    })
+    const client = new EngineRpcClient({ pipePath: server.pipePath, token: server.token, autoReconnect: false })
+    cleanups.push(() => client.dispose())
+    await client.connect()
+    // Measure copies rather than wall time: a fragmented reply used to copy O(n²) bytes.
+    const concat = vi.spyOn(Buffer, 'concat')
+    try {
+      const result = await client.call('engine.request', { method: 'GET', path: '/api/v1/chat/snapshot' })
+      expect(result.body).toBe(answer)
+      const copied = concat.mock.results.reduce((sum, result) =>
+        sum + (result.type === 'return' ? result.value.length : 0), 0)
+      expect(copied).toBeLessThan(Buffer.byteLength(answer) * 2)
+    } finally {
+      concat.mockRestore()
+    }
   })
 
   it('reconnects with exponential backoff after disconnect and restores subscriptions', async () => {

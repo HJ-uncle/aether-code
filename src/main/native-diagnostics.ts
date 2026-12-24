@@ -1,5 +1,6 @@
 import { app, crashReporter } from 'electron'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFile, mkdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 type DiagnosticDetails = Record<string, string | number | boolean | undefined>
@@ -23,21 +24,74 @@ export function recordNativeDiagnostic(event: string, details: DiagnosticDetails
 export function initializeNativeDiagnostics(): void {
   const directory = join(app.getPath('userData'), 'logs')
   const journal = join(directory, 'native-processes.jsonl')
-  const record = (event: string, details: DiagnosticDetails = {}): void => {
+  const pendingLines: string[] = []
+  let draining = false
+
+  const writeLinesSync = (lines: string[]): void => {
+    if (!lines.length) return
     try {
       mkdirSync(directory, { recursive: true })
       if (existsSync(journal) && statSync(journal).size > 512 * 1024) {
         rmSync(journal + '.previous', { force: true })
         renameSync(journal, journal + '.previous')
       }
-      appendFileSync(journal, JSON.stringify({ at: new Date().toISOString(), pid: process.pid, event, ...details }) + '\n')
+      appendFileSync(journal, lines.join(''))
     } catch {
       // A read-only/full profile must not turn diagnostics into another crash.
     }
   }
+
+  const flushSync = (): void => {
+    if (!pendingLines.length) return
+    const batch = pendingLines.splice(0, pendingLines.length)
+    writeLinesSync(batch)
+  }
+
+  const drainAsync = (): void => {
+    if (draining || !pendingLines.length) return
+    draining = true
+    const batch = pendingLines.splice(0, pendingLines.length)
+    void (async () => {
+      try {
+        await mkdir(directory, { recursive: true })
+        try {
+          const info = await stat(journal)
+          if (info.size > 512 * 1024) {
+            await rm(journal + '.previous', { force: true }).catch(() => undefined)
+            await rename(journal, journal + '.previous')
+          }
+        } catch {
+          // Journal does not exist yet.
+        }
+        await appendFile(journal, batch.join(''))
+      } catch {
+        // Best-effort diagnostics must never surface unhandled rejections.
+      } finally {
+        draining = false
+        if (pendingLines.length) drainAsync()
+      }
+    })()
+  }
+
+  const formatEntry = (event: string, details: DiagnosticDetails = {}): string =>
+    JSON.stringify({ at: new Date().toISOString(), pid: process.pid, event, ...details }) + '\n'
+
+  const recordSync = (event: string, details: DiagnosticDetails = {}): void => {
+    pendingLines.push(formatEntry(event, details))
+    flushSync()
+  }
+
+  const record = (event: string, details: DiagnosticDetails = {}): void => {
+    pendingLines.push(formatEntry(event, details))
+    if (pendingLines.length > 256) {
+      pendingLines.splice(0, pendingLines.length - 256)
+    }
+    drainAsync()
+  }
+
   diagnosticWriter = record
   const version = app.getVersion()
-  record('startup', { version, ppid: process.ppid, electron: process.versions.electron, platform: process.platform, arch: process.arch })
+  recordSync('startup', { version, ppid: process.ppid, electron: process.versions.electron, platform: process.platform, arch: process.arch })
 
   // The profile lock is already held. A leftover marker only means we couldn't
   // confirm exit (including failed disk cleanup), not that the process crashed.
@@ -84,14 +138,14 @@ export function initializeNativeDiagnostics(): void {
       record('render-process-gone', { webContentsId, reason: details.reason, exitCode: details.exitCode })
     })
   })
-  app.on('before-quit', () => record('before-quit'))
-  app.on('will-quit', () => record('will-quit'))
+  app.on('before-quit', () => recordSync('before-quit'))
+  app.on('will-quit', () => recordSync('will-quit'))
   app.on('quit', (_event, exitCode) => {
-    record('quit', { exitCode })
+    recordSync('quit', { exitCode })
     confirmExit()
   })
   process.on('exit', exitCode => {
-    record('process-exit', { exitCode })
+    recordSync('process-exit', { exitCode })
     confirmExit()
   })
 }

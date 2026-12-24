@@ -10,6 +10,7 @@ import {
   withRepositoryLease
 } from './repository-lease'
 import { createRepositoryProcessScope, type RepositoryProcessScope } from './repository-process'
+import { backgroundUtilitySupervisor } from '../utility/supervisor'
 
 interface Operation {
   lock?: string
@@ -43,9 +44,26 @@ export async function withMainGitOperation<T>(
     const readScope: RepositoryProcessScope = {
       audits: baseScope.audits,
       run(file, args, options) {
+        const env = { ...options.env, GIT_OPTIONAL_LOCKS: '0' }
+        // Offload high-frequency read-only Git queries (status/diff/log/blame/branches)
+        // to the background utility process while retaining main-process allowlist & arg hardening.
+        if (
+          options.input === undefined &&
+          !options.signal &&
+          !options.beforeDispatch &&
+          !options.onStderr
+        ) {
+          const delegated = backgroundUtilitySupervisor.execGitReadOnly(file, args, {
+            cwd: options.cwd,
+            env,
+            timeoutMs: options.timeoutMs,
+            maxBytes: options.maxBytes
+          })
+          if (delegated) return delegated
+        }
         return baseScope.run(file, args, {
           ...options,
-          env: { ...options.env, GIT_OPTIONAL_LOCKS: '0' }
+          env
         })
       },
       close: () => baseScope.close()

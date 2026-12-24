@@ -243,6 +243,7 @@ export function AttachmentChip({
               alt={file.name}
               data-image-quality="thumbnail"
               draggable={false}
+              loading="lazy"
               decoding="async"
               onError={() => {
                 // A blob URL can be revoked or fail to decode during fast

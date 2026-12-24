@@ -1,3 +1,4 @@
+import { estimateMessageBytes } from './message-bytes'
 import type { EngineTodo } from '@shared/ipc'
 import type { RootRun, RootRunStatus } from '@shared/root-run'
 import type { SessionUsageAnchor } from '@renderer/features/conversation/shared/session-usage'
@@ -167,19 +168,16 @@ export function fingerprintMatchesRootRun(
   )
 }
 
-function estimateMessageBytes(message: ChatMessage): number {
-  let bytes = 256 + message.content.length * 2 + message.thinking.length * 2
-  for (const tool of message.tools) {
-    bytes += 128 + tool.args.length * 2 + tool.result.length * 2
-    if (tool.error) bytes += tool.error.length * 2
-  }
-  if (message.items) {
-    for (const item of message.items) {
-      bytes += 64
-      if (item.kind === 'content' || item.kind === 'thinking') bytes += item.text.length * 2
-    }
-  }
-  return bytes
+/** A persisted page has no SSE cursor. During the replay grace period status
+ * can still advertise one for exactly the success already shown by the page. */
+export function fingerprintMatchesStatus(
+  fingerprint: SessionViewVersionFingerprint,
+  run: RootRun | undefined,
+  status: { finished?: boolean; lastEventId: string | null }
+): boolean {
+  if (!fingerprintMatchesRootRun(fingerprint, run)) return false
+  if (!status.lastEventId || status.lastEventId === fingerprint.lastEventId) return true
+  return fingerprint.lastEventId === null && status.finished === true && run?.status === 'succeeded'
 }
 
 export function estimateSessionViewBytes(snapshot: SessionViewSnapshot): number {

@@ -9,7 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent
 } from 'react'
 import type { BrowserBoundsInput, BrowserTabState, BrowserViewport } from '@shared/browser'
-import type { BrowserConnectionState } from '@shared/browser-api'
+import type { BrowserConnectionState, BrowserPickedElement } from '@shared/browser-api'
 import { localBrowserInput } from '@shared/browser-local-file'
 import { Icon, type IconName } from '@renderer/ui/icons'
 import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
@@ -37,6 +37,7 @@ import {
 import { closeBrowserTab, getPluginBrowserDocument, openPluginBrowserPage, reloadBrowserTab } from './browser-store'
 import { PluginBrowserSurface } from './PluginBrowserSurface'
 import { addBrowserTabToChat } from './browser-chat'
+import { sendBrowserAnnotationToAi } from './browser-annotation'
 import { BrowserTabContextMenu, openBrowserTabContextMenu } from './BrowserTabContextMenu'
 import { BrowserLocalPreview } from './BrowserLocalPreview'
 import { BrowserDisplayMenu } from './BrowserDisplayMenu'
@@ -474,6 +475,73 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
       )
     else browserAction(() => openBrowser(address.trim(), { reveal: Boolean(tab?.pluginPage) }))
   }
+  const [pickingElement, setPickingElement] = useState(false)
+  const [annotationDraft, setAnnotationDraft] = useState<{
+    tabId: string
+    pageUrl: string
+    pageTitle?: string
+    element: BrowserPickedElement | null
+    comment: string
+  } | null>(null)
+  const activeTabId = tab?.tabId
+  useEffect(() => {
+    setAnnotationDraft(null)
+    setPickingElement(false)
+    return () => {
+      if (activeTabId) void window.aether.browser.cancelPickElement(activeTabId).catch(() => undefined)
+    }
+  }, [activeTabId])
+  const startPickElement = (): void => {
+    if (!tab || tab.localFile || tab.pluginPage) return
+    if (pickingElement) {
+      setPickingElement(false)
+      void window.aether.browser.cancelPickElement(tab.tabId).catch(() => undefined)
+      return
+    }
+    const targetTabId = tab.tabId
+    const fallbackUrl = tab.url
+    const fallbackTitle = tab.title
+    setAnnotationDraft(null)
+    setPickingElement(true)
+    void window.aether.browser
+      .pickElement(targetTabId)
+      .then((picked) => {
+        setPickingElement(false)
+        if (!picked) return
+        setAnnotationDraft({
+          tabId: targetTabId,
+          pageUrl: picked.pageUrl || fallbackUrl,
+          pageTitle: picked.pageTitle || fallbackTitle,
+          element: picked,
+          comment: ''
+        })
+      })
+      .catch((error) => {
+        setPickingElement(false)
+        const message = error instanceof Error ? error.message : '无法拾取页面元素'
+        toast.info(`${message}，已切换为整页批注`)
+        setAnnotationDraft({
+          tabId: targetTabId,
+          pageUrl: fallbackUrl,
+          pageTitle: fallbackTitle,
+          element: null,
+          comment: ''
+        })
+      })
+  }
+  const submitBrowserAnnotation = (): void => {
+    if (!annotationDraft?.comment.trim()) return
+    const sent = sendBrowserAnnotationToAi({
+      pageUrl: annotationDraft.pageUrl,
+      pageTitle: annotationDraft.pageTitle,
+      element: annotationDraft.element,
+      comment: annotationDraft.comment
+    })
+    if (sent) {
+      setAnnotationDraft(null)
+      toast.success('网页批注已发送到当前对话输入框')
+    }
+  }
   const aiReady =
     !tab?.localFile && !tab?.pluginPage &&
     state.settings.aiEnabled &&
@@ -684,6 +752,14 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           <Icon name="play" size={15} />
         </button>
         <ToolButton label="打开本地文件" icon="explorer" onClick={() => browserAction(() => openLocalBrowserFile())} />
+        {tab && !localPreview && !pluginPreview ? (
+          <ToolButton
+            label={pickingElement ? '正在拾取页面元素（点击取消或按 Esc）' : '点选页面元素并写批注发给 AI'}
+            icon="chat"
+            className={pickingElement || annotationDraft ? 'is-active' : ''}
+            onClick={startPickElement}
+          />
+        ) : null}
         {tab && !localPreview && !pluginPreview ? <BrowserDisplayMenu key={tab.tabId} tab={tab} inspector={inspector}
           onViewport={viewport} onInspector={setInspector}
           onZoom={zoomFactor => browserAction(() => window.aether.browser.action({ tabId: tab.tabId, action: 'zoom', zoomFactor }))} /> : null}
@@ -714,6 +790,64 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           ]}
         />
       </form>
+      {pickingElement ? (
+        <div className="browser-annotation-status" role="status">
+          <span>请在下方网页中点击要修改的元素（按 Esc 取消）</span>
+          <button
+            type="button"
+            onClick={() => {
+              setPickingElement(false)
+              if (tab) void window.aether.browser.cancelPickElement(tab.tabId).catch(() => undefined)
+            }}
+          >
+            取消
+          </button>
+        </div>
+      ) : null}
+      {annotationDraft ? (
+        <div className="browser-annotation-bar" aria-label="网页元素批注">
+          <div className="browser-annotation-bar__head">
+            <span title={annotationDraft.element?.selector ?? annotationDraft.pageUrl}>
+              {annotationDraft.element
+                ? `元素批注：${annotationDraft.element.selector}`
+                : `整页批注：${annotationDraft.pageTitle || annotationDraft.pageUrl}`}
+            </span>
+            <button type="button" onClick={() => setAnnotationDraft(null)}>取消</button>
+          </div>
+          {annotationDraft.element?.text ? (
+            <blockquote className="browser-annotation-bar__excerpt" title={annotationDraft.element.text}>
+              {annotationDraft.element.text.slice(0, 140)}
+              {annotationDraft.element.text.length > 140 ? '…' : ''}
+            </blockquote>
+          ) : null}
+          <div className="browser-annotation-bar__row">
+            <textarea
+              rows={2}
+              autoFocus
+              placeholder="写下针对该元素/页面的修改意见（Ctrl+Enter 立即发给 AI）…"
+              value={annotationDraft.comment}
+              onChange={(event) =>
+                setAnnotationDraft((prev) => (prev ? { ...prev, comment: event.target.value } : null))
+              }
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setAnnotationDraft(null)
+                else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                  event.preventDefault()
+                  submitBrowserAnnotation()
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="browser-annotation-bar__send"
+              disabled={!annotationDraft.comment.trim()}
+              onClick={submitBrowserAnnotation}
+            >
+              发给 AI
+            </button>
+          </div>
+        </div>
+      ) : null}
       {bannerError.visible ? (
         <div className="browser-error" role="alert">
           <Icon name="alert-circle" size={16} />

@@ -104,3 +104,23 @@ test('pinned tail keeps live streaming turns mounted while honoring bounded moun
     expect(visible[i].index).toBeGreaterThan(visible[i - 1].index)
   }
 })
+
+test('layout keeps a single hole per unread span, with the correct boundary on both sides of a jump', async () => {
+  const { conversationLayout } = await import('../../features/conversation/message-nav')
+  const { pickNextPrefetchTurnId } = await import('../../features/conversation/conversation-history-prefetch')
+  const loaded = ['old-4', 'old-5', 'old-99'].map((id, startIndex) => ({ id: `message:${id}`, startIndex, messages: [message(id)] }))
+  const catalog = sessionConversationCatalog(loaded, index)
+  const rows = conversationLayout(catalog)
+  expect(catalog).toHaveLength(100)
+  expect(rows.map(row => row.catalogIndex)).toEqual([3, 4, 5, 98, 99])
+  expect(rows.filter(row => row.gap)).toHaveLength(2)
+  const pick = (direction: 'up' | 'down', i: number) => pickNextPrefetchTurnId(rows,
+    { visibleStart: i, visibleEnd: i + 1, prefetchStart: i, prefetchEnd: i + 1, direction }, new Set(), new Set(), new Set())
+  expect(pick('up', 0)).toBe('old-3')
+  expect(pick('down', 0)).toBe('old-3')
+  expect(pick('up', 3)).toBe('old-98')
+  expect(pick('down', 3)).toBe('old-6')
+  expect(shouldWindowConversation(rows)).toBe(true)
+  expect(conversationLayout(sessionConversationCatalog([], index))).toHaveLength(1)
+  expect(conversationLayout(sessionConversationCatalog(groups, []))).toHaveLength(2)
+})

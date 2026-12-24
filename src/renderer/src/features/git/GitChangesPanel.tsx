@@ -79,8 +79,10 @@ import { GitChangeTreeRow } from './GitChangeTreeNode'
 import {
   buildGitChangeTree,
   collectGitChangeTreeDirKeys,
+  collectGitChangeTreeFiles,
   flattenGitChangeTree,
-  type GitChangeTreeFlatRow
+  type GitChangeTreeFlatRow,
+  type GitChangeTreeNodeData
 } from '@renderer/core/git/git-change-tree'
 import { GitCommitBar } from './GitCommitBar'
 import { type GitCommitMenuAvailability, type GitCommitMenuActions } from './GitCommitBar'
@@ -386,6 +388,12 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     x: number
     y: number
     file: GitFileChange
+  } | null>(null)
+  const [dirContextMenu, setDirContextMenu] = useState<{
+    x: number
+    y: number
+    group: ChangeGroup
+    node: GitChangeTreeNodeData
   } | null>(null)
   const [commitMenu, setCommitMenu] = useState<{
     x: number
@@ -907,6 +915,49 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     const res = await discardWorktreeFiles(paths)
     if (!res.success) setNotice(res.error ?? '操作失败')
   }, [unstaged, confirmAction])
+
+  const handleDirToggleStage = useCallback(
+    async (group: ChangeGroup, dirNode: GitChangeTreeNodeData): Promise<void> => {
+      const paths = [...new Set(collectGitChangeTreeFiles(dirNode).map((f) => f.path))]
+      if (paths.length === 0 || gitBusy || batchBusy) return
+      setBatchBusy(true)
+      try {
+        // 合并冲突目录点“标记为已解决”始终执行 stage（git add）。
+        const res = group === 'staged' ? await unstageFiles(paths) : await stageFiles(paths)
+        if (!res.success) setNotice(res.error ?? '操作失败')
+      } finally {
+        setBatchBusy(false)
+      }
+    },
+    [gitBusy, batchBusy, stageFiles, unstageFiles]
+  )
+
+  const handleDirDiscard = useCallback(
+    async (group: ChangeGroup, dirNode: GitChangeTreeNodeData): Promise<void> => {
+      if (group === 'conflict') return
+      const paths = [...new Set(collectGitChangeTreeFiles(dirNode).map((f) => f.path))]
+      if (paths.length === 0 || gitBusy || batchBusy) return
+      const ok = await confirmAction(
+        group === 'staged'
+          ? `确定取消 ${dirNode.key} 下 ${paths.length} 个文件的暂存更改？暂存区将还原到 HEAD，工作区的改动会保留。`
+          : `确定放弃 ${dirNode.key} 下 ${paths.length} 个文件的工作区更改？将还原到暂存区版本，已暂存的内容会保留。此操作不可撤销。`,
+        '放弃文件夹更改',
+        '放弃更改',
+        true
+      )
+      if (!ok) return
+      const latest = store.getGitState()
+      if (latest.committing || busyOperationOf(latest)) return
+      setBatchBusy(true)
+      try {
+        const res = group === 'staged' ? await unstageFiles(paths) : await discardWorktreeFiles(paths)
+        if (!res.success) setNotice(res.error ?? '操作失败')
+      } finally {
+        setBatchBusy(false)
+      }
+    },
+    [gitBusy, batchBusy, confirmAction, store, unstageFiles, discardWorktreeFiles]
+  )
 
   // ---------- 远端操作 ----------
   const [remoteBusy, setRemoteBusy] = useState('')
@@ -1936,6 +1987,40 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     [handleSelectFile, openSourceFile, handleDiscard, handleToggleStage, handleAppendGitignore]
   )
 
+  const dirContextItems = useCallback(
+    (group: ChangeGroup, dirNode: GitChangeTreeNodeData): ContextMenuItem[] => {
+      const count = collectGitChangeTreeFiles(dirNode).length
+      const busy = gitBusy || batchBusy || count === 0
+      if (group === 'conflict') {
+        return [
+          {
+            id: 'dir-resolve',
+            label: `标记为已解决（${count} 个文件）`,
+            disabled: busy,
+            onSelect: () => void handleDirToggleStage(group, dirNode)
+          }
+        ]
+      }
+      return [
+        {
+          id: 'dir-toggle-stage',
+          label: group === 'staged' ? `取消暂存更改（${count} 个文件）` : `暂存更改（${count} 个文件）`,
+          disabled: busy,
+          onSelect: () => void handleDirToggleStage(group, dirNode)
+        },
+        {
+          id: 'dir-discard',
+          label: `放弃更改（${count} 个文件）`,
+          danger: true,
+          separatorBefore: true,
+          disabled: busy,
+          onSelect: () => void handleDirDiscard(group, dirNode)
+        }
+      ]
+    },
+    [gitBusy, batchBusy, handleDirToggleStage, handleDirDiscard]
+  )
+
   // ---------- 面板点击：点空白清空多选 ----------
   const handlePanelClick = useCallback(
     (event: React.MouseEvent): void => {
@@ -2006,11 +2091,18 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           <GitChangeTreeRow
             node={row.node}
             depth={row.depth}
+            group={group}
             collapsed={row.collapsed}
             active={row.node.file ? git.selectedPath === row.node.file.path : false}
             selected={row.node.file ? selection.has(rowKey(group, row.node.file.path)) : false}
             writeBusy={gitBusy || batchBusy}
             onToggleDir={(dirKey) => toggleTreeDir(group, dirKey)}
+            onToggleStageDir={(dirNode) => void handleDirToggleStage(group, dirNode)}
+            onDiscardDir={group === 'conflict' ? undefined : (dirNode) => void handleDirDiscard(group, dirNode)}
+            onContextMenuDir={(dirNode, e) => {
+              e.preventDefault()
+              setDirContextMenu({ x: e.clientX, y: e.clientY, group, node: dirNode })
+            }}
             onSelect={(f, e) => handleRowSelect(group, f, e)}
             onOpen={(f) => openSourceFile(f.path)}
             onDiscard={(f) => void handleDiscard(f)}
@@ -3076,6 +3168,16 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           y={contextMenu.y}
           items={fileContextItems(contextMenu.file)}
           onClose={() => setContextMenu(null)}
+        />
+      ) : null}
+
+      {/* 文件夹右键菜单 */}
+      {dirContextMenu ? (
+        <ContextMenu
+          x={dirContextMenu.x}
+          y={dirContextMenu.y}
+          items={dirContextItems(dirContextMenu.group, dirContextMenu.node)}
+          onClose={() => setDirContextMenu(null)}
         />
       ) : null}
 

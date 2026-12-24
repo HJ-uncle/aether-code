@@ -18,7 +18,7 @@ const prunedLegacyKeys = new Set<string>()
 const hydrateListeners = new Set<(hydratedKeys: ReadonlySet<string>) => void>()
 
 let lifecycleBound = false
-let hydrationStarted = false
+let hydration: Promise<boolean> | undefined
 let hydratedFromUtility = false
 
 function storageBridge():
@@ -64,16 +64,23 @@ export function bindOffThreadStorageLifecycle(): void {
   })
 }
 
-export function hydrateOffThreadStorage(): Promise<void> {
-  if (hydrationStarted) return Promise.resolve()
+/** No bridge means a synchronous localStorage-only client. A pending or failed
+ * desktop read is different: publishing a default Home would replace real tasks. */
+export function isOffThreadStorageReady(): boolean {
+  return hydratedFromUtility || typeof storageBridge()?.loadAll !== 'function'
+}
+
+export function hydrateOffThreadStorage(): Promise<boolean> {
+  if (hydration) return hydration
   const bridge = storageBridge()
-  if (!bridge || typeof bridge.loadAll !== 'function') return Promise.resolve()
-  hydrationStarted = true
+  if (!bridge || typeof bridge.loadAll !== 'function') return Promise.resolve(true)
   bindOffThreadStorageLifecycle()
-  return bridge
-    .loadAll()
+  // The renderer preloads this store. Later callers must join that same read,
+  // not treat a read that merely started as an already-restored session list.
+  hydration = Promise.resolve()
+    .then(() => bridge.loadAll())
     .then((result) => {
-      if (!result?.ok || !result.entries || typeof result.entries !== 'object') return
+      if (!result?.ok || !result.entries || typeof result.entries !== 'object') return false
       hydratedFromUtility = true
       const hydratedKeys = new Set<string>()
       for (const [key, value] of Object.entries(result.entries)) {
@@ -91,10 +98,14 @@ export function hydrateOffThreadStorage(): Promise<void> {
           }
         }
       }
+      return true
     })
-    .catch(() => {
-      // Non-fatal: stores keep working with in-memory/localStorage fallback.
+    .catch(() => false)
+    .then(ready => {
+      if (!ready) hydration = undefined
+      return ready
     })
+  return hydration
 }
 
 /**
@@ -182,7 +193,7 @@ export function resetOffThreadStorageForTests(): void {
   memoryMirror.clear()
   writtenThisSession.clear()
   prunedLegacyKeys.clear()
-  hydrationStarted = false
+  hydration = undefined
   hydratedFromUtility = false
 }
 

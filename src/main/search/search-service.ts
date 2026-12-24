@@ -18,7 +18,7 @@ import type {
 } from '@shared/ipc'
 import { assertAllowed } from '../fs/file-service'
 import { gitProcessEnvironment, resolveGitExecutable } from '../git/git-resolver'
-import { resolveRipgrepExecutable, rgProcessEnvironment } from './rg-resolver'
+import { resolveRipgrepExecutable, resolveRipgrepExecutableAsync, rgProcessEnvironment } from './rg-resolver'
 import type { SerializedSearchTools } from '../utility/protocol'
 import {
   buildSearchRegExp,
@@ -66,6 +66,35 @@ export function resolveSearchToolsForUtility(): SerializedSearchTools {
   let rg: SerializedSearchTools['rg'] = null
   try {
     const resolved = resolveRipgrepExecutable()
+    if (resolved) {
+      rg = {
+        path: resolved.path,
+        supportsPcre2: resolved.supportsPcre2,
+        env: toSerializedEnv(rgProcessEnvironment())
+      }
+    }
+  } catch {
+    rg = null
+  }
+
+  let git: SerializedSearchTools['git'] = null
+  try {
+    git = {
+      path: resolveGitExecutable(),
+      env: toSerializedEnv(gitProcessEnvironment())
+    }
+  } catch {
+    git = null
+  }
+
+  return { rg, git }
+}
+
+/** 异步预解析搜索工具，避免首次触发全局搜索时主进程同步探测 `rg --pcre2-version`。 */
+export async function resolveSearchToolsForUtilityAsync(): Promise<SerializedSearchTools> {
+  let rg: SerializedSearchTools['rg'] = null
+  try {
+    const resolved = await resolveRipgrepExecutableAsync()
     if (resolved) {
       rg = {
         path: resolved.path,

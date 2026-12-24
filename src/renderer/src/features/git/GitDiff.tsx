@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
-import type { GitCommitFileChange, GitFileDiff } from '@shared/git-types'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import type { GitBranchCompareFile, GitCommitFileChange, GitFileDiff } from '@shared/git-types'
 import { loadGitCommitDiff } from '@renderer/core/git/git-commit-diff'
 import type { GitStore } from '@renderer/core/git/git-store-instance'
+import {
+  dispatchComposerQuote,
+  formatReviewCommentsForAi,
+  loadGitBranchCompareDiff,
+  type GitReviewComment
+} from './git-review'
 import { languageForPath, monaco, setupMonacoEnvironment } from '@renderer/core/editor/monaco-setup'
 import { currentEditorThemeName, refreshEditorTheme } from '@renderer/core/editor/editor-theme'
 import {
@@ -19,6 +25,10 @@ export function GitDiff({
   path,
   staged,
   commit,
+  branchCompare,
+  comments = [],
+  onAddComment,
+  onRemoveComment,
   onClose,
   onOpenFile
 }: {
@@ -26,6 +36,10 @@ export function GitDiff({
   path: string
   staged: boolean
   commit?: { hash: string; file: GitCommitFileChange }
+  branchCompare?: { baseRef: string; mergeBase: string; file: GitBranchCompareFile }
+  comments?: GitReviewComment[]
+  onAddComment?: (comment: GitReviewComment) => void
+  onRemoveComment?: (id: string) => void
   onClose: () => void
   onOpenFile?: (path: string) => void
 }): JSX.Element {
@@ -37,6 +51,26 @@ export function GitDiff({
   const [loading, setLoading] = useState(true)
   const [revision, setRevision] = useState(0)
   const [sideBySide, setSideBySide] = useState(false)
+  const [draftComment, setDraftComment] = useState<{
+    startLine: number
+    endLine: number
+    side: 'modified' | 'original'
+    excerpt: string
+    body: string
+  } | null>(null)
+  const [sentNotice, setSentNotice] = useState('')
+  const fileComments = useMemo(
+    () => comments.filter((item) => item.path === path),
+    [comments, path]
+  )
+  useEffect(() => {
+    setDraftComment(null)
+  }, [path, staged, commit?.hash, branchCompare?.mergeBase])
+  useEffect(() => {
+    if (!sentNotice) return
+    const timer = window.setTimeout(() => setSentNotice(''), 2200)
+    return () => window.clearTimeout(timer)
+  }, [sentNotice])
   useEffect(() => {
     let current = true
     setLoading(true)
@@ -44,6 +78,9 @@ export function GitDiff({
     setError('')
     void store
       .readClient(async (client) => {
+        if (branchCompare) {
+          return loadGitBranchCompareDiff(client, branchCompare.mergeBase, branchCompare.file)
+        }
         if (commit) return loadGitCommitDiff(client, commit.hash, commit.file)
         const result = await client.gitDiff(path, staged)
         if (!result.success || !result.diff) throw new Error(result.error || '无法读取文件差异')
@@ -61,7 +98,7 @@ export function GitDiff({
     return () => {
       current = false
     }
-  }, [store, path, staged, commit, revision])
+  }, [store, path, staged, commit, branchCompare, revision])
   useEffect(() => {
     if (!container.current) return
     setupMonacoEnvironment()
@@ -121,20 +158,90 @@ export function GitDiff({
   useEffect(() => {
     editor.current?.updateOptions({ renderSideBySide: sideBySide })
   }, [sideBySide])
+  const openInlineComment = (): void => {
+    const view = editor.current
+    const originalEd = view?.getOriginalEditor()
+    const modifiedEd = view?.getModifiedEditor()
+    const useOriginal = Boolean(originalEd?.hasTextFocus()) || diff?.changeType === 'deleted'
+    const targetEd = useOriginal ? originalEd : modifiedEd
+    const model = targetEd?.getModel()
+    const selection = targetEd?.getSelection()
+    const position = targetEd?.getPosition()
+    const startLine = Math.max(1, selection?.startLineNumber ?? position?.lineNumber ?? 1)
+    const endLine = Math.max(startLine, selection?.endLineNumber ?? startLine)
+    let excerpt = ''
+    if (model) {
+      const clampedStart = Math.min(startLine, model.getLineCount())
+      const clampedEnd = Math.min(Math.max(clampedStart, endLine), model.getLineCount(), clampedStart + 5)
+      const lines: string[] = []
+      for (let line = clampedStart; line <= clampedEnd; line += 1) {
+        lines.push(model.getLineContent(line))
+      }
+      excerpt = lines.join('\n')
+    }
+    setDraftComment({
+      startLine,
+      endLine,
+      side: useOriginal ? 'original' : 'modified',
+      excerpt,
+      body: ''
+    })
+  }
+  const commitDraftComment = (sendNow: boolean): void => {
+    if (!draftComment || !draftComment.body.trim()) return
+    const item: GitReviewComment = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      path,
+      startLine: draftComment.startLine,
+      endLine: draftComment.endLine,
+      side: draftComment.side,
+      excerpt: draftComment.excerpt,
+      body: draftComment.body.trim(),
+      baseRef: branchCompare?.baseRef
+    }
+    if (sendNow) {
+      const formatted = formatReviewCommentsForAi([item], { baseRef: branchCompare?.baseRef })
+      if (dispatchComposerQuote(formatted)) setSentNotice('已发送到对话输入框')
+    } else {
+      onAddComment?.(item)
+      setSentNotice('已加入审阅清单')
+    }
+    setDraftComment(null)
+  }
+  const revealCommentLine = (item: GitReviewComment): void => {
+    const view = editor.current
+    const target = item.side === 'original' ? view?.getOriginalEditor() : view?.getModifiedEditor()
+    target?.revealLineInCenter(item.startLine)
+    target?.setPosition({ lineNumber: item.startLine, column: 1 })
+    target?.focus()
+  }
   return (
     <section className="work-git-diff" aria-label="任务文件差异">
       <header className="work-git-diff__header">
         <div className="work-git-diff__identity">
           <strong title={path}>{path}</strong>
           <span>
-            {commit
-              ? `父提交 ↔ ${commit.hash.slice(0, 8)}`
-              : staged
-                ? 'HEAD ↔ 暂存区'
-                : '暂存区 ↔ 工作区'}
+            {branchCompare
+              ? `${branchCompare.baseRef} ↔ HEAD`
+              : commit
+                ? `父提交 ↔ ${commit.hash.slice(0, 8)}`
+                : staged
+                  ? 'HEAD ↔ 暂存区'
+                  : '暂存区 ↔ 工作区'}
           </span>
         </div>
         <div className="work-git-diff__actions">
+          {!diff?.binary && diff ? (
+            <button
+              type="button"
+              className="work-git-diff__comment-btn"
+              title="对当前选中行或光标所在行添加审阅意见"
+              onClick={openInlineComment}
+            >
+              <Icon name="chat" size={13} />
+              评论当前行
+            </button>
+          ) : null}
           <button
             type="button"
             aria-pressed={sideBySide}
@@ -176,6 +283,92 @@ export function GitDiff({
           </button>
         </div>
       </header>
+      {sentNotice ? (
+        <p className="work-git-diff__toast" role="status">
+          {sentNotice}
+        </p>
+      ) : null}
+      {draftComment ? (
+        <div className="work-git-diff__review-composer" aria-label="添加行内审阅意见">
+          <div className="work-git-diff__review-meta">
+            <span>
+              {draftComment.endLine > draftComment.startLine
+                ? `L${draftComment.startLine}-L${draftComment.endLine}`
+                : `L${draftComment.startLine}`}
+              {draftComment.side === 'original' ? ' · 变更前' : ''}
+            </span>
+            <button type="button" onClick={() => setDraftComment(null)}>
+              取消
+            </button>
+          </div>
+          <textarea
+            className="work-git-diff__review-input"
+            rows={2}
+            autoFocus
+            placeholder="写下这条代码审阅意见（Ctrl+Enter 立即发给 AI）…"
+            value={draftComment.body}
+            onChange={(event) =>
+              setDraftComment((prev) => (prev ? { ...prev, body: event.target.value } : null))
+            }
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setDraftComment(null)
+              } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault()
+                commitDraftComment(true)
+              }
+            }}
+          />
+          <div className="work-git-diff__review-actions">
+            {onAddComment ? (
+              <button
+                type="button"
+                disabled={!draftComment.body.trim()}
+                onClick={() => commitDraftComment(false)}
+              >
+                加入审阅清单
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="work-git-diff__review-send"
+              disabled={!draftComment.body.trim()}
+              onClick={() => commitDraftComment(true)}
+            >
+              发给 AI
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {fileComments.length > 0 ? (
+        <div className="work-git-diff__comments" aria-label="本文件已记审阅意见">
+          {fileComments.map((item) => (
+            <div key={item.id} className="work-git-diff__comment-item">
+              <button
+                type="button"
+                className="work-git-diff__comment-jump"
+                onClick={() => revealCommentLine(item)}
+              >
+                {item.endLine > item.startLine
+                  ? `L${item.startLine}-L${item.endLine}`
+                  : `L${item.startLine}`}
+              </button>
+              <span className="work-git-diff__comment-body" title={item.body}>
+                {item.body}
+              </span>
+              {onRemoveComment ? (
+                <button
+                  type="button"
+                  aria-label="删除此条审阅意见"
+                  onClick={() => onRemoveComment(item.id)}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
       {loading ? (
         <p className="work-git-diff__notice">
           <Spinner size={14} />

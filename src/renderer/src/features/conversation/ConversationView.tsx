@@ -28,7 +28,7 @@ import { PublishedRecoveryNotice } from './shared/PublishedRecoveryNotice'
 import { SessionConnectionNotice } from './shared/SessionConnectionNotice'
 import { MessageNav } from './MessageNav'
 import { sessionConversationGroups, sessionConversationComplete, sessionConversationEntries, sessionMissingDisplayTurns, type SessionConversationEntry, type SessionConversationGroup } from './conversation-turns'
-import { sessionGroupedDisplayTurns, sessionConversationCatalog, selectedConversationIds, type ConversationCatalogEntry } from './message-nav'
+import { sessionGroupedDisplayTurns, sessionConversationCatalog, selectedConversationIds, conversationLayout, type ConversationLayoutEntry } from './message-nav'
 import { useSessionConversationDate, formatSessionConversationTime, sessionConversationStartedAt } from './conversation-time'
 import { FinalDeliverables } from '../artifacts/FinalDeliverables'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
@@ -83,7 +83,7 @@ import type { RootFollowupDisplay } from '@renderer/core/engine/root-followup-di
 import { NextStepRecommendations } from './NextStepRecommendations'
 import { type NextStepRecommendation } from './next-step-recommendations'
 import { nextStepScopeKey, retryNextStepRecommendations, useNextStepRecommendations, type NextStepRecommendationSnapshot } from './next-step-store'
-import { CONVERSATION_WINDOW_PINNED_TAIL, ConversationTurnWindow, type ConversationTurnWindowHandle, type ConversationWindowEntry, type ConversationWindowRow } from './ConversationTurnWindow'
+import { CONVERSATION_WINDOW_PINNED_TAIL, ConversationTurnWindow, type ConversationTurnWindowHandle, type ConversationWindowRow } from './ConversationTurnWindow'
 import { ConversationFindBar } from './ConversationFindBar'
 import { useConversationFind } from './useConversationFind'
 
@@ -315,7 +315,7 @@ export function Conversation({
   const scrollRef = useRef<HTMLDivElement>(null)
   const insertQuoteRef = useRef<((quotedMarkdown: string) => void) | null>(null)
   const turnWindowRef = useRef<ConversationTurnWindowHandle>(null)
-  const readingAnchor = useRef<{ messageId?: string; turnId?: string; offset: number; scrollTop: number; navigation?: boolean; top?: boolean } | null>(null)
+  const readingAnchor = useRef<{ messageId?: string; turnId?: string; turnOffset?: number; offset: number; scrollTop: number; navigation?: boolean; top?: boolean } | null>(null)
   const previousFirstMessageId = useRef<string | undefined>(controller.messages[0]?.id)
   const rememberReadingAnchor = useCallback((): void => {
     const element = scrollRef.current
@@ -338,6 +338,7 @@ export function Conversation({
       readingAnchor.current = {
         messageId: message.dataset.messageId!,
         turnId: turn?.dataset.turnId,
+        turnOffset: turn ? turn.getBoundingClientRect().top - viewportTop : undefined,
         offset: message.getBoundingClientRect().top - viewportTop,
         scrollTop: element.scrollTop
       }
@@ -359,7 +360,13 @@ export function Conversation({
   }, [])
   const rememberNavigationAnchor = useCallback((messageId: string, top: boolean): void => {
     const element = scrollRef.current
-    if (element) readingAnchor.current = { messageId, offset: 8, scrollTop: element.scrollTop, navigation: true, top }
+    if (!element) return
+    const message = element.querySelector<HTMLElement>(`.work-message[data-message-id="${CSS.escape(messageId)}"]`)
+    const turn = message?.closest<HTMLElement>('.work-conversation-turn')
+    // A search hit can be thousands of pixels into a reply. Save the actual
+    // turn offset, not the alignment used when clicking the navigation rail.
+    const offset = turn ? turn.getBoundingClientRect().top - element.getBoundingClientRect().top : 8
+    readingAnchor.current = { messageId, turnId: turn?.dataset.turnId, offset, scrollTop: element.scrollTop, navigation: true, top }
   }, [])
   const followRef = useRef(conversationPositions.get(positionKey)?.follow ?? true)
   const lastLiveMediaSignature = useRef('')
@@ -718,7 +725,7 @@ export function Conversation({
   const [revealWindowVersion, setRevealWindowVersion] = useState(0)
   const conversationFind = useConversationFind({
     taskId: task.id,
-    active,
+    active: active && !switching,
     ready: controller.ready,
     taskRunning,
     messages: controller.messages,
@@ -866,7 +873,7 @@ export function Conversation({
           : nodeRect.top
         container.scrollTop = Math.max(0, container.scrollTop + scrollTargetTop - containerRect.top - offset)
       }
-      rememberNavigationAnchor(targetMessage.id, targetIndex === 0)
+      rememberNavigationAnchor(targetMessage.id, false)
       measureScrollPosition()
       highlightCleanupRef.current?.()
       void highlightTarget.offsetWidth
@@ -965,7 +972,6 @@ export function Conversation({
     setSelectMode(false)
     setSelection({ all: false, ids: new Set() })
     setSelectionNotice(null)
-    setPendingRevealId(null)
     const nextFollow = conversationPositions.get(positionKey)?.follow ?? true
     followRef.current = nextFollow
     setFollowing(nextFollow)
@@ -974,9 +980,11 @@ export function Conversation({
     const element = scrollRef.current
     if (!element) return
     const anchor = readingAnchor.current
-    const group = anchor && conversationCatalogRef.current.find(item => item.group?.messages.some(message => message.id === anchor.messageId))
+    const turnId = !followRef.current && anchor ? anchor.turnId ?? conversationCatalogRef.current.find(item =>
+      item.group?.messages.some(message => message.id === anchor.messageId))?.id : undefined
     rememberConversationPosition(positionKey, { top: element.scrollTop, follow: followRef.current,
-      turnId: group?.id, offset: group ? anchor?.offset : undefined })
+      turnId, offset: turnId ? anchor?.turnOffset ?? anchor?.offset : undefined })
+    readingAnchor.current = null
   }, [positionKey])
   useLayoutEffect(() => {
     const previous = previousFirstMessageId.current
@@ -1032,26 +1040,38 @@ export function Conversation({
     setLatestPending(true)
     followRef.current = true
     setFollowing(true)
-    // Keep every loaded turn mounted while returning to the live tail.
+    // Resume following the live tail without traversing intermediate gaps.
     followBottom()
     setBottomRequest(value => value + 1)
   }
   const loadDisplayHistory = (): void => {
     if (controller.displayHistoryLoading) return
-    void controller.loadDisplayTurn(undefined, true)
+    void controller.loadDisplayTurn(undefined, { complete: true })
   }
   const loadDisplayTurn = useCallback((userMessageId: string, background = false): Promise<boolean> =>
-    controllerRef.current.loadDisplayTurn(userMessageId, false, background), [])
-  const prefetchCatalog = useMemo(() =>
-    conversationCatalog.map(entry => ({ userMessageId: entry.userMessageId, loaded: Boolean(entry.group) })),
-  [conversationCatalog])
+    controllerRef.current.loadDisplayTurn(userMessageId, { background, processPage: 'summary' }), [])
+  const windowItems = useMemo(() => conversationLayout(conversationCatalog), [conversationCatalog])
   const historyPrefetch = useConversationHistoryPrefetch({
     taskId: task.id,
-    active,
-    catalog: prefetchCatalog,
+    active: active && !switching,
+    catalog: windowItems,
     loadedTurnIds: controller.displayLoadedTurnIds,
     loadDisplayTurn
   })
+  const trackViewport = useCallback((range: Parameters<typeof historyPrefetch.handleViewportRange>[0]) => {
+    if (!active || switching) return
+    const ids = windowItems.slice(range.visibleStart, range.visibleEnd).filter(row => row.loaded).map(row => row.userMessageId)
+    const focused = document.activeElement?.closest<HTMLElement>('[data-turn-id]')?.dataset.turnId
+    const selection = window.getSelection()
+    const selected = selection && !selection.isCollapsed ? selection.anchorNode?.parentElement?.closest<HTMLElement>('[data-turn-id]')?.dataset.turnId : undefined
+    if (focused || selected || selectMode) {
+      for (const row of windowItems) {
+        if (row.loaded && (row.id === focused || row.id === selected || (selectedIds.has(row.id) && ids.length < 48))) ids.push(row.userMessageId)
+      }
+    }
+    controllerRef.current.retainDisplayViewport(task.id, ids)
+    historyPrefetch.handleViewportRange(range)
+  }, [active, switching, task.id, windowItems, selectMode, selectedIds, historyPrefetch.handleViewportRange])
   const forkFromReply = useCallback(async (sourceTaskId: string, anchor: ConversationForkAnchor): Promise<void> => {
     try {
       await controllerRef.current.forkSessionFromReply(sourceTaskId, anchor)
@@ -1095,15 +1115,29 @@ export function Conversation({
     setSelectionNotice('正在准备所选对话的完整正文…')
     try {
       const current = controllerRef.current
-      if (current.displayTurns && [...selectedSnapshot].some(id =>
-        current.displayTurns!.some(turn => `message:${turn.userMessageId}` === id) &&
-        !current.displayLoadedTurnIds.includes(id.replace(/^message:/, '')))) {
-        // Export is the explicit complete-read boundary; ordinary scrolling never does this.
-        if (!await current.loadDisplayTurn(undefined, true)) throw new Error('完整正文加载失败')
+      let messages = current.messages
+      let complete = sessionMissingDisplayTurns(current.displayTurns, current.displayLoadedTurnIds)
+      const selectedTurns = conversationCatalogRef.current.filter(entry => selectedSnapshot.has(entry.id))
+      const needsRead = selectedTurns.filter(entry => !entry.group || entry.group.messages.some(message =>
+        message.processWindow || message.deferredContent || message.deferredReasoning || message.tools.some(tool => tool.deferredBody)))
+      if (current.displayTurns && needsRead.length) {
+        // A visible process slice isn't an export. Resolve just the selected
+        // anchor for a single turn; a partial selection skips unrelated pages.
+        const one = needsRead.length === 1 ? needsRead[0].userMessageId : undefined
+        // An optimistic/live tail can precede its durable index entry. Only ask
+        // storage to validate selected IDs that actually belonged to this index.
+        const selectedUsers = new Set(selectedTurns.map(entry => entry.userMessageId))
+        const selectedTurnIds = new Set(current.displayTurns.map(turn => turn.userMessageId).filter(id => selectedUsers.has(id)))
+        const ok = await current.loadDisplayTurn(one, { complete: !one, fullBodies: true, selectedTurnIds,
+          onTranscript: (rows, turns, loaded) => {
+            messages = rows
+            complete = sessionMissingDisplayTurns(turns, loaded)
+          } })
+        if (!ok) throw new Error('完整正文加载失败')
       }
       const latest = controllerRef.current
-      const complete = sessionMissingDisplayTurns(latest.displayTurns, latest.displayLoadedTurnIds)
-      const groups = sessionConversationGroups(latest.messages)
+      if (latest.activeTask?.id !== task.id) throw new Error('已切换会话，请重新选择')
+      const groups = sessionConversationGroups(messages)
       // An older catalog may still list a now-merged supplement as its own turn.
       const unresolved = new Set(selectedSnapshot)
       const selected = groups.filter(group => {
@@ -1113,7 +1147,8 @@ export function Conversation({
         }
         return match
       })
-      if (unresolved.size || selected.some(group => !sessionConversationComplete(group, complete))) {
+      if (unresolved.size || selected.some(group => !sessionConversationComplete(group, complete) ||
+        group.messages.some(message => message.processWindow || message.deferredContent || message.deferredReasoning || message.tools.some(tool => tool.deferredBody)))) {
         throw new Error('部分所选轮次尚未取得完整正文')
       }
       const body = serializeMessages(selected.flatMap(group => group.messages), { includeDeliveryReceipts: target === 'download' })
@@ -1127,7 +1162,7 @@ export function Conversation({
       exportPreparingRef.current = false
       setExportPreparing(false)
     }
-  }, [selectedIds, task.title, task.workspacePath])
+  }, [selectedIds, task.id, task.title, task.workspacePath])
   const copySelected = useCallback(() => {
     void prepareExportText('copy').then(result => {
       if (!result) return
@@ -1171,16 +1206,6 @@ export function Conversation({
     const paging = control.matches('.work-inline-activity__pages button, button.subagent-card__header:not([aria-expanded]), .subagent-history__more, .subagent-history__toolbar button, .subagent-history__error button')
     if (opening || paging) pauseReading()
   }
-  const [pendingRevealId, setPendingRevealId] = useState<string | null>(null)
-  const loadNavigationTurn = useCallback(async (id: string): Promise<boolean> => {
-    // Navigation waits for the body before aligning. Announce only that gap.
-    setPendingRevealId(id)
-    try {
-      return await loadDisplayTurn(id)
-    } finally {
-      setPendingRevealId(current => current === id ? null : current)
-    }
-  }, [loadDisplayTurn])
   const handleWindowReveal = useCallback((turnId: string): void => {
     const entry = conversationCatalogRef.current.find(item => item.id === turnId)
     if (entry && !entry.group && entry.userMessageId) historyPrefetch.ensureTurn(entry.userMessageId)
@@ -1210,7 +1235,7 @@ export function Conversation({
       const root = element.querySelector<HTMLElement>('.conversation-turn-window')
       if (root) {
         const aligned = applyScrollTop(anchor.top ? 0 : element.scrollTop + root.getBoundingClientRect().top -
-          element.getBoundingClientRect().top + after.top - anchor.offset)
+          element.getBoundingClientRect().top + after.top - (anchor.turnOffset ?? anchor.offset))
         if (aligned !== null) anchor.scrollTop = aligned
       }
       return
@@ -1219,31 +1244,18 @@ export function Conversation({
     const compensated = applyScrollTop(element.scrollTop + after.top - before.top)
     if (compensated !== null) anchor.scrollTop = compensated
   }, [applyScrollTop, conversationFind.scheduleHighlightRefresh, followBottom])
-  const windowItems = useMemo<Array<ConversationWindowEntry & { entry: ConversationCatalogEntry<SessionConversationGroup> }>>(() =>
-    conversationCatalog.map(entry => ({ id: entry.group?.id ?? entry.id, messages: entry.group?.messages, entry })),
-  [conversationCatalog])
   const canFork = controller.ready && controller.historyReady && !controller.forking
   const canMutateMessage = controller.ready && controller.historyReady && !controller.uploading && !controller.streaming && !controller.launching && !controller.pending.length && !['running', 'waiting'].includes(task.status)
   const canRetry = !task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)
   const recommendationDisabled = !controller.ready || !controller.historyReady || controller.uploading || controller.messageActionBusy
   const visibleBranchCandidates = !selectMode && forkChildren.length ? forkChildren : undefined
-  const renderWindowTurn = (item: ConversationWindowEntry & { entry: ConversationCatalogEntry<SessionConversationGroup> }, index: number): JSX.Element => {
-    const { entry } = item
+  const renderWindowTurn = (item: ConversationLayoutEntry<SessionConversationGroup>): JSX.Element => {
+    const { entry, catalogIndex: index } = item
     if (!entry.group) {
-      return (
-        <ConversationTurnPlaceholder
-          entryId={entry.id}
-          userMessageId={entry.userMessageId}
-          index={index}
-          selectMode={selectMode}
-          selected={selectedIds.has(entry.id)}
-          pendingReveal={entry.userMessageId === pendingRevealId}
-          failed={historyPrefetch.failedTurnIds.has(entry.userMessageId)}
-          retrying={historyPrefetch.retryingTurnId === entry.userMessageId}
-          onToggleConversation={toggleConversation}
-          onRetryTurn={historyPrefetch.retryTurn}
-        />
-      )
+      const failed = [item.userMessageId, item.forwardUserMessageId].find(id => id && historyPrefetch.failedTurnIds.has(id))
+      const retry = historyPrefetch.retryingTurnId
+      const retrying = Boolean(retry && (retry === item.userMessageId || retry === item.forwardUserMessageId))
+      return <ConversationGap failed={failed} retrying={retrying} onRetryTurn={historyPrefetch.retryTurn} />
     }
     const group = entry.group
     const entries = conversationEntries.get(group.id)!
@@ -1325,7 +1337,7 @@ export function Conversation({
   return (
     <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length}>
     <section className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label="协作对话"
-      aria-busy={switching || undefined} data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
+      inert={switching || undefined} aria-busy={switching || undefined} data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
       if (selectMode && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !getTopOverlayId()) {
         event.preventDefault()
         event.stopPropagation()
@@ -1390,7 +1402,7 @@ export function Conversation({
           />
         </MotionPresence>
         <MessageNav sessionKey={positionKey} sessionId={task.id} workspaceRoot={task.workspacePath} messages={controller.messages} groups={conversationGroups}
-          historyIndex={displayTurns} loadedTurnIds={controller.displayLoadedTurnIds} onLoadTurn={loadNavigationTurn}
+          historyIndex={displayTurns} loadedTurnIds={controller.displayLoadedTurnIds} onLoadTurn={loadDisplayTurn}
           scrollRef={scrollRef} windowRef={turnWindowRef} onLatest={latest} onInspectHistory={pauseReading} onPositioned={rememberNavigationAnchor} />
       <div
         className="work-conversation__scroll"
@@ -1445,9 +1457,10 @@ export function Conversation({
             followTail={following && !messageReveal}
             pinTail={taskRunning ? CONVERSATION_WINDOW_PINNED_TAIL : 0}
             onReveal={handleWindowReveal}
-            onViewportRange={historyPrefetch.handleViewportRange}
+            onViewportRange={trackViewport}
             onLayout={handleWindowLayout}
             items={windowItems}
+            catalogCount={conversationCatalog.length}
             renderItem={renderWindowTurn}
           />
 
@@ -1611,62 +1624,21 @@ export function Conversation({
   )
 }
 
-const ConversationTurnPlaceholder = memo(function ConversationTurnPlaceholder({
-  entryId,
-  userMessageId,
-  index,
-  selectMode,
-  selected,
-  failed,
-  pendingReveal,
-  retrying,
-  onToggleConversation,
-  onRetryTurn
-}: {
-  entryId: string
-  userMessageId: string
-  index: number
-  selectMode: boolean
-  selected: boolean
-  failed: boolean
-  pendingReveal: boolean
+const ConversationGap = memo(function ConversationGap({ failed, retrying, onRetryTurn }: {
+  failed?: string
   retrying: boolean
-  onToggleConversation: (id: string) => void
   onRetryTurn: (userMessageId: string) => Promise<boolean>
 }): JSX.Element {
-  return (
-    <section
-      data-turn-id={entryId}
-      className={`work-conversation-turn conversation-turn-placeholder${failed ? ' conversation-turn-placeholder--failed' : ''}${selectMode ? ' is-selectable' : ''}${selected ? ' is-selected' : ''}`}
-      onClick={selectMode ? (event) => {
-        if (shouldToggleTurnOnCardClick(event)) onToggleConversation(entryId)
-      } : undefined}
-    >
-      <MotionPresence show={selectMode}>
-        <header className="work-conversation-turn__header">
-          <label className="work-conversation-turn__pick">
-            <SelectionCheckbox checked={selected} onChange={() => onToggleConversation(entryId)} label={`选择第 ${index + 1} 轮对话`} />
-            <span className="work-conversation-turn__label">第 {index + 1} 轮</span>
-          </label>
-        </header>
-      </MotionPresence>
-      {failed ? (
-        <div className="conversation-turn-placeholder__error" role="status">
-          <span>部分历史消息加载失败</span>
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            className="conversation-turn-placeholder__retry"
-            disabled={retrying}
-            aria-label="重试加载此轮历史消息"
-            onClick={() => void onRetryTurn(userMessageId)}
-          >
-            {retrying ? '正在重试…' : '重试'}
-          </button>
-        </div>
-      ) : pendingReveal ? <span role="status">此轮正文尚未加载</span> : null}
-    </section>
-  )
+  // A gap is neither a selectable turn nor a stable reading/navigation anchor.
+  return <div className={`conversation-turn-placeholder${failed ? ' conversation-turn-placeholder--failed' : ''}`}>
+    {failed ? <div className="conversation-turn-placeholder__error" role="status">
+      <span>部分历史消息加载失败</span>
+      <button type="button" className="conversation-turn-placeholder__retry" disabled={retrying}
+        aria-label="重试加载此轮历史消息" onClick={() => void onRetryTurn(failed)}>
+        {retrying ? '正在重试…' : '重试'}
+      </button>
+    </div> : <span>正在读取历史消息…</span>}
+  </div>
 })
 
 function latestImageAspectFromResult(result?: FinalResult): number | undefined {
@@ -1823,9 +1795,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const showStandaloneVideoProgress = pendingVideoItems.length > 0 && !galleryHostsVideoBatch
   const videoReferenceAspect = videoToolItems.some(item => item.usesReferenceImage) ? (referenceImageAspect ?? previousImageAspect) : undefined
   const processUserMessageId = finalMessage?.run?.userMessageId ?? group.messages.find(message => message.role === 'user')?.id
-  const loadProcess = useCallback(() => {
-    if (processUserMessageId) void loadDisplayTurn(processUserMessageId, false, false, true)
-  }, [loadDisplayTurn, processUserMessageId])
+  const loadProcess = useCallback((page?: number) => processUserMessageId
+    ? loadDisplayTurn(processUserMessageId, { fullBodies: page === undefined, processPage: page })
+    : Promise.resolve(false), [loadDisplayTurn, processUserMessageId])
   const openTurnDeliverables = useCallback(() => {
     if (finalResult?.items.length) onOpenFinalItem(finalResult, finalResult.items[0])
     else openArtifacts({ sessionId: taskId })
@@ -1849,9 +1821,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
                 checked={selected}
                 disabled={!complete}
                 onChange={() => onToggleConversation(group.id)}
-                label={`选择第 ${group.order ?? index + 1} 轮对话`}
+                label={`选择第 ${index + 1} 轮对话`}
               />
-              <span className="work-conversation-turn__label">第 {group.order ?? index + 1} 轮</span>
+              <span className="work-conversation-turn__label">第 {index + 1} 轮</span>
               <span className="work-conversation-turn__summary" title={sessionConversationSummary(group.messages)}>{sessionConversationSummary(group.messages)}</span>
             </label>
           </header>
@@ -1935,7 +1907,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               openArtifacts={openArtifacts}
               branchCandidates={final ? branchCandidates : undefined}
               onOpenBranch={openBranch}
-              onLoadProcess={message.deferredReasoning ? loadProcess : undefined}
+              onLoadProcess={message.deferredReasoning || message.processWindow ? loadProcess : undefined}
               revealTool={activitySelection && (segments
                 ? segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.id === activitySelection.toolId))
                 : message.tools.some(tool => tool.id === activitySelection.toolId)) ? activitySelection : null}
@@ -2091,7 +2063,7 @@ const SessionMessage = memo(function SessionMessage({
   showProcessing: boolean
   revealTool: ActivitySelection | null
   planAtTurnBottom?: boolean
-  onLoadProcess?: () => void
+  onLoadProcess?: (page?: number) => Promise<boolean>
   children?: ReactNode
 }): JSX.Element {
   const branches = branchCandidates ? matchForkChildrenForMessage(branchCandidates, message) : []
@@ -2388,7 +2360,7 @@ function SessionPending({
         submit()
       }}
     >
-      {isPermission ? <PermissionCard pending={pending} blocked={blocked} submitting={submitting} docked={docked}
+      {isPermission ? <PermissionCard pending={pending} blocked={blocked} submitting={submitting} docked={docked} sessionId={sessionId}
         onReply={(values, fullAccess) => { void reply(values, fullAccess) }} /> : (
         <QuestionCard pending={pending} values={values} freeText={freeText} blocked={blocked}
           submitting={submitting !== null} docked={docked}

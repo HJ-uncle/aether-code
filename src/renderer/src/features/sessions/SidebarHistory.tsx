@@ -13,6 +13,8 @@ import { DEFAULT_SESSION_SORT, projectSidebarStatus, sortSessionSidebarTasks, ty
 import { buildSessionForkIndex, type MessageRevealTarget } from './conversation-fork'
 import type { SessionTask } from './state'
 import type { SessionTaskActionController } from './useSessionTaskActions'
+import { requestSessionImportDialog } from './session-portability'
+import { requestPeerMeshDrawer } from '../mesh/peer-mesh-client'
 import './sidebar-history.css'
 
 const PAGE_SIZE = 6
@@ -334,13 +336,25 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
           tabs.current[next]?.focus()
         }}>{value === 'recent' ? '最近' : value === 'projects' ? '项目' : '归档'}</button>)}
     </div>
-    <button type="button" className="work-sidebar__history-sort" aria-label="会话排序" aria-haspopup="menu"
-      aria-expanded={!!sortMenu} title={`会话排序：${sortFields[sort.field]} · ${sortDirections[sort.direction]}`}
-      onClick={event => {
-        const anchor = event.currentTarget
-        const { right, bottom } = anchor.getBoundingClientRect()
-        setSortMenu(sortMenu ? null : { anchor, x: right - 168, y: bottom + 4 })
-      }}><Icon name="sort" size={15} /></button>
+    <div className="work-sidebar__history-actions" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+      <button type="button" className="work-sidebar__history-sort" aria-label="设备协同"
+        title="局域网与物联网设备协同（发现、配对、会话同步）" disabled={!ready}
+        onClick={() => requestPeerMeshDrawer()}>
+        <Icon name="globe" size={15} />
+      </button>
+      <button type="button" className="work-sidebar__history-sort" aria-label="导入会话"
+        title="导入会话包（.aether-session）" disabled={!ready}
+        onClick={() => requestSessionImportDialog()}>
+        <Icon name="download" size={15} />
+      </button>
+      <button type="button" className="work-sidebar__history-sort" aria-label="会话排序" aria-haspopup="menu"
+        aria-expanded={!!sortMenu} title={`会话排序：${sortFields[sort.field]} · ${sortDirections[sort.direction]}`}
+        onClick={event => {
+          const anchor = event.currentTarget
+          const { right, bottom } = anchor.getBoundingClientRect()
+          setSortMenu(sortMenu ? null : { anchor, x: right - 168, y: bottom + 4 })
+        }}><Icon name="sort" size={15} /></button>
+    </div>
     {sortMenu && <ContextMenu {...sortMenu} ariaLabel="会话排序" items={sortItems()}
       onDismiss={() => sortMenu.anchor.focus()} onClose={() => setSortMenu(null)} />}
     </div>

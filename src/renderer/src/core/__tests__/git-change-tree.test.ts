@@ -4,6 +4,7 @@ import type { GitFileChange } from '@shared/git-types'
 import {
   buildGitChangeTree,
   collectGitChangeTreeDirKeys,
+  collectGitChangeTreeFiles,
   flattenGitChangeTree
 } from '../git/git-change-tree'
 
@@ -99,4 +100,28 @@ test('过滤空路径、对重复路径去重并保持目录优先的自然排�
   expect(tree).toHaveLength(1)
   expect(tree[0].name).toBe('docs')
   expect((tree[0].children ?? []).map((node) => node.name)).toEqual(['sub', 'part-2.md', 'part-10.md'])
+})
+
+test('收集目录节点（含压缩目录与嵌套子目录）下的全部改动文件且不影响兄弟目录', () => {
+  const tree = buildGitChangeTree([
+    fileChange('生成图片/a.png', { changeType: 'untracked' }),
+    fileChange('生成图片/b.png', { changeType: 'untracked' }),
+    fileChange('docs/plugin-api/content/a.html'),
+    fileChange('docs/plugin-api/content/nested/b.html'),
+    fileChange('docs/plugin-api/snapshot.json'),
+    fileChange('docs-extra/other.md')
+  ])
+
+  const imageDir = tree.find((node) => node.key === '生成图片')!
+  expect(collectGitChangeTreeFiles(imageDir).map((f) => f.path)).toEqual([
+    '生成图片/a.png',
+    '生成图片/b.png'
+  ])
+
+  const docsDir = tree.find((node) => node.key === 'docs/plugin-api')!
+  expect(collectGitChangeTreeFiles(docsDir).map((f) => f.path)).toEqual([
+    'docs/plugin-api/content/nested/b.html',
+    'docs/plugin-api/content/a.html',
+    'docs/plugin-api/snapshot.json'
+  ])
 })

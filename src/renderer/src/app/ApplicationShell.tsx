@@ -11,6 +11,7 @@ import { CommandPalette } from '../ui/CommandPalette'
 import { MenuBar } from './MenuBar'
 import { MacTitleBar } from './MacTitleBar'
 import { isMacPlatform } from '@renderer/core/platform/platform'
+import { hydrateOffThreadStorage, isOffThreadStorageReady } from '@renderer/core/platform/off-thread-storage'
 import { StatusBar } from './StatusBar'
 import { GitDiffHost } from '@renderer/features/git/GitDiffHost'
 import { HelpDialogs } from '@renderer/features/help/help-menu'
@@ -24,6 +25,18 @@ const AppSettingsView = lazy(() =>
 export function ApplicationShell(): JSX.Element {
   const { settings } = useApp()
   const [sessionSettingsOpen, setSessionSettingsOpen] = useState(false)
+  // Keep the shell and engine live while the persisted task list is in flight.
+  // Mounting the session controller earlier would autosave its empty Home state.
+  const [restore, setRestore] = useState<'pending' | 'ready' | 'failed'>(() =>
+    isOffThreadStorageReady() ? 'ready' : 'pending')
+  useEffect(() => {
+    if (restore !== 'pending') return
+    let active = true
+    void hydrateOffThreadStorage().then(ready => {
+      if (active) setRestore(ready ? 'ready' : 'failed')
+    })
+    return () => { active = false }
+  }, [restore])
   useEffect(
     () =>
       subscribeSectionRequest(() => {
@@ -41,7 +54,7 @@ export function ApplicationShell(): JSX.Element {
       {isMacPlatform() ? <><MacTitleBar /><MenuBar /></> : <MenuBar />}
       <div className="mode-deck">
         <IconProvider variant="outline">
-          <ApplicationView renderSettings={controller => (
+          {restore === 'ready' ? <ApplicationView renderSettings={controller => (
             <Dialog
               open={sessionSettingsOpen}
               title="设置"
@@ -55,7 +68,13 @@ export function ApplicationShell(): JSX.Element {
                 </Suspense>
               )}
             </Dialog>
-          )} />
+          )} /> : (
+            <div className="application-loading" role="status">
+              {restore === 'pending' ? '正在读取会话列表…' : (
+                <div>暂时无法读取本机会话列表。<button type="button" className="btn btn--sm" onClick={() => setRestore('pending')}>重试</button></div>
+              )}
+            </div>
+          )}
         </IconProvider>
       </div>
       <StatusBar />

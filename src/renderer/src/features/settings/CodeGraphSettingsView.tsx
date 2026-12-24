@@ -3,6 +3,7 @@ import { useApp } from '@renderer/core/app-context'
 import { observeIndex, reactivateProject } from '@renderer/core/engine/codegraph-activation'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
+import { isSharedGitWorkspace, normalizeGitWorkspaceKey } from '@renderer/core/git/work-repository-selection'
 import type { SessionController } from '../sessions/session-presentation'
 import './codegraph-settings.css'
 
@@ -21,14 +22,17 @@ export function CodeGraphSettingsView({ controller }: { controller: SessionContr
   const path = controller.workspacePath
   const sessionId = controller.activeTask?.id
   const source = getEngineSource()
+  const projectKey = path && isSharedGitWorkspace(path) ? normalizeGitWorkspaceKey(path) : path
   return <section className="cg-page">
     <p>为当前项目建立索引，帮助 AI 查找定义、追踪调用关系并分析修改影响。</p>
     {!ready ? <p>请先连接引擎。</p> : !path || !sessionId ? <p>打开项目会话后即可管理索引。</p> :
-      <Project key={JSON.stringify([source, path, sessionId])} {...{ source, path, sessionId }} />}
+      <Project key={JSON.stringify([source, projectKey])} {...{ source, path, pathKey: projectKey ?? path, sessionId }} />}
   </section>
 }
 
-function Project({ source, path, sessionId }: { source: number; path: string; sessionId: string }): JSX.Element {
+function Project({ source, path, pathKey, sessionId }: { source: number; path: string; pathKey: string; sessionId: string }): JSX.Element {
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
   const [expectedEngine] = useState(getExpectedEngine)
   const [status, setStatus] = useState<Status>()
   const [failure, setFailure] = useState<{ action: Action; message: string }>()
@@ -44,8 +48,8 @@ function Project({ source, path, sessionId }: { source: number; path: string; se
     let building = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const live = (): boolean => !disposed && source === getEngineSource()
-    const body = { path, sessionId }
-    const post = <T,>(action: string, extra = {}): Promise<T> => requestOrThrow<T>({ method: 'POST', path: `/codegraph/${action}`, expectedEngine, body: { ...body, ...extra } })
+    const body = (): { path: string; sessionId: string } => ({ path, sessionId: sessionIdRef.current })
+    const post = <T,>(action: string, extra = {}): Promise<T> => requestOrThrow<T>({ method: 'POST', path: `/codegraph/${action}`, expectedEngine, body: { ...body(), ...extra } })
     async function run(action: Action): Promise<void> {
       if (!live() || working) return
       const token = ++generation
@@ -55,12 +59,12 @@ function Project({ source, path, sessionId }: { source: number; path: string; se
       try {
         if (action === 'auto') {
           const result = await post<{ enabled: boolean }>('auto', { enabled: !snapshot?.sync?.enabled })
-          await reactivateProject(source, path, sessionId)
+          await reactivateProject(source, path, sessionIdRef.current)
           if (live()) setNote(result.enabled ? '已开启自动更新' : '已关闭自动更新')
         } else if (action === 'retry') {
           // A lease refresh alone cannot restart a degraded watcher.
           if (snapshot?.sync?.enabled && snapshot.sync.error) await post('auto', { enabled: true })
-          await reactivateProject(source, path, sessionId)
+          await reactivateProject(source, path, sessionIdRef.current)
         } else if (action === 'sync') {
           const result = await post<{ filesChanged: number; durationMs: number }>('sync')
           if (live()) setNote(result.filesChanged ? `已同步 ${result.filesChanged} 个文件 · ${result.durationMs} ms` : '已是最新')
@@ -68,13 +72,13 @@ function Project({ source, path, sessionId }: { source: number; path: string; se
           const result = await post<{ started: boolean; alreadyRunning?: boolean; alreadyInitialized?: boolean }>('index', { force: !!snapshot?.initialized })
           if (!result.started && !result.alreadyRunning && !result.alreadyInitialized) throw new Error('无法启动索引任务')
           building = true
-          observeIndex(source, path, sessionId, true)
+          observeIndex(source, path, sessionIdRef.current, true)
         }
         if (!live()) return
         stage = 'read'
-        const next = await requestOrThrow<Status>({ method: 'GET', path: '/codegraph/status', query: body, expectedEngine })
+        const next = await requestOrThrow<Status>({ method: 'GET', path: '/codegraph/status', query: body(), expectedEngine })
         if (!live() || generation !== token) return
-        if (building || next.indexing) observeIndex(source, path, sessionId, next.indexing)
+        if (building || next.indexing) observeIndex(source, path, sessionIdRef.current, next.indexing)
         if (building && !next.indexing && next.initialized && next.run?.phase !== 'failed') setNote('索引已更新')
         building = next.indexing
         snapshot = next
@@ -91,7 +95,8 @@ function Project({ source, path, sessionId }: { source: number; path: string; se
     perform.current = action => void run(action)
     void run('read')
     return () => { disposed = true; clearTimeout(timer) }
-  }, [source, path, sessionId, expectedEngine])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, pathKey, expectedEngine])
   useEffect(() => {
     if (!note) return undefined
     const timer = setTimeout(() => setNote(''), 3800)

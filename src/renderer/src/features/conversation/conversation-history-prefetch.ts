@@ -15,6 +15,7 @@ export interface PrefetchViewportRange {
 
 export interface PrefetchCatalogEntry {
   userMessageId: string
+  forwardUserMessageId?: string
   loaded: boolean
 }
 
@@ -87,7 +88,8 @@ function scanForward(
   const to = Math.min(catalog.length, end)
   for (let index = from; index < to; index++) {
     const entry = catalog[index]
-    if (isEligible(entry, loadedIds, inFlightIds, failedIds)) return entry.userMessageId
+    const forward = entry?.forwardUserMessageId ? { loaded: entry.loaded, userMessageId: entry.forwardUserMessageId } : entry
+    if (isEligible(forward, loadedIds, inFlightIds, failedIds)) return forward.userMessageId
   }
   return null
 }

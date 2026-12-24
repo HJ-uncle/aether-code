@@ -4,7 +4,10 @@
  */
 import type { JSX, MouseEvent } from 'react'
 import type { GitFileChange } from '@shared/git-types'
-import type { GitChangeTreeNodeData } from '@renderer/core/git/git-change-tree'
+import {
+  collectGitChangeTreeFiles,
+  type GitChangeTreeNodeData
+} from '@renderer/core/git/git-change-tree'
 import { STATUS_COLOR, STATUS_LETTER, visualKeyOf } from '@renderer/core/git/git-status-visuals'
 import { FileTreeRow } from '@renderer/features/explorer/FileTreeRow'
 import { Icon, type IconName } from '@renderer/ui/icons'
@@ -19,14 +22,20 @@ function treeStatusIconName(file: GitFileChange): IconName {
   return 'file-edit-outline'
 }
 
+export type GitChangeTreeGroup = 'staged' | 'unstaged' | 'conflict'
+
 export interface GitChangeTreeRowProps {
   node: GitChangeTreeNodeData
   depth: number
+  group?: GitChangeTreeGroup
   collapsed?: boolean
   active?: boolean
   selected?: boolean
   writeBusy?: boolean
   onToggleDir?: (dirKey: string) => void
+  onToggleStageDir?: (dirNode: GitChangeTreeNodeData) => void
+  onDiscardDir?: (dirNode: GitChangeTreeNodeData) => void
+  onContextMenuDir?: (dirNode: GitChangeTreeNodeData, event: MouseEvent) => void
   onSelect?: (file: GitFileChange, event: MouseEvent) => void
   onOpen?: (file: GitFileChange) => void
   onDiscard?: (file: GitFileChange) => void
@@ -37,11 +46,15 @@ export interface GitChangeTreeRowProps {
 export function GitChangeTreeRow({
   node,
   depth,
+  group,
   collapsed = false,
   active = false,
   selected = false,
   writeBusy = false,
   onToggleDir,
+  onToggleStageDir,
+  onDiscardDir,
+  onContextMenuDir,
   onSelect,
   onOpen,
   onDiscard,
@@ -50,6 +63,19 @@ export function GitChangeTreeRow({
 }: GitChangeTreeRowProps): JSX.Element | null {
   if (node.isDir) {
     const toggle = (): void => onToggleDir?.(node.key)
+    const dirFiles = collectGitChangeTreeFiles(node)
+    const dirCount = dirFiles.length
+    const dirMode: GitChangeTreeGroup =
+      group ??
+      (dirFiles.length > 0 && dirFiles.every((f) => f.conflict)
+        ? 'conflict'
+        : dirFiles.length > 0 && dirFiles.every((f) => f.staged)
+          ? 'staged'
+          : 'unstaged')
+    const showDirActions = dirCount > 0 && Boolean(onToggleStageDir || (dirMode !== 'conflict' && onDiscardDir))
+    const isConflictDir = dirMode === 'conflict'
+    const isStagedDir = dirMode === 'staged'
+
     return (
       <FileTreeRow
         name={node.name}
@@ -59,9 +85,64 @@ export function GitChangeTreeRow({
         isDirectory
         isExpanded={!collapsed}
         indentGuides
-        className="git-tree__dir"
+        className="git-tree__dir group"
         onClick={toggle}
         onActivate={toggle}
+        onContextMenu={onContextMenuDir ? (event) => onContextMenuDir(node, event) : undefined}
+        trailing={showDirActions ? (
+          <span className={`git-row__actions${isConflictDir ? ' git-row__actions--conflict' : ''}`}>
+            {isConflictDir ? (
+              onToggleStageDir ? (
+                <button
+                  type="button"
+                  className="git-row__btn"
+                  title={`标记文件夹内 ${dirCount} 个冲突文件为已解决（暂存）`}
+                  aria-label={`标记 ${node.key} 为已解决`}
+                  disabled={writeBusy}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onToggleStageDir(node)
+                  }}
+                >
+                  <Icon name="check" size={16} className="git-row__add" />
+                </button>
+              ) : null
+            ) : (
+              <>
+                {onToggleStageDir ? (
+                  <button
+                    type="button"
+                    className="git-row__btn"
+                    title={isStagedDir ? `取消暂存此文件夹更改（${dirCount}）` : `暂存此文件夹更改（${dirCount}）`}
+                    aria-label={isStagedDir ? `取消暂存 ${node.key}` : `暂存 ${node.key}`}
+                    disabled={writeBusy}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onToggleStageDir(node)
+                    }}
+                  >
+                    <Icon name={isStagedDir ? 'close' : 'plus'} size={16} />
+                  </button>
+                ) : null}
+                {onDiscardDir ? (
+                  <button
+                    type="button"
+                    className="git-row__btn"
+                    title={isStagedDir ? `取消暂存此文件夹更改（${dirCount}）` : `放弃此文件夹更改（${dirCount}）`}
+                    aria-label={`放弃 ${node.key} 的更改`}
+                    disabled={writeBusy}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onDiscardDir(node)
+                    }}
+                  >
+                    <Icon name="undo" size={16} />
+                  </button>
+                ) : null}
+              </>
+            )}
+          </span>
+        ) : undefined}
       />
     )
   }

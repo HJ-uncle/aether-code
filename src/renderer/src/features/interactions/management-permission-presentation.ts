@@ -454,7 +454,7 @@ function cronSettings(value: unknown): Record<string, string> {
         : target.kind === 'workspace'
           ? `项目工作区 · 来源会话 ${target.sourceSessionId}`
           : '每次创建独立会话',
-    运行通知: value.notificationPolicy === 'silent' ? '静默' : '每次运行',
+    运行通知: value.notificationPolicy === 'silent' ? '静默' : value.notificationPolicy === 'on_alert' ? '仅异常时提醒（Heartbeat）' : '每次运行',
     工具范围: value.toolProfile === 'code' ? '代码' : '通用'
   }
 }

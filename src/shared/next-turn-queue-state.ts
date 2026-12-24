@@ -985,7 +985,10 @@ export function applyNextTurnQueueMutation(
         : item)
       if (operation.outcome !== 'succeeded' && !entry.envelope.recovery) {
         next.paused = true
-        next.pauseReason = '上一轮未成功，队列已暂停'
+        next.pauseReason =
+          operation.outcome === 'cancelled' || operation.outcome === 'interrupted'
+            ? '上一轮已中断，后续待发队列已自动暂停'
+            : '上一轮执行失败，后续待发队列已自动暂停'
       }
       break
     }

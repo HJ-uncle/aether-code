@@ -171,9 +171,9 @@ export function useWorkspaceActivity(sessionId: string | null): {
     })
   }
 
-  const git = getGitActivity(sessionId)
+  const git = getGitActivity(sessionId, tray.workspacePath)
   if (git) items.push({
-    id: `git:${sessionId}`,
+    id: `git:${git.workspacePath ?? git.sessionId}`,
     kind: 'git',
     label: git.label,
     detail: git.detail,
