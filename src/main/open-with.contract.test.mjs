@@ -91,7 +91,7 @@ const environment = (files, extras = {}) => ({
   }, isFile: async value => files.includes(value), ...extras
 })
 
-test('Windows lists only installed developer tools, with project directory last', async () => {
+test('Windows lists installed developer tools and terminals, with project directory last', async () => {
   const f = fixture()
   const detected = await f.launcher.detectOpenWithApplications(environment([
     'C:\\Users\\User\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe',
@@ -100,7 +100,7 @@ test('Windows lists only installed developer tools, with project directory last'
     'C:\\Users\\User\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe'
   ]))
   assert.deepEqual(plain(detected.map(item => [item.app.id, item.app.available])), [
-    ['vscode', true], ['cursor', true], ['file-explorer', true]
+    ['vscode', true], ['cursor', true], ['windows-terminal', true], ['file-explorer', true]
   ])
   assert.equal(detected.at(-1).app.label, '项目目录')
 })
@@ -119,7 +119,7 @@ test('custom absolute PATH installations work without searching the current dire
 test('missing apps are omitted and macOS bundles use the native app launcher', async () => {
   const f = fixture()
   const windows = await f.launcher.detectOpenWithApplications(environment([]))
-  assert.deepEqual(plain(windows), [{ app: { id: 'file-explorer', label: '项目目录', available: true } }])
+  assert.deepEqual(plain(windows), [{ app: { id: 'file-explorer', label: '项目目录', available: true, category: 'directory' } }])
   const mac = await f.launcher.detectOpenWithApplications(environment(['/usr/bin/open', '/Applications/Cursor.app/Contents/Info.plist'], {
     platform: 'darwin', home: '/Users/user', env: { PATH: '/usr/bin:/bin' }
   }))

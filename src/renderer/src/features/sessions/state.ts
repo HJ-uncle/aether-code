@@ -71,6 +71,8 @@ export interface SessionTask {
   activity?: SessionTaskActivity
   /** Cleared by opening the completed conversation, independent of list ordering. */
   completionUnread?: boolean
+  /** Explicitly marked unread by the user; suppresses instant auto-ack while still viewing the same task. */
+  manualUnread?: boolean
   /** Timestamp of the currently active turn. Kept separate from task age so
    * a long-lived task does not look like it has been running for days. */
   runStartedAt?: number
@@ -326,7 +328,8 @@ export function normalizeSessionState(value: unknown): SessionState {
           ...(task.pinned === true ? { pinned: true } : {}),
           ...(SESSION_TASK_LABEL_COLORS.includes(task.labelColor!) ? { labelColor: task.labelColor } : {}),
           ...(normalizeSessionTaskActivity(task.activity) ? { activity: normalizeSessionTaskActivity(task.activity) } : {}),
-          ...(task.status === 'done' && task.completionUnread === true ? { completionUnread: true } : {}),
+          ...(task.completionUnread === true && task.status !== 'running' && task.status !== 'waiting'
+            ? { completionUnread: true, ...(task.manualUnread === true ? { manualUnread: true } : {}) } : {}),
           ...(typeof task.runStartedAt === 'number' && Number.isFinite(task.runStartedAt) && task.runStartedAt > 0
             ? { runStartedAt: task.runStartedAt }
             : {}),
@@ -538,9 +541,23 @@ export function removeSessionTask(source: string, id: string): void {
 
 export function markSessionTaskCompletionRead(source: string, id: string): void {
   updateSessionState(source, state => {
-    if (!state.tasks.some(task => task.id === id && task.status === 'done' && task.completionUnread)) return state
+    if (!state.tasks.some(task => task.id === id && (task.completionUnread || task.manualUnread))) return state
     return { ...state, tasks: state.tasks.map(task => task.id === id
-      ? { ...task, completionUnread: undefined } : task) }
+      ? { ...task, completionUnread: undefined, manualUnread: undefined } : task) }
+  })
+}
+
+export function setSessionTaskUnread(source: string, id: string, unread: boolean): void {
+  updateSessionState(source, state => {
+    const target = state.tasks.find(task => task.id === id)
+    if (!target) return state
+    if (unread && (target.status === 'running' || target.status === 'waiting')) return state
+    const nextUnread = unread ? true : undefined
+    if (target.completionUnread === nextUnread && target.manualUnread === nextUnread) return state
+    return {
+      ...state,
+      tasks: state.tasks.map(task => (task.id === id ? { ...task, completionUnread: nextUnread, manualUnread: nextUnread } : task))
+    }
   })
 }
 

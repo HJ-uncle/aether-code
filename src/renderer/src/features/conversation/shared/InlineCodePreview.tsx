@@ -13,9 +13,11 @@ import {
 import {
   getDarkAppearanceSnapshot,
   observeViewportProximity,
+  scheduleProgressiveWork,
   subscribeDarkAppearance,
   subscribeInlinePreviewHeight,
 } from './viewport-gate'
+import { getCachedMermaidSvg, renderMermaidSvg } from './mermaid-renderer'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import './inline-code-preview.css'
 
@@ -36,8 +38,13 @@ export interface InlineCodePreviewProps {
 }
 
 function downloadTextFile(content: string, kind: InlinePreviewKind): void {
-  const mime = kind === 'svg' ? 'image/svg+xml;charset=utf-8' : 'text/html;charset=utf-8'
-  const ext = kind === 'svg' ? 'svg' : 'html'
+  const mime =
+    kind === 'svg'
+      ? 'image/svg+xml;charset=utf-8'
+      : kind === 'mermaid'
+        ? 'text/plain;charset=utf-8'
+        : 'text/html;charset=utf-8'
+  const ext = kind === 'svg' ? 'svg' : kind === 'mermaid' ? 'mmd' : 'html'
   const blob = new Blob([content], { type: mime })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -94,16 +101,52 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const blankReleased = useRef(false)
 
   const htmlReady = kind === 'html' && (!streaming || isHtmlPreviewComplete(code))
+  const mermaidReady = kind === 'mermaid' && !streaming
+  const isSvgLike = kind === 'svg' || kind === 'mermaid'
   // 源码视图下保持预览挂载并隐藏，切回时未修改不会重新加载。
   const mountInlineIframe = htmlReady && nearViewport
   const needHtmlDocument = htmlReady && (mountInlineIframe || fullscreen)
+  const needMermaidRender = mermaidReady && (nearViewport || fullscreen)
+
+  const [mermaidResult, setMermaidResult] = useState<{ key: string; svg: string; error: string | null }>(() => {
+    if (kind !== 'mermaid') return { key: '', svg: '', error: null }
+    const cached = getCachedMermaidSvg(baseCode, dark)
+    return { key: `${dark ? 'dark' : 'light'}\0${baseCode}`, svg: cached ?? '', error: null }
+  })
 
   useEffect(() => {
-    if (kind !== 'html') return
+    if (kind !== 'html' && kind !== 'mermaid') return
     const element = cardRef.current
     if (!element) return
     return observeViewportProximity(element, INLINE_PREVIEW_VIEWPORT_MARGIN, setNearViewport)
   }, [kind])
+
+  const mermaidKey = `${dark ? 'dark' : 'light'}\0${baseCode}`
+  const syncMermaidSvg = kind === 'mermaid'
+    ? (mermaidResult.key === mermaidKey ? mermaidResult.svg : (getCachedMermaidSvg(baseCode, dark) ?? ''))
+    : ''
+  const syncMermaidError = kind === 'mermaid' && mermaidResult.key === mermaidKey ? mermaidResult.error : null
+
+  useEffect(() => {
+    if (kind !== 'mermaid' || !needMermaidRender) return
+    const cached = getCachedMermaidSvg(baseCode, dark)
+    if (cached !== null) {
+      setMermaidResult({ key: mermaidKey, svg: cached, error: null })
+      return
+    }
+    let cancelled = false
+    const cancelWork = scheduleProgressiveWork(() => {
+      void renderMermaidSvg(baseCode, dark).then(outcome => {
+        if (!cancelled) {
+          setMermaidResult({ key: mermaidKey, svg: outcome.svg, error: outcome.error })
+        }
+      })
+    })
+    return () => {
+      cancelled = true
+      cancelWork()
+    }
+  }, [kind, needMermaidRender, baseCode, dark, mermaidKey])
 
   useEffect(() => {
     if (kind !== 'html' || declaredHeight !== null || !mountInlineIframe) return
@@ -236,7 +279,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
     setShowSource(false)
   }, [baseCode, draft])
 
-  const title = kind === 'svg' ? 'SVG 预览' : 'HTML 预览'
+  const title = kind === 'svg' ? 'SVG 预览' : kind === 'mermaid' ? 'Mermaid 图表' : 'HTML 预览'
+  const renderedSvg = kind === 'svg' ? sanitizedSvg : syncMermaidSvg
 
   return (
     <div ref={cardRef} className="inline-preview" data-inline-preview={kind}>
@@ -304,6 +348,30 @@ const InlineCodePreview = memo(function InlineCodePreview({
               {streaming ? 'SVG 生成中…' : 'SVG 内容无法预览'}
             </div>
           )
+        ) : kind === 'mermaid' ? (
+          !mermaidReady ? (
+            <div className="inline-preview__skeleton">Mermaid 图表生成中…</div>
+          ) : !needMermaidRender && !renderedSvg ? (
+            <div className="inline-preview__frame-placeholder" data-inline-preview-hibernated="true">
+              滚动到此处后加载图表
+            </div>
+          ) : renderedSvg ? (
+            <div
+              className="inline-preview__svg"
+              title="双击全屏查看"
+              onDoubleClick={openFullscreen}
+              dangerouslySetInnerHTML={{ __html: renderedSvg }}
+            />
+          ) : syncMermaidError ? (
+            <div className="inline-preview__error inline-preview__error--stack" role="alert">
+              <ErrorText message={syncMermaidError} fallback="Mermaid 图表渲染失败。" />
+              <button type="button" className="inline-preview__btn" onClick={() => setShowSource(true)}>
+                查看源码
+              </button>
+            </div>
+          ) : (
+            <div className="inline-preview__skeleton" aria-busy="true">图表渲染中…</div>
+          )
         ) : htmlReady ? (
           !mountInlineIframe ? (
             <div
@@ -354,10 +422,10 @@ const InlineCodePreview = memo(function InlineCodePreview({
             <div className="inline-preview-modal" role="dialog" aria-modal="true" aria-label={title}>
               <div className="inline-preview-modal__bar">
                 <span className="inline-preview__title">
-                  {title}{kind === 'svg' ? ` · ${Math.round(zoom * 100)}%` : ''}
+                  {title}{isSvgLike ? ` · ${Math.round(zoom * 100)}%` : ''}
                 </span>
                 <div className="inline-preview__actions">
-                  {kind === 'svg' ? (
+                  {isSvgLike ? (
                     <button
                       type="button"
                       className="inline-preview__btn"
@@ -401,30 +469,38 @@ const InlineCodePreview = memo(function InlineCodePreview({
                 </div>
               </div>
               <div className="inline-preview-modal__stage">
-                {kind === 'svg' ? (
-                  <div
-                    className="inline-preview-modal__svg-stage"
-                    onWheel={handleSvgWheel}
-                    onMouseDown={handleSvgMouseDown}
-                    onMouseMove={handleSvgMouseMove}
-                    onMouseUp={handleSvgMouseUp}
-                    onMouseLeave={() => { dragRef.current = null; blankReleased.current = false }}
-                    onClick={event => {
-                      // Consume the click before unmounting so it cannot activate the conversation below.
-                      const dismiss = blankReleased.current
-                      blankReleased.current = false
-                      if (dismiss && event.button === 0 && event.target === event.currentTarget) {
-                        event.stopPropagation()
-                        setFullscreen(false)
-                      }
-                    }}
-                  >
+                {isSvgLike ? (
+                  renderedSvg ? (
                     <div
-                      className="inline-preview-modal__svg-inner"
-                      style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})` }}
-                      dangerouslySetInnerHTML={{ __html: sanitizedSvg }}
-                    />
-                  </div>
+                      className="inline-preview-modal__svg-stage"
+                      onWheel={handleSvgWheel}
+                      onMouseDown={handleSvgMouseDown}
+                      onMouseMove={handleSvgMouseMove}
+                      onMouseUp={handleSvgMouseUp}
+                      onMouseLeave={() => { dragRef.current = null; blankReleased.current = false }}
+                      onClick={event => {
+                        // Consume the click before unmounting so it cannot activate the conversation below.
+                        const dismiss = blankReleased.current
+                        blankReleased.current = false
+                        if (dismiss && event.button === 0 && event.target === event.currentTarget) {
+                          event.stopPropagation()
+                          setFullscreen(false)
+                        }
+                      }}
+                    >
+                      <div
+                        className="inline-preview-modal__svg-inner"
+                        style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})` }}
+                        dangerouslySetInnerHTML={{ __html: renderedSvg }}
+                      />
+                    </div>
+                  ) : syncMermaidError ? (
+                    <div className="inline-preview__error" role="alert">
+                      <ErrorText message={syncMermaidError} fallback="Mermaid 图表渲染失败。" />
+                    </div>
+                  ) : (
+                    <div className="inline-preview__skeleton" role="status">预览加载中…</div>
+                  )
                 ) : canUsePreviewProtocol ? (
                   previewUrl ? (
                     <iframe

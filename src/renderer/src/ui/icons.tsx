@@ -122,6 +122,7 @@ export type IconName =
   | 'volume-off'
   | 'video'
   | 'music'
+  | 'mic'
   | 'grip-vertical'
 
 /** Shared with the contenteditable reference chips, which create their SVG in the DOM. */

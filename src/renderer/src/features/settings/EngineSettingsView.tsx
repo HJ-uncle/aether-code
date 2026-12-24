@@ -214,6 +214,58 @@ export function EngineSettingsView(): JSX.Element {
           onChange={(checked) => void updateSettings({ taskModeCode: checked })}
         />
       </SettingsRow>
+      <SettingsRow
+        label="发送快捷键"
+        description="选择输入框发送消息的按键方式。任务运行中按 Ctrl+Shift+Enter（macOS 为 ⌘+Shift+Enter）可单次反转排队与立即补充。"
+        ariaLabel="发送快捷键"
+      >
+        <div className="segmented" role="radiogroup" aria-label="发送快捷键">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={settings.sendKeyMode !== 'mod-enter'}
+            className={`segmented__item${settings.sendKeyMode !== 'mod-enter' ? ' is-active' : ''}`}
+            onClick={() => void updateSettings({ sendKeyMode: 'enter' })}
+          >
+            Enter 发送
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={settings.sendKeyMode === 'mod-enter'}
+            className={`segmented__item${settings.sendKeyMode === 'mod-enter' ? ' is-active' : ''}`}
+            onClick={() => void updateSettings({ sendKeyMode: 'mod-enter' })}
+          >
+            Ctrl+Enter 发送
+          </button>
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        label="自动归档不活跃会话"
+        description="启动或切换引擎时自动归档超过指定天数未活跃的会话。已置顶、运行中、有未读提醒、有草稿或正在查看的会话不会被自动归档，归档后可一键撤销。"
+        ariaLabel="自动归档不活跃会话"
+      >
+        <div className="segmented" role="radiogroup" aria-label="自动归档不活跃会话">
+          {([
+            [0, '关闭'],
+            [7, '7 天'],
+            [14, '14 天'],
+            [30, '30 天'],
+            [90, '90 天']
+          ] as const).map(([days, label]) => (
+            <button
+              key={days}
+              type="button"
+              role="radio"
+              aria-checked={(settings.autoArchiveInactiveDays ?? 0) === days}
+              className={`segmented__item${(settings.autoArchiveInactiveDays ?? 0) === days ? ' is-active' : ''}`}
+              onClick={() => void updateSettings({ autoArchiveInactiveDays: days })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </SettingsRow>
     </SettingsGroup>
     <SettingsGroup title="当前连接" ariaLabel="当前引擎连接">
       <SettingsContent className="engine-status__content">

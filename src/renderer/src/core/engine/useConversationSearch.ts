@@ -31,6 +31,25 @@ import {
 
 export type ConversationSearchStatus = 'idle' | 'scanning' | 'done' | 'error'
 
+export interface ConversationSearchCacheEntry {
+  key: string
+  status: 'done' | 'error'
+  progress: ConversationSearchProgress | null
+  hits: ConversationSearchHit[]
+  hasMore: boolean
+  nextCursor: string | null
+  truncated: boolean
+  timedOut: boolean
+  incompleteSessions: number
+  error: string | null
+  validationError: string | null
+}
+
+export interface ConversationSearchCache {
+  read: () => ConversationSearchCacheEntry | null
+  write: (entry: ConversationSearchCacheEntry | null) => void
+}
+
 export interface UseConversationSearchOptions {
   matchMode?: ConversationSearchMatchMode
   caseMode?: ConversationSearchCaseMode
@@ -47,6 +66,8 @@ export interface UseConversationSearchOptions {
   timeoutMs?: number
   debounceMs?: number
   enabled?: boolean
+  /** 可选缓存，用于在视图卸载重挂后直接恢复已完成的搜索结果而不重新扫描。 */
+  cache?: ConversationSearchCache
 }
 
 export interface ConversationSearchState {
@@ -87,10 +108,50 @@ const INITIAL_STATE = {
   validationError: null as string | null
 }
 
+function countHitSnippets(hits: readonly ConversationSearchHit[]): number {
+  let totalSnippets = 0
+  for (const item of hits) totalSnippets += Math.max(1, item.snippets.length)
+  return totalSnippets
+}
+
+function normalizeSinceUntil(value: number | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : undefined
+}
+
+function normalizeRolesKey(roles: readonly ConversationSearchRole[] | undefined): string {
+  return roles && roles.length > 0 ? [...new Set(roles)].sort().join(',') : ''
+}
+
+export function buildConversationSearchCacheKey(
+  query: string,
+  options: Pick<
+    UseConversationSearchOptions,
+    'matchMode' | 'caseMode' | 'roles' | 'sinceMs' | 'untilMs' | 'sort' | 'sessionId' | 'sessionIds' | 'limit' | 'maxSnippets'
+  > = {}
+): string {
+  const trimmed = query.trim()
+  const matchMode: ConversationSearchMatchMode = options.matchMode ?? 'literal'
+  const caseMode: ConversationSearchCaseMode = options.caseMode ?? 'smart'
+  const sort: ConversationSearchSort = options.sort ?? 'recent'
+  const sinceMs = normalizeSinceUntil(options.sinceMs)
+  const untilMs = normalizeSinceUntil(options.untilMs)
+  const rolesKey = normalizeRolesKey(options.roles)
+  const limit = clampInt(options.limit, DEFAULT_LIMIT, 1, MAX_LIMIT)
+  const maxSnippets = clampInt(options.maxSnippets, DEFAULT_MAX_SNIPPETS, 1, MAX_SNIPPETS)
+  // 对会话 ID 集合去重排序，避免任务因 updatedAt 变化重新排序而误失效缓存。
+  const cacheScopeKey = options.sessionIds
+    ? `list:${[...new Set(options.sessionIds)].sort().join('\0')}`
+    : options.sessionId
+      ? `one:${options.sessionId}`
+      : 'all'
+  return `${trimmed}\0${matchMode}\0${caseMode}\0${rolesKey}\0${sinceMs ?? ''}\0${untilMs ?? ''}\0${sort}\0${limit}\0${maxSnippets}\0${cacheScopeKey}`
+}
+
 interface ActiveSearch {
   seq: number
   streamId: string
   source: number
+  requestKey: string
   timer: ReturnType<typeof setTimeout>
   settled: boolean
 }
@@ -109,43 +170,74 @@ export function useConversationSearch(
   query: string,
   options: UseConversationSearchOptions = {}
 ): ConversationSearchState {
-  const [status, setStatus] = useState<ConversationSearchStatus>('idle')
-  const [state, setState] = useState(INITIAL_STATE)
-
-  const seqRef = useRef(0)
-  const activeRef = useRef<ActiveSearch | null>(null)
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const cursorRef = useRef<string | null>(null)
-  const queryRef = useRef(query)
-  const lastDispatchedQueryRef = useRef('')
-  const lastOutcomeRef = useRef({ hitCount: 0, truncated: false })
-  const batchRef = useRef<PendingStreamBatch>({ hits: [], progress: null, rafId: null })
-  const optionsRef = useRef(options)
-  optionsRef.current = options
-
   const matchMode: ConversationSearchMatchMode = options.matchMode ?? 'literal'
   const caseMode: ConversationSearchCaseMode = options.caseMode ?? 'smart'
   const sort: ConversationSearchSort = options.sort ?? 'recent'
-  const sinceMs = typeof options.sinceMs === 'number' && Number.isFinite(options.sinceMs) && options.sinceMs >= 0
-    ? Math.trunc(options.sinceMs)
-    : undefined
-  const untilMs = typeof options.untilMs === 'number' && Number.isFinite(options.untilMs) && options.untilMs >= 0
-    ? Math.trunc(options.untilMs)
-    : undefined
-  const rolesKey = options.roles && options.roles.length > 0
-    ? [...new Set(options.roles)].sort().join(',')
-    : ''
+  const sinceMs = normalizeSinceUntil(options.sinceMs)
+  const untilMs = normalizeSinceUntil(options.untilMs)
+  const rolesKey = normalizeRolesKey(options.roles)
   const isComposing = options.isComposing === true
   const limit = clampInt(options.limit, DEFAULT_LIMIT, 1, MAX_LIMIT)
   const maxSnippets = clampInt(options.maxSnippets, DEFAULT_MAX_SNIPPETS, 1, MAX_SNIPPETS)
   const timeoutMs = clampInt(options.timeoutMs, DEFAULT_TIMEOUT_MS, 1, MAX_TIMEOUT_MS)
   const debounceMs = clampInt(options.debounceMs, CONVERSATION_SEARCH_DEBOUNCE_MS, 0, 10_000)
   const enabled = options.enabled !== false
-  const scopeKey = options.sessionIds
-    ? `list:${options.sessionIds.join('\0')}`
-    : options.sessionId
-      ? `one:${options.sessionId}`
-      : 'all'
+  const trimmedQuery = query.trim()
+  const requestKey = buildConversationSearchCacheKey(trimmedQuery, {
+    matchMode,
+    caseMode,
+    roles: options.roles,
+    sinceMs,
+    untilMs,
+    sort,
+    sessionId: options.sessionId,
+    sessionIds: options.sessionIds,
+    limit,
+    maxSnippets
+  })
+
+  const initialCacheRef = useRef<ConversationSearchCacheEntry | null | undefined>(undefined)
+  if (initialCacheRef.current === undefined) {
+    const candidate = enabled && trimmedQuery ? options.cache?.read() ?? null : null
+    initialCacheRef.current = candidate && candidate.key === requestKey ? candidate : null
+  }
+  const initialCache = initialCacheRef.current
+
+  const [status, setStatus] = useState<ConversationSearchStatus>(initialCache?.status ?? 'idle')
+  const [state, setState] = useState(() => initialCache
+    ? {
+        progress: initialCache.progress,
+        hits: initialCache.hits,
+        hasMore: initialCache.hasMore,
+        nextCursor: initialCache.nextCursor,
+        truncated: initialCache.truncated,
+        timedOut: initialCache.timedOut,
+        incompleteSessions: initialCache.incompleteSessions,
+        error: initialCache.error,
+        validationError: initialCache.validationError
+      }
+    : INITIAL_STATE)
+
+  const seqRef = useRef(0)
+  const activeRef = useRef<ActiveSearch | null>(null)
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cursorRef = useRef<string | null>(initialCache?.nextCursor ?? null)
+  const queryRef = useRef(query)
+  const lastDispatchedQueryRef = useRef(initialCache ? trimmedQuery : '')
+  const lastOutcomeRef = useRef({
+    hitCount: initialCache ? countHitSnippets(initialCache.hits) : 0,
+    truncated: Boolean(initialCache?.truncated)
+  })
+  const restoredKeyRef = useRef<string | null>(initialCache?.key ?? null)
+  const settledKeyRef = useRef<string | null>(initialCache?.key ?? null)
+  const activeRequestKeyRef = useRef<string | null>(initialCache?.key ?? null)
+  const requestKeyRef = useRef(requestKey)
+  requestKeyRef.current = requestKey
+  const cacheRef = useRef(options.cache)
+  cacheRef.current = options.cache
+  const batchRef = useRef<PendingStreamBatch>({ hits: [], progress: null, rafId: null })
+  const optionsRef = useRef(options)
+  optionsRef.current = options
 
   const clearPendingBatch = useCallback(() => {
     const batch = batchRef.current
@@ -206,6 +298,7 @@ export function useConversationSearch(
     flushPendingBatch()
     cursorRef.current = doneFrame?.nextCursor ?? null
     lastOutcomeRef.current.truncated = Boolean(doneFrame?.truncated)
+    settledKeyRef.current = activeRequestKeyRef.current
     setState(prev => ({
       ...prev,
       hasMore: Boolean(doneFrame?.hasMore),
@@ -219,6 +312,7 @@ export function useConversationSearch(
 
   const failActive = useCallback((message: string, timedOut = false, validationError: string | null = null) => {
     flushPendingBatch()
+    settledKeyRef.current = activeRequestKeyRef.current
     setStatus('error')
     setState(prev => ({
       ...prev,
@@ -230,10 +324,15 @@ export function useConversationSearch(
 
   const runSearch = useCallback((text: string, cursor: string | null, append: boolean) => {
     const seq = ++seqRef.current
+    const searchKey = requestKeyRef.current
     stopActive(true)
+    settledKeyRef.current = null
+    restoredKeyRef.current = null
+    activeRequestKeyRef.current = searchKey
     const validation = validateConversationSearchQuery(text, matchMode)
     if (!validation.ok) {
       cursorRef.current = null
+      settledKeyRef.current = searchKey
       setStatus('error')
       setState({ ...INITIAL_STATE, error: validation.message, validationError: validation.message })
       return
@@ -254,7 +353,7 @@ export function useConversationSearch(
       failActive('搜索超时，请重试', true)
     }, timeoutMs + CLIENT_TIMEOUT_GRACE_MS)
 
-    const active: ActiveSearch = { seq, streamId, source, timer, settled: false }
+    const active: ActiveSearch = { seq, streamId, source, requestKey: searchKey, timer, settled: false }
     activeRef.current = active
     lastDispatchedQueryRef.current = text
     if (!append) {
@@ -402,10 +501,17 @@ export function useConversationSearch(
       cursorRef.current = null
       lastDispatchedQueryRef.current = ''
       lastOutcomeRef.current = { hitCount: 0, truncated: false }
+      restoredKeyRef.current = null
+      settledKeyRef.current = null
+      activeRequestKeyRef.current = null
+      if (!trimmed) cacheRef.current?.write(null)
       setStatus('idle')
       setState({ ...INITIAL_STATE })
       return
     }
+    // 命中挂载时恢复的同参数缓存结果，直接保留状态而不重发扫描请求。
+    if (restoredKeyRef.current === requestKey) return
+    restoredKeyRef.current = null
     // IME 组合输入期间暂缓发起新扫描，保留当前画面避免中文/日文拼音输入抖动。
     if (isComposing) return
 
@@ -415,6 +521,8 @@ export function useConversationSearch(
       seqRef.current++
       stopActive(true)
       cursorRef.current = null
+      settledKeyRef.current = requestKey
+      activeRequestKeyRef.current = requestKey
       setStatus('error')
       setState({ ...INITIAL_STATE, error: validation.message, validationError: validation.message })
       return
@@ -449,7 +557,27 @@ export function useConversationSearch(
         debounceTimerRef.current = null
       }
     }
-  }, [query, enabled, isComposing, matchMode, caseMode, rolesKey, sinceMs, untilMs, sort, scopeKey, debounceMs, runSearch, stopActive])
+  }, [query, enabled, isComposing, matchMode, requestKey, debounceMs, runSearch, stopActive])
+
+  useEffect(() => {
+    const cache = cacheRef.current
+    if (!cache || !enabled || !trimmedQuery) return
+    if (status !== 'done' && status !== 'error') return
+    if (settledKeyRef.current !== requestKey) return
+    cache.write({
+      key: requestKey,
+      status,
+      progress: state.progress,
+      hits: state.hits,
+      hasMore: state.hasMore,
+      nextCursor: state.nextCursor,
+      truncated: state.truncated,
+      timedOut: state.timedOut,
+      incompleteSessions: state.incompleteSessions,
+      error: state.error,
+      validationError: state.validationError
+    })
+  }, [status, state, enabled, trimmedQuery, requestKey])
 
   const loadMore = useCallback(() => {
     const trimmed = queryRef.current.trim()
@@ -460,7 +588,9 @@ export function useConversationSearch(
   const cancel = useCallback(() => {
     seqRef.current++
     flushPendingBatch()
+    const wasActive = activeRef.current
     stopActive(true)
+    if (wasActive) settledKeyRef.current = wasActive.requestKey
     setStatus(current => (current === 'scanning' ? 'done' : current))
   }, [flushPendingBatch, stopActive])
 
@@ -471,6 +601,10 @@ export function useConversationSearch(
     cursorRef.current = null
     lastDispatchedQueryRef.current = ''
     lastOutcomeRef.current = { hitCount: 0, truncated: false }
+    restoredKeyRef.current = null
+    settledKeyRef.current = null
+    activeRequestKeyRef.current = null
+    cacheRef.current?.write(null)
     setStatus('idle')
     setState({ ...INITIAL_STATE })
   }, [stopActive])

@@ -10,6 +10,11 @@ import { app, dialog, ipcMain, session, shell, webContents, BrowserWindow, type 
 import { IPC } from '../shared/ipc'
 import { readWindowVisibility } from './window-visibility'
 import { updateTaskbarCompletionBadge } from './window-taskbar'
+import {
+  setRunningTaskCountForOwner,
+  showDesktopNotification,
+  startNativeFileDrag
+} from './desktop-ux'
 import { registerOfficeRender } from './office-render'
 import { accountService, configureAccountService } from './account/service'
 import { assertUpdateAdmission, observeRuntimeChanges } from './updates/admission'
@@ -887,6 +892,47 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('任务栏完成标记无效')
     if (appearance !== 'dark' && appearance !== 'light') throw new Error('任务栏完成标记主题无效')
     updateTaskbarCompletionBadge(owner, value, appearance)
+  })
+  ipcMain.handle(IPC.invoke.windowSetRunningTaskCount, (event, count: unknown) => {
+    const owner = assertTrustedRenderer(event, '运行中任务数同步')
+    if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) throw new Error('运行中任务数无效')
+    setRunningTaskCountForOwner(owner.webContents.id, count)
+  })
+  ipcMain.handle(IPC.invoke.windowSetIgnoreMenuShortcuts, (event, ignore: unknown) => {
+    const owner = assertTrustedRenderer(event, '快捷键录制屏蔽切换')
+    if (typeof ignore !== 'boolean') throw new Error('快捷键屏蔽参数无效')
+    owner.webContents.setIgnoreMenuShortcuts(ignore)
+  })
+  ipcMain.handle(IPC.invoke.windowNotifyTask, (event, rawInput: unknown) => {
+    const owner = assertTrustedRenderer(event, '桌面通知发送')
+    if (!rawInput || typeof rawInput !== 'object') throw new Error('桌面通知参数无效')
+    const input = rawInput as Record<string, unknown>
+    const kind = input.kind
+    const sessionId = input.sessionId
+    const title = input.title
+    const body = input.body
+    const mode = input.mode
+    if (
+      (kind !== 'completed' && kind !== 'approval' && kind !== 'question') ||
+      typeof sessionId !== 'string' || !sessionId || sessionId.length > 256 ||
+      typeof title !== 'string' || typeof body !== 'string' ||
+      (mode !== undefined && mode !== 'unfocused' && mode !== 'always' && mode !== 'off')
+    ) {
+      throw new Error('桌面通知参数无效')
+    }
+    return showDesktopNotification(owner, {
+      kind,
+      sessionId,
+      title,
+      body,
+      mode,
+      silent: Boolean(input.silent)
+    })
+  })
+  ipcMain.handle(IPC.invoke.windowStartFileDrag, (event, filePath: unknown) => {
+    const owner = assertTrustedRenderer(event, '原生文件拖出')
+    if (typeof filePath !== 'string' || !filePath || filePath.length > 4096) throw new Error('拖出文件路径无效')
+    return startNativeFileDrag(owner.webContents, filePath)
   })
 
   ipcMain.handle(IPC.invoke.canvasBoardRead, (event, key: unknown, legacy: unknown) => {

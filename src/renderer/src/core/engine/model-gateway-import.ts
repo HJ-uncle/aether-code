@@ -1,6 +1,6 @@
 import type { EngineMode } from '@shared/ipc'
 import type { CodexCatalogModel } from '../../../../shared/codex-model-catalog'
-import { isChatModel, isImageModel, type ModelKind } from '../../../../shared/model-kind'
+import { isChatModel, isImageModel, type MediaModelConfig, type ModelKind } from '../../../../shared/model-kind'
 import { gatewayModelKey, imageHostProblem } from './image-model-routing'
 import { readActiveCodexGateway } from './codex-gateway-config'
 import { imageHeaderLimit, requestHeaderName, requestHeaderValue } from './model-request-headers'
@@ -48,6 +48,7 @@ export interface ModelGatewayInput {
     displayName?: string
     modelKind?: ModelKind
     imageHostModel?: string | null
+    mediaConfig?: MediaModelConfig
     contextWindow?: number
     maxOutputTokens?: number
     capabilities?: ModelGatewayModelCapabilitiesInput
@@ -117,6 +118,7 @@ const objectKeys = {
     'displayName',
     'modelKind',
     'imageHostModel',
+    'mediaConfig',
     'contextWindow',
     'maxOutputTokens',
     'capabilities',
@@ -242,6 +244,16 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
     if (host !== undefined && (!image || (host !== null && typeof host !== 'string'))) {
       throw new ModelGatewayImportError('仅图像模型可设置调用模型 ID 或 null。', `${path}.models[${modelIndex}].imageHostModel`)
     }
+    let mediaConfig: MediaModelConfig | undefined
+    if (Object.hasOwn(model, 'mediaConfig')) {
+      if (chat) {
+        throw new ModelGatewayImportError('仅图像、视频或音频模型可设置媒体默认参数。', `${path}.models[${modelIndex}].mediaConfig`)
+      }
+      if (!model.mediaConfig || typeof model.mediaConfig !== 'object' || Array.isArray(model.mediaConfig)) {
+        throw new ModelGatewayImportError('媒体默认参数必须是对象。', `${path}.models[${modelIndex}].mediaConfig`)
+      }
+      mediaConfig = model.mediaConfig as MediaModelConfig
+    }
     if (model.contextWindow !== undefined && !chat) {
       throw new ModelGatewayImportError('仅对话模型可设置上下文窗口。', `${path}.models[${modelIndex}].contextWindow`)
     }
@@ -330,6 +342,7 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
       ...(modelKind ? { modelKind } : image ? { modelKind: 'image' } : {}),
       ...(model.displayName !== undefined ? { displayName: model.displayName.trim() } : {}),
       ...(host === null || typeof host === 'string' ? { imageHostModel: host } : {}),
+      ...(mediaConfig ? { mediaConfig } : {}),
       ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow as number } : {}),
       ...(model.maxOutputTokens !== undefined ? { maxOutputTokens: model.maxOutputTokens as number } : {}),
       ...(capabilities ? { capabilities } : {}),

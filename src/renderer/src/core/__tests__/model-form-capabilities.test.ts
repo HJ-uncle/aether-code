@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   buildChatCapabilityPatch,
+  buildGatewayModelUpdate,
   initialModelForm,
   newModelOverrides
 } from '../engine/model-form'
@@ -111,6 +112,76 @@ describe('model form capability switches stay aligned with saved overrides', () 
       vision: false,
       thinking: true,
       toolCalling: true
+    })
+  })
+})
+
+describe('buildGatewayModelUpdate exposes model-level parameters without touching gateway credentials', () => {
+  test('builds image gateway patch with displayName, imageHostModel reset, and mediaConfig', () => {
+    const model = stubModel({
+      provider: 'gateway:codex-custom',
+      modelId: 'gpt-image-2.6-flare',
+      displayName: 'gpt-image-2.6-flare',
+      modelKind: 'image',
+      imageHostModel: 'gpt-6.3-astra',
+      mediaConfig: { aspectRatio: '1:1', size: '1024x1024' }
+    })
+    const form = initialModelForm(model)
+    expect(buildGatewayModelUpdate(model, form)).toEqual({})
+    expect(buildGatewayModelUpdate(model, {
+      ...form,
+      displayName: 'Flare 图像',
+      imageHostModel: null,
+      imageAspectRatio: '16:9',
+      imageSize: '1280x720',
+      imageQuality: 'high',
+      imageSeed: '42'
+    })).toEqual({
+      displayName: 'Flare 图像',
+      imageHostModel: null,
+      mediaConfig: { aspectRatio: '16:9', size: '1280x720', quality: 'high', seed: 42 }
+    })
+  })
+
+  test('builds video and audio gateway patches cleanly', () => {
+    const video = stubModel({
+      provider: 'gateway:media',
+      modelId: 'veo-video',
+      displayName: 'veo-video',
+      modelKind: 'video',
+      mediaConfig: { protocol: 'fal-queue', operation: 'text-to-video', duration: '4s' }
+    })
+    const videoForm = initialModelForm(video)
+    expect(buildGatewayModelUpdate(video, { ...videoForm, videoDuration: '8s', videoResolution: '1080p' })).toEqual({
+      mediaConfig: { protocol: 'fal-queue', operation: 'text-to-video', duration: '8s', resolution: '1080p' }
+    })
+
+    const audio = stubModel({
+      provider: 'gateway:media',
+      modelId: 'tts-voice',
+      displayName: 'tts-voice',
+      modelKind: 'audio',
+      mediaConfig: { protocol: 'elevenlabs-tts', operation: 'text-to-speech', voiceId: 'voice-a' }
+    })
+    const audioForm = initialModelForm(audio)
+    expect(buildGatewayModelUpdate(audio, { ...audioForm, audioVoiceId: 'voice-b', audioSpeed: '1.2' })).toEqual({
+      mediaConfig: { protocol: 'elevenlabs-tts', operation: 'text-to-speech', voiceId: 'voice-b', speed: 1.2 }
+    })
+  })
+
+  test('includes displayName and capabilityOverrides for gateway chat models', () => {
+    const chat = stubModel({
+      provider: 'gateway:work',
+      modelId: 'gpt-6.3-astra',
+      displayName: 'gpt-6.3-astra',
+      modelKind: 'chat',
+      resolvedCapabilities: { vision: true, thinking: true, toolCalling: true },
+      capabilityOverrides: { contextWindow: 128_000 }
+    })
+    const form = initialModelForm(chat)
+    expect(buildGatewayModelUpdate(chat, { ...form, displayName: 'Astra', contextWindow: '256' })).toEqual({
+      displayName: 'Astra',
+      capabilityOverrides: { contextWindow: 256_000 }
     })
   })
 })

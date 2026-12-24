@@ -22,6 +22,12 @@ describe('inline-code-preview-utils', () => {
     expect(detectInlinePreviewKind('xml', '<svg></svg>')).toBeNull()
   })
 
+  it('recognizes Mermaid blocks accurately', () => {
+    expect(detectInlinePreviewKind('mermaid', 'flowchart LR\n  A --> B')).toBe('mermaid')
+    expect(detectInlinePreviewKind('MERMAID', '')).toBe('mermaid')
+    expect(detectInlinePreviewKind('mmd', 'flowchart LR\n  A --> B')).toBeNull()
+  })
+
   it('detects closing </html> tag for streaming guard', () => {
     expect(isHtmlPreviewComplete('<!DOCTYPE html><html><body>partial')).toBe(false)
     expect(isHtmlPreviewComplete('<!DOCTYPE html><html><body>done</body></HTML>')).toBe(true)

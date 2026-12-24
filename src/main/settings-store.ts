@@ -69,6 +69,14 @@ export function workspaceRootForConnection(mode: AppSettings['engineMode'], url:
   return workspaceRoots.get(key) ?? ''
 }
 
+function normalizeSendKeyMode(value: unknown): AppSettings['sendKeyMode'] {
+  return value === 'mod-enter' ? 'mod-enter' : 'enter'
+}
+
+function normalizeAutoArchiveInactiveDays(value: unknown): AppSettings['autoArchiveInactiveDays'] {
+  return value === 7 || value === 14 || value === 30 || value === 90 ? value : 0
+}
+
 export function getSettings(): AppSettings {
   if (cache) return cache
 
@@ -108,6 +116,8 @@ export function getSettings(): AppSettings {
     cache.taskModeCode = typeof raw.taskModeCode === 'boolean'
       ? raw.taskModeCode
       : DEFAULT_SETTINGS.taskModeCode
+    cache.sendKeyMode = normalizeSendKeyMode(raw.sendKeyMode)
+    cache.autoArchiveInactiveDays = normalizeAutoArchiveInactiveDays(raw.autoArchiveInactiveDays)
     cache.thinkingMode = normalizeStoredThinkingMode(raw.thinkingMode)
   } catch (err) {
     console.warn('[settings] 解析失败，回退默认设置:', err)
@@ -128,6 +138,12 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   }
   if (patch.thinkingMode !== undefined) {
     patch = { ...patch, thinkingMode: normalizeStoredThinkingMode(patch.thinkingMode) }
+  }
+  if (patch.sendKeyMode !== undefined) {
+    patch = { ...patch, sendKeyMode: normalizeSendKeyMode(patch.sendKeyMode) }
+  }
+  if (patch.autoArchiveInactiveDays !== undefined) {
+    patch = { ...patch, autoArchiveInactiveDays: normalizeAutoArchiveInactiveDays(patch.autoArchiveInactiveDays) }
   }
   const current = getSettings(), next = { ...current, ...patch, remoteWorkspaceRoot: current.remoteWorkspaceRoot }
   if (patch.imageDelegates !== undefined) next.imageDelegates = mergeImageDelegateSettings(patch.imageDelegates, current.imageDelegates)

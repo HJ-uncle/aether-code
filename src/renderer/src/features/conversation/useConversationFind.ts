@@ -8,6 +8,8 @@ import {
 import { useConversationSearch } from '@renderer/core/engine/useConversationSearch'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { getTopOverlayId } from '@renderer/ui/overlay'
+import { getCachedDeferredMessageContent, subscribeDeferredBodyCache } from '@renderer/core/engine/deferred-body-cache'
+import { getEngineSource } from '@renderer/core/engine/source'
 import type { ConversationTurnWindowHandle } from './ConversationTurnWindow'
 import type { SessionConversationGroup } from './conversation-turns'
 import {
@@ -137,14 +139,37 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
   const [jumpHighlight, setJumpHighlight] = useState<ActiveJumpHighlight | null>(null)
   const [windowRevealTick, setWindowRevealTick] = useState(0)
   const [streamThrottleTick, setStreamThrottleTick] = useState(0)
+  const [deferredBodyRevision, setDeferredBodyRevision] = useState(0)
+
+  useEffect(() => subscribeDeferredBodyCache(() => {
+    setDeferredBodyRevision(value => value + 1)
+  }), [])
+
+  // MessageContent owns the rendered deferred body locally. Mirror completed
+  // cache entries into the search snapshot so visible deferred text is also
+  // searchable, not just the empty placeholder in controller.messages.
+  const searchableMessages = useMemo(() => {
+    const source = getEngineSource()
+    return messages.map(message => {
+      if (!message.deferredContent) return message
+      const cached = getCachedDeferredMessageContent(message.deferredContent, source)
+      if (!cached?.complete) return message
+      return {
+        ...message,
+        content: cached.content,
+        thinking: cached.thinking,
+        deferredContent: undefined
+      }
+    })
+  }, [messages, deferredBodyRevision])
 
   const lastJumpTargetRef = useRef<ConversationSearchHighlightTarget | null>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
   const activeMatchKeyRef = useRef<string | null>(null)
   const pendingFocusRef = useRef<PendingFindFocus | null>(null)
   const refreshFrameRef = useRef<number | null>(null)
-  const messagesRef = useRef(messages)
-  messagesRef.current = messages
+  const messagesRef = useRef(searchableMessages)
+  messagesRef.current = searchableMessages
   const messageCountRef = useRef(messages.length)
 
   // 会话切换时重置查找条与跳转高亮，避免跨会话串味。
@@ -213,7 +238,8 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
   }, [open, trimmedQuery, matchMode])
 
   // 0ms 快路径：已加载消息本地同步匹配。流式运行中按 streamThrottleTick 节流读取最新 messages。
-  const localMessagesSnapshot = taskRunning ? (void streamThrottleTick, messagesRef.current) : messages
+  const localMessagesSnapshot = taskRunning ? (void streamThrottleTick, messagesRef.current) : searchableMessages
+  const hasDeferredBodies = searchableMessages.some(message => Boolean(message.deferredContent))
   const localMatchResult = useMemo(() => {
     if (!open || !trimmedQuery || composing) {
       return { ok: true as const, matches: [] as ConversationFindMatchEntry[], truncated: false }
@@ -223,6 +249,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
 
   const hasUnloadedHistory = Boolean(
     historyCompacted ||
+    hasDeferredBodies ||
     (displayTurns && displayTurns.length > displayLoadedTurnIds.length)
   )
 
@@ -352,7 +379,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
 
     clearConversationHighlights()
     return null
-  }, [active, open, trimmedQuery, effectiveError, matchMode, caseMode, currentMatch, jumpHighlight, scrollRef])
+  }, [active, open, trimmedQuery, effectiveError, matchMode, caseMode, currentMatch, jumpHighlight, deferredBodyRevision, scrollRef])
 
   const syncDomHighlightsRef = useRef(syncDomHighlights)
   syncDomHighlightsRef.current = syncDomHighlights
@@ -367,7 +394,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
 
   useEffect(() => {
     scheduleHighlightRefresh()
-  }, [scheduleHighlightRefresh, syncDomHighlights, messages.length, windowRevealTick, streamThrottleTick])
+  }, [scheduleHighlightRefresh, syncDomHighlights, messages.length, windowRevealTick, streamThrottleTick, deferredBodyRevision])
 
   useEffect(() => () => {
     if (refreshFrameRef.current !== null) {
@@ -471,7 +498,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
     pendingFocusRef.current = null
   }, [
     active, open, trimmedQuery, effectiveError, matchMode, caseMode,
-    messages, conversationGroups, displayTurns, displayLoadedTurnIds,
+    localMessagesSnapshot, deferredBodyRevision, conversationGroups, displayTurns, displayLoadedTurnIds,
     displayHistoryLoading, displayHistoryError, historyCompacted,
     loadDisplayTurn, scrollRef, turnWindowRef, windowRevealTick,
     onPauseReading, onRememberAnchor, onMeasureScroll, scheduleHighlightRefresh

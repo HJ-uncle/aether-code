@@ -249,7 +249,15 @@ export const IPC = {
     windowIsMaximized: 'window:is-maximized',
     windowGetVisibility: 'window:get-visibility',
     /** Update the native app icon with the number of unread completed sessions. */
-    windowSetCompletionBadge: 'window:set-completion-badge'
+    windowSetCompletionBadge: 'window:set-completion-badge',
+    /** Sync running task count for powerSaveBlocker and close-confirmation guard. */
+    windowSetRunningTaskCount: 'window:set-running-task-count',
+    /** Temporarily disable native menu shortcuts while recording custom keybindings. */
+    windowSetIgnoreMenuShortcuts: 'window:set-ignore-menu-shortcuts',
+    /** Show a native OS notification for background task completion / approval requests. */
+    windowNotifyTask: 'window:notify-task',
+    /** Start an OS-native drag-out operation for an existing local file. */
+    windowStartFileDrag: 'window:start-file-drag'
   },
   /** 主进程 → 渲染进程（send） */
   event: {
@@ -279,23 +287,53 @@ export const IPC = {
     lspMessage: 'lsp:message',
     /** 语言服务进程退出（code/signal）；渲染端据此决定是否重启或降级 */
     lspExit: 'lsp:exit',
-    windowVisibility: 'window:visibility'
+    windowVisibility: 'window:visibility',
+    desktopNotificationClicked: 'window:desktop-notification-clicked'
   }
 } as const
+
+export type DesktopNotificationKind = 'completed' | 'approval' | 'question'
+export type DesktopNotificationMode = 'unfocused' | 'always' | 'off'
+
+export interface DesktopNotificationInput {
+  kind: DesktopNotificationKind
+  sessionId: string
+  title: string
+  body: string
+  mode?: DesktopNotificationMode
+  silent?: boolean
+}
+
+export interface DesktopNotificationClickPayload {
+  sessionId: string
+  kind: DesktopNotificationKind
+}
 
 export const OPEN_WITH_APP_IDS = [
   'vscode', 'vscode-insiders', 'cursor', 'windsurf', 'trae', 'vscodium', 'zed', 'sublime-text', 'notepad-plus-plus',
   'intellij-idea', 'webstorm', 'pycharm', 'goland', 'rider', 'clion', 'rustrover', 'android-studio',
+  'windows-terminal', 'powershell', 'macos-terminal', 'iterm2',
   'file-explorer'
 ] as const
 export type OpenWithAppId = (typeof OPEN_WITH_APP_IDS)[number]
+
+export interface OpenWithOptions {
+  line?: number
+  column?: number
+}
 
 export interface OpenWithApp {
   id: OpenWithAppId
   label: string
   available: boolean
+  category?: 'editor' | 'terminal' | 'directory'
   unavailableReason?: string
 }
+
+export type SendKeyMode = 'enter' | 'mod-enter'
+
+export const AUTO_ARCHIVE_INACTIVE_DAY_OPTIONS = [0, 7, 14, 30, 90] as const
+export type AutoArchiveInactiveDays = (typeof AUTO_ARCHIVE_INACTIVE_DAY_OPTIONS)[number]
 
 // ==================== 终端 ====================
 
@@ -606,6 +644,10 @@ export interface AppSettings {
   taskModeWork: boolean
   /** Whether Code mode collapses execution records into goal cards by default. */
   taskModeCode: boolean
+  /** Composer send shortcut mode: Enter sends vs Ctrl/Cmd+Enter sends. */
+  sendKeyMode: SendKeyMode
+  /** Auto-archive inactive non-pinned/non-unread sessions after N days (0 = off). */
+  autoArchiveInactiveDays: AutoArchiveInactiveDays
   /**
    * 资源管理器与搜索的文件排除规则（glob → 是否隐藏）。
    *
@@ -670,6 +712,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showNextStepRecommendations: true,
   taskModeWork: true,
   taskModeCode: false,
+  sendKeyMode: 'enter',
+  autoArchiveInactiveDays: 0,
   filesExclude: { ...DEFAULT_FILES_EXCLUDE },
   searchExclude: { ...DEFAULT_SEARCH_EXCLUDE }
 }

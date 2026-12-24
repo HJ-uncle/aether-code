@@ -16,6 +16,7 @@ import { createProvider } from './provider'
 import { subscribeLocalUpdates } from './local-notifications'
 import { confirmHealthy, inspectInterruptedUpdate, isQuarantined, prepareHelper } from './helper'
 import { acquireUpdateGate, inspectUpdateBlocker } from './readiness'
+import { updateTaskbarDownloadProgress } from '../window-taskbar'
 
 declare const __AETHER_RELEASE_UPDATES__: {
   url: string
@@ -62,6 +63,7 @@ function publish(state: UpdateSnapshot): void {
       !win.webContents.isDestroyed() &&
       isTrustedWorkbenchUrl(win.webContents.getURL(), workbenchEntryUrl())
     ) {
+      updateTaskbarDownloadProgress(win, state)
       win.webContents.send(UPDATE_IPC.changed, state)
     }
   }

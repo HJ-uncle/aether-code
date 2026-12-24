@@ -5,7 +5,7 @@ import { captureSessionGitTarget } from '@renderer/core/git/git-target'
 import { createGitClient } from '@renderer/core/git/git-client'
 import { changeCode, changeCodeClass, changeTitle, normalizeGitPath } from '@renderer/core/git/git-format'
 import { engineStorageKey, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
-import { createFileTreeScope, fileTreePathKey as pathKey, readFileTreeMemory, restoreFileTreeExpansion, writeFileTreeMemory, type FileTreeMemory, type FileTreeScope } from '@renderer/core/workspace/file-tree-memory'
+import { createFileTreeScope, fileTreePathKey as pathKey, isFileTreePathWithin, readFileTreeMemory, restoreFileTreeExpansion, writeFileTreeMemory, type FileTreeMemory, type FileTreeScope } from '@renderer/core/workspace/file-tree-memory'
 import { resolveFileTreeReveal } from '@renderer/core/workspace/file-tree-reveal'
 import { subscribeSessionPreview, sessionPreviewRevision } from '@renderer/core/workbench/preview-request'
 import { Icon } from '@renderer/ui/icons'
@@ -42,6 +42,8 @@ export interface WorkspacePanelProps {
   revealRequest?: SessionFileRevealRequest | null
   onDidReveal?: (request: SessionFileRevealRequest) => void
   onOpenFile?: (path: string, target: SessionFileTarget, reveal?: TextPreviewReveal) => void
+  /** Restore the remembered preview file without changing the active tab or tree state. */
+  onRestoreFile?: (path: string, target: SessionFileTarget) => void
   onAddToConversation?: (entries: SessionWorkspaceReferenceEntry[]) => void
 }
 
@@ -100,7 +102,7 @@ function reconcileTreeMemory(scope: FileTreeScope, saved: FileTreeMemory, restor
  * session-scoped workspace API。不能直接复用 ExplorerView：ExplorerView
  * 订阅的是本地 workspace-store，接入这里会把任务沙箱泄露到 Code 工作区。
  */
-export function WorkspacePanel({ sessionId, workspaceRoot, active = true, revealRequest, onDidReveal, onOpenFile, onAddToConversation }: WorkspacePanelProps): JSX.Element {
+export function WorkspacePanel({ sessionId, workspaceRoot, active = true, revealRequest, onDidReveal, onOpenFile, onRestoreFile, onAddToConversation }: WorkspacePanelProps): JSX.Element {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const mutationRevision = useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(source, sessionId ?? undefined, undefined))
   const requestKey = JSON.stringify([source, sessionId, workspaceRoot ?? ''])
@@ -175,6 +177,8 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
   const selectionAnchor = useRef<string | null>(null)
   const activeRef = useRef(active)
   activeRef.current = active
+  const onRestoreFileRef = useRef(onRestoreFile)
+  onRestoreFileRef.current = onRestoreFile
   const [gitDecorations, setGitDecorations] = useState<Record<string, GitDecoration>>({})
   const [gitDirtyDirs, setGitDirtyDirs] = useState<ReadonlySet<string>>(new Set())
   const generation = useRef(0)
@@ -427,6 +431,28 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
     })
     return () => { cancelled = true }
   }, [active, ready, target, scope, requestKey, revealRequest, loadDirectory, updateMemory, onDidReveal])
+
+  useEffect(() => {
+    if (!active || !ready || !target || !scope || !onRestoreFileRef.current) return
+    if (revealRef.current?.scope === requestKey) return
+    const savedPath = readFileTreeMemory(scope).activeFilePath
+    if (!savedPath || !isFileTreePathWithin(target.root, savedPath) || pathKey(savedPath) === pathKey(target.root)) return
+    const parentEntries = directoryEntries(entriesRef.current, paths.dirname(savedPath))
+    if (parentEntries) {
+      const matched = parentEntries.find(entry => pathKey(entry.path) === pathKey(savedPath))
+      if (matched && !matched.isDirectory) onRestoreFileRef.current(matched.path, target)
+      return
+    }
+    let cancelled = false
+    const requestGeneration = generation.current
+    const current = (): boolean => !cancelled && activeRef.current && requestKeyRef.current === requestKey && generation.current === requestGeneration && revealRef.current?.scope !== requestKey
+    void stat(savedPath, target).then(info => {
+      if (current() && !info.isDirectory) onRestoreFileRef.current?.(savedPath, target)
+    }).catch(() => {
+      // Missing or inaccessible remembered files fall back to the empty preview.
+    })
+    return () => { cancelled = true }
+  }, [active, ready, target, scope, requestKey])
 
   useLayoutEffect(() => {
     const pending = pendingReveal.current, element = treeRef.current

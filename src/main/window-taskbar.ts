@@ -3,6 +3,84 @@ import { execFile } from 'node:child_process'
 import { win32 } from 'node:path'
 import { createCanvas } from '@napi-rs/canvas'
 import { normalizeTaskbarBadgeCount, taskbarBadgeText, type TaskbarBadgeAppearance } from '../shared/taskbar'
+import type { UpdateSnapshot } from '../shared/updates'
+
+export interface TaskbarDownloadProgress {
+  progress: number
+  mode: 'none' | 'normal' | 'indeterminate' | 'error'
+}
+
+export function resolveTaskbarDownloadProgress(
+  state: Pick<UpdateSnapshot, 'phase' | 'receivedBytes' | 'totalBytes'>,
+  wasDownloading = false
+): TaskbarDownloadProgress {
+  if (state.phase === 'downloading') {
+    if (typeof state.totalBytes === 'number' && state.totalBytes > 0) {
+      const ratio = Math.min(0.99, Math.max(0.01, state.receivedBytes / state.totalBytes))
+      return { progress: Math.round(ratio * 100) / 100, mode: 'normal' }
+    }
+    return { progress: 2, mode: 'indeterminate' }
+  }
+  if (state.phase === 'failed' && wasDownloading) {
+    return { progress: 1, mode: 'error' }
+  }
+  return { progress: -1, mode: 'none' }
+}
+
+const progressTrackers = new WeakMap<
+  BrowserWindow,
+  { lastProgress: number; lastMode: TaskbarDownloadProgress['mode']; lastSentAt: number; wasDownloading: boolean; errorTimer?: ReturnType<typeof setTimeout> }
+>()
+
+export function updateTaskbarDownloadProgress(
+  window: BrowserWindow,
+  state: Pick<UpdateSnapshot, 'phase' | 'receivedBytes' | 'totalBytes'>
+): void {
+  if (window.isDestroyed()) return
+  const tracker = progressTrackers.get(window) ?? {
+    lastProgress: -1,
+    lastMode: 'none' as const,
+    lastSentAt: 0,
+    wasDownloading: false
+  }
+  const next = resolveTaskbarDownloadProgress(state, tracker.wasDownloading)
+  tracker.wasDownloading = state.phase === 'downloading'
+  const now = Date.now()
+
+  if (tracker.errorTimer && next.mode !== 'error') {
+    clearTimeout(tracker.errorTimer)
+    tracker.errorTimer = undefined
+  }
+
+  const unchanged = tracker.lastMode === next.mode && tracker.lastProgress === next.progress
+  const throttled =
+    next.mode === 'normal' &&
+    tracker.lastMode === 'normal' &&
+    now - tracker.lastSentAt < 150 &&
+    Math.abs(next.progress - tracker.lastProgress) < 0.02
+
+  progressTrackers.set(window, tracker)
+  if (unchanged || throttled) return
+
+  tracker.lastMode = next.mode
+  tracker.lastProgress = next.progress
+  tracker.lastSentAt = now
+  try {
+    window.setProgressBar(next.progress, { mode: next.mode })
+  } catch {
+    /* Non-supported desktop environments safely ignore progress bar updates. */
+  }
+  if (next.mode === 'error') {
+    tracker.errorTimer = setTimeout(() => {
+      tracker.errorTimer = undefined
+      if (window.isDestroyed()) return
+      tracker.lastMode = 'none'
+      tracker.lastProgress = -1
+      try { window.setProgressBar(-1, { mode: 'none' }) } catch { /* ignore */ }
+    }, 3000)
+    tracker.errorTimer.unref?.()
+  }
+}
 
 const BADGE_SIZE = 16
 const BADGE_DARK = '#1b1b20'

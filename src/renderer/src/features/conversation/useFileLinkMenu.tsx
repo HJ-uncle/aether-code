@@ -9,12 +9,15 @@ import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import type { ChatFileContext } from './shared/chat-link'
 import { conversationFileLink } from './file-link-target'
+import { getLastOpenWithApp, recordLastOpenWithApp, sortOpenWithApps } from '../workspace/open-with-preference'
 
 interface FileMenuRequest {
   id: number
   scope: string
   anchor: HTMLAnchorElement
   path: string
+  line?: number
+  column?: number
   x: number
   y: number
 }
@@ -41,6 +44,7 @@ export function useFileLinkMenu(context: ChatFileContext, active: boolean, openF
     const bounds = link.anchor.getBoundingClientRect()
     const mouse = event as MouseEvent<HTMLElement>
     setRequest({ id: ++sequence.current, scope, anchor: link.anchor, path: link.target.path,
+      line: link.line, column: link.column,
       x: keyboard ? bounds.left : mouse.clientX, y: keyboard ? bounds.bottom : mouse.clientY })
   }, [active, context.sessionId, scope])
   const onContextMenu = useCallback((event: MouseEvent<HTMLElement>): void => show(event, event.detail === 0 && event.clientX === 0 && event.clientY === 0), [show])
@@ -86,7 +90,13 @@ function FileLinkMenu({ request, context, assertCurrent, openFile, onClose }: {
   const localAction = async (app?: OpenWithAppId): Promise<void> => {
     if (isRemoteEngine()) throw new Error('远端文件无法使用本机应用打开。')
     assertCurrent()
-    const resolved = await resolveExistingSessionFilePath(context.sessionId, request.path, context.workspaceRoot)
+    let resolved
+    try {
+      resolved = await resolveExistingSessionFilePath(context.sessionId, request.path, context.workspaceRoot)
+    } catch {
+      // If the file was deleted/moved, resolve its nominal path so main process can fall back to the parent directory.
+      resolved = await resolveSessionFilePath(context.sessionId, request.path, context.workspaceRoot)
+    }
     assertCurrent()
     assertSessionFileTarget(resolved.target)
     if (!app) {
@@ -97,7 +107,9 @@ function FileLinkMenu({ request, context, assertCurrent, openFile, onClose }: {
     assertCurrent()
     assertSessionFileTarget(resolved.target)
     if (isRemoteEngine()) throw new Error('工作区连接已变化，请重新打开菜单。')
-    await window.aether.system.openWith(resolved.path, app)
+    const options = request.line ? { line: request.line, ...(request.column ? { column: request.column } : {}) } : undefined
+    await window.aether.system.openWith(resolved.path, app, options)
+    recordLastOpenWithApp(app)
   }
   const loadApps = (): void => {
     if (remote || detecting.current || catalog.apps) return
@@ -108,8 +120,14 @@ function FileLinkMenu({ request, context, assertCurrent, openFile, onClose }: {
     }).catch((error: unknown) => setCatalog({ error: error instanceof Error ? error.message : '无法检测应用' }))
       .finally(() => { detecting.current = false })
   }
-  const applications: ContextMenuItem[] = catalog.apps?.map(app => ({ id: `open-with-${app.id}`, label: app.label,
-    onSelect: () => run(() => localAction(app.id)) })) ?? []
+  const { apps: sortedApps, lastUsedId } = sortOpenWithApps(catalog.apps ?? [], getLastOpenWithApp())
+  const applications: ContextMenuItem[] = sortedApps.map((app, index) => ({
+    id: `open-with-${app.id}`,
+    label: app.label,
+    hint: app.id === lastUsedId ? '上次使用' : undefined,
+    separatorBefore: index > 0 && app.id !== lastUsedId && sortedApps[index - 1]?.category !== app.category && sortedApps[index - 1]?.id !== lastUsedId,
+    onSelect: () => run(() => localAction(app.id))
+  }))
   const items: ContextMenuItem[] = [
     { id: 'open-file', label: '打开文件', icon: <Icon name="file" size={14} />, onSelect: () => run(() => openFile(request.path)) },
     { id: 'open-with', label: '打开方式', icon: <Icon name="open-in-new" size={14} />, disabled: remote,

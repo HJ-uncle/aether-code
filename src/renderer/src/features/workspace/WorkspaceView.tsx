@@ -65,6 +65,7 @@ export function Workspace({
   fileRevealRequest,
   onDidReveal,
   selectArtifact,
+  restoreArtifact,
   changeSelection,
   finalSelection,
   terminalReveal,
@@ -85,6 +86,7 @@ export function Workspace({
   fileRevealRequest: SessionFileRevealRequest | null
   onDidReveal: (request: SessionFileRevealRequest) => void
   selectArtifact: (id: string, file?: WorkspaceFileSelection) => void
+  restoreArtifact?: (id: string, file: WorkspaceFileSelection) => void
   changeSelection: SessionArtifactSelection | null
   finalSelection: FinalSelection | null
   terminalReveal: TerminalPanelProps['reveal']
@@ -366,6 +368,7 @@ export function Workspace({
             fileRevealRequest={fileRevealRequest}
             onDidReveal={onDidReveal}
             selectArtifact={selectArtifact}
+            restoreArtifact={restoreArtifact}
             changeSelection={changeSelection}
             finalSelection={finalSelection}
             onOpenArtifacts={onOpenArtifacts}
@@ -499,7 +502,7 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
 
 /** Visited panes retain local drafts and selection, but hidden panes do not
  * rebuild message-derived diffs/activity on every incoming token. */
-const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controller, selectedArtifact, selectedWorkspaceFile, fileRevealRequest, onDidReveal, selectArtifact, changeSelection, finalSelection, terminalReveal, subagentReveal, onOpenArtifacts, openTab, onClosePane }: {
+const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controller, selectedArtifact, selectedWorkspaceFile, fileRevealRequest, onDidReveal, selectArtifact, restoreArtifact, changeSelection, finalSelection, terminalReveal, subagentReveal, onOpenArtifacts, openTab, onClosePane }: {
   id: WorkspaceTab
   hidden: boolean
   active: boolean
@@ -509,6 +512,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   fileRevealRequest: SessionFileRevealRequest | null
   onDidReveal: (request: SessionFileRevealRequest) => void
   selectArtifact: (id: string, file?: WorkspaceFileSelection) => void
+  restoreArtifact?: (id: string, file: WorkspaceFileSelection) => void
   changeSelection: SessionArtifactSelection | null
   finalSelection: FinalSelection | null
   onOpenArtifacts: (request: ArtifactNavigation) => void
@@ -523,6 +527,9 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     selectArtifact(`path:${path}`, { target, reveal: reveal ? { ...reveal, revision: ++previewRevision.current } : undefined })
     openTab('workspace')
   }, [openTab, selectArtifact])
+  const restoreWorkspaceFile = useCallback((path: string, target: SessionFileTarget): void => {
+    restoreArtifact?.(`path:${path}`, { target })
+  }, [restoreArtifact])
   const openWorkspacePath = useCallback((path: string): void => {
     selectArtifact(`path:${path}`)
     openTab('workspace')
@@ -581,6 +588,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
                   revealRequest={fileRevealRequest}
                   onDidReveal={onDidReveal}
                   onOpenFile={selectWorkspaceFile}
+                  onRestoreFile={restoreWorkspaceFile}
                   onAddToConversation={controller.addWorkspaceReferences}
                 />
               </div>

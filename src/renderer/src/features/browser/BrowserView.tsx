@@ -82,6 +82,9 @@ export function BrowserSurface({
   surfaceMode?: ClientSurfaceScope
 }): JSX.Element {
   const host = useRef<HTMLDivElement>(null)
+  const revealRequestIdRef = useRef(revealRequestId)
+  revealRequestIdRef.current = revealRequestId
+  const sendBoundsRef = useRef<(() => void) | null>(null)
   const viewportWidth = tab.viewport?.width ?? 0
   const viewportHeight = tab.viewport?.height ?? 0
   const viewportMobile = tab.viewport?.mobile ?? false
@@ -119,7 +122,7 @@ export function BrowserSurface({
       const input: BrowserBoundsInput = {
         tabId: tab.tabId,
         surface: getBrowserSurfaceOwner(),
-        revealRequestId,
+        revealRequestId: revealRequestIdRef.current,
         bounds: { x, y, width, height },
         visible:
           getBrowserSurfaceOwner().mode === surfaceMode &&
@@ -167,9 +170,11 @@ export function BrowserSurface({
     document.addEventListener('pointerup', up, true)
     document.addEventListener('pointercancel', up, true)
     document.addEventListener('lostpointercapture', up, true)
+    sendBoundsRef.current = send
     send()
     return () => {
       disposed = true
+      sendBoundsRef.current = null
       disposePresentation()
       cancelAnimationFrame(frame)
       resize.disconnect()
@@ -200,9 +205,13 @@ export function BrowserSurface({
     viewportHeight,
     viewportMobile,
     viewportScale,
-    revealRequestId,
     surfaceMode
   ])
+  // Resubmit bounds for a new reveal request without tearing down and hiding
+  // an already-visible native view for one frame.
+  useLayoutEffect(() => {
+    if (revealRequestId) sendBoundsRef.current?.()
+  }, [revealRequestId])
   return (
     <div ref={host} className="browser-surface" aria-label="网页内容区域">
       <div className="browser-surface__placeholder">

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
+import type { ImageBatch, ImageBatchFrame } from '@shared/root-run'
 import { formatSize } from '@renderer/core/editor/preview'
 import { CanvasImageViewer } from '../canvas/CanvasImageViewer'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
@@ -9,6 +10,7 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 import { formatElapsedDuration } from '../conversation/shared/usage'
 import { DeliveryCaption, DeliveryGallery, DeliveryStage, DeliveryThumbnail } from './DeliveryGallery'
+import { ImageBatchFrameStage, QuietRingSpinner, imageFrameStateLabel, summarizeImageBatch } from './ImageBatchProgress'
 import { MAX_INLINE_ORIGINAL_BYTES, acquireCachedThumbnail, useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail, useProgressiveOriginalUrl } from './useFinalResultAsset'
 
 type Size = { width: number; height: number }
@@ -25,20 +27,134 @@ function useImageInView(target: RefObject<HTMLElement | null>, active: boolean, 
   return active && visible
 }
 
-export function GeneratedImageGallery({ result, items, active }: { result: FinalResult; items: FinalResultItem[]; active: boolean }): JSX.Element | null {
-  const [selectedId, setSelectedId] = useState<string>()
-  const selectedIndex = items.findIndex(item => item.assetId === selectedId)
-  const index = selectedIndex < 0 ? items.length - 1 : selectedIndex
-  const selected = items[index]
+type GallerySlot =
+  | { kind: 'done'; key: string; index: number; item: FinalResultItem; doneOffset: number }
+  | { kind: 'pending'; key: string; index: number; frame: ImageBatchFrame }
+
+export function GeneratedImageGallery({
+  result,
+  items,
+  active,
+  imageBatch,
+  startedAt,
+  referenceAspect
+}: {
+  result: FinalResult
+  items: FinalResultItem[]
+  active: boolean
+  imageBatch?: ImageBatch
+  startedAt?: number
+  referenceAspect?: number
+}): JSX.Element | null {
+  const [selectedKey, setSelectedKey] = useState<string>()
+  const pendingFrames = imageBatch
+    ? imageBatch.frames.filter(frame => {
+        if (frame.state === 'succeeded') return false
+        return !items.some(item => item.imageFrame?.index === frame.index)
+      })
+    : []
+  const slots: GallerySlot[] = [
+    ...items.map((item, offset) => ({
+      kind: 'done' as const,
+      key: `done:${item.assetId}`,
+      index: item.imageFrame?.index ?? offset + 1,
+      item,
+      doneOffset: offset
+    })),
+    ...pendingFrames.map(frame => ({
+      kind: 'pending' as const,
+      key: `pending:${frame.index}`,
+      index: frame.index,
+      frame
+    }))
+  ].sort((a, b) => a.index - b.index)
+
+  const defaultSlot = [...slots].reverse().find(slot => slot.kind === 'done') ?? slots[slots.length - 1]
+  const selectedIndex = slots.findIndex(slot => slot.key === selectedKey)
+  const slotIndex = selectedIndex < 0 ? slots.findIndex(slot => slot.key === defaultSlot?.key) : selectedIndex
+  const selected = slots[slotIndex]
   if (!selected) return null
-  const select = (next: number): void => setSelectedId(items[next].assetId)
-  return <DeliveryGallery count={items.length} selectedIndex={index} active={active} label="批量图片缩略图" onSelect={select}
-    thumbnails={items.length > 1 && items.map((item, offset) => <GalleryThumbnail
-      key={JSON.stringify([item.assetId, item.sha256])} result={result} item={item} active={active}
-      index={offset + 1} selected={offset === index} onSelect={() => select(offset)} />)}>
-    <GeneratedImage result={result} item={selected} active={active}
-      deliveryItems={items} selectedIndex={index} position={items.length > 1 ? `${index + 1} / ${items.length}` : undefined} />
-  </DeliveryGallery>
+  const select = (next: number): void => {
+    const target = slots[next]
+    if (target) setSelectedKey(target.key)
+  }
+  const hasPending = pendingFrames.length > 0 && Boolean(imageBatch)
+  const batchSummary = hasPending && imageBatch ? summarizeImageBatch(imageBatch) : undefined
+  const totalCount = slots.length
+  return (
+    <>
+      <DeliveryGallery
+        count={totalCount}
+        selectedIndex={slotIndex}
+        active={active}
+        label="批量图片缩略图"
+        onSelect={select}
+        thumbnails={
+          totalCount > 1 &&
+          slots.map((slot, offset) =>
+            slot.kind === 'done' ? (
+              <GalleryThumbnail
+                key={JSON.stringify([slot.item.assetId, slot.item.sha256])}
+                result={result}
+                item={slot.item}
+                active={active}
+                index={slot.index}
+                selected={offset === slotIndex}
+                onSelect={() => select(offset)}
+              />
+            ) : (
+              <DeliveryThumbnail
+                key={slot.key}
+                index={slot.index}
+                label={`查看第 ${slot.index} 帧（${imageFrameStateLabel(slot.frame.state)}）`}
+                name={`第 ${slot.index} 帧 · ${imageFrameStateLabel(slot.frame.state)}`}
+                selected={offset === slotIndex}
+                onSelect={() => select(offset)}
+              >
+                {slot.frame.state === 'running' ? (
+                  <QuietRingSpinner size={15} />
+                ) : (
+                  <span className="work-image-batch__slot-label">{imageFrameStateLabel(slot.frame.state)}</span>
+                )}
+              </DeliveryThumbnail>
+            )
+          )
+        }
+      >
+        {selected.kind === 'done' ? (
+          <GeneratedImage
+            result={result}
+            item={selected.item}
+            active={active}
+            deliveryItems={items}
+            selectedIndex={selected.doneOffset}
+            position={totalCount > 1 ? `${selected.index} / ${totalCount}` : undefined}
+          />
+        ) : (
+          <figure className="work-delivery-gallery__figure work-generated-image" data-frame-index={selected.index}>
+            <DeliveryStage>
+              <ImageBatchFrameStage
+                frame={selected.frame}
+                batch={imageBatch!}
+                referenceAspect={referenceAspect}
+                startedAt={startedAt}
+                fillStage
+              />
+            </DeliveryStage>
+            <DeliveryCaption title={selected.frame.prompt}>
+              <span>{selected.frame.state === 'running' ? '正在生成' : imageFrameStateLabel(selected.frame.state)}</span>
+              {totalCount > 1 ? <span aria-label={`第 ${selected.index} 帧，共 ${totalCount} 帧`}>{selected.index} / {totalCount}</span> : null}
+            </DeliveryCaption>
+          </figure>
+        )}
+      </DeliveryGallery>
+      {batchSummary ? (
+        <span className="sr-only" role="status" aria-live="polite" aria-label="图片生成进度">
+          {batchSummary.statusText}
+        </span>
+      ) : null}
+    </>
+  )
 }
 
 function GalleryThumbnail({ result, item, active, index, selected, onSelect }: Props & { index: number; selected: boolean; onSelect: () => void }): JSX.Element {

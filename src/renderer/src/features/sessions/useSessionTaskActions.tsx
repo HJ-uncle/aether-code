@@ -26,6 +26,7 @@ export interface SessionTaskActionController {
   exportTask: (id: string) => Promise<string>
   addConversationReference: (id: string) => Promise<void>
   setTaskPinned: (id: string, pinned: boolean) => void
+  setTaskUnread?: (id: string, unread: boolean) => void
   setTaskLabelColor: (id: string, color: SessionTaskLabelColor | undefined) => void
 }
 
@@ -114,6 +115,12 @@ export function useSessionTaskActions(task: SessionTask, controller: SessionTask
       { id: 'rename', label: '重命名任务', separatorBefore: active && showStop !== false,
         onSelect: () => { if (liveRef.current.onRename) liveRef.current.onRename(); else setRenaming(true) } },
       { id: 'pin', label: task.pinned ? '取消置顶' : '置顶', onSelect: () => liveRef.current.controller.setTaskPinned(task.id, !task.pinned) },
+      {
+        id: 'unread',
+        label: task.completionUnread ? '标为已读' : '标为未读',
+        disabled: active,
+        onSelect: () => liveRef.current.controller.setTaskUnread?.(task.id, !task.completionUnread)
+      },
       {
         id: 'label',
         label: '颜色标记',

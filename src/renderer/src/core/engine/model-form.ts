@@ -582,6 +582,29 @@ export function buildChatCapabilityPatch(model: EngineModel, form: ModelFormStat
   return capabilities
 }
 
+export function buildGatewayModelUpdate(model: EngineModel, form: ModelFormState): UpdateModelInput {
+  const patch: UpdateModelInput = {}
+  const trimmedName = form.displayName.trim()
+  if (trimmedName !== (model.displayName ?? '')) {
+    patch.displayName = trimmedName
+  }
+  const kind = modelKindOf(model)
+  if (kind === 'chat') {
+    const capabilities = buildChatCapabilityPatch(model, form)
+    if (Object.keys(capabilities).length) patch.capabilityOverrides = capabilities
+    return patch
+  }
+  if (kind === 'image') {
+    const host = form.imageHostModel?.trim() || null
+    if (host !== (model.imageHostModel ?? null)) patch.imageHostModel = host
+  }
+  const nextMedia = buildMediaConfigFromForm(form, model) ?? null
+  if (JSON.stringify(nextMedia) !== JSON.stringify(model.mediaConfig ?? null)) {
+    patch.mediaConfig = nextMedia
+  }
+  return patch
+}
+
 export function buildModelUpdate(model: EngineModel, form: ModelFormState): UpdateModelInput {
   const patch: UpdateModelInput = { ...draftModelCredentials(form, model) }
   const nextKind = modelKindOf(form)

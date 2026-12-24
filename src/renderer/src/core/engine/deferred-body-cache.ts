@@ -27,6 +27,7 @@ export class DeferredBodyCache<T> {
   private readonly maxBytes: number
   private readonly estimateBytes: (value: T) => number
   private totalEstimatedBytes = 0
+  private readonly listeners = new Set<() => void>()
 
   constructor(options: DeferredBodyCacheOptions<T> = {}) {
     this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_MAX_ENTRIES)
@@ -69,6 +70,7 @@ export class DeferredBodyCache<T> {
       this.totalEstimatedBytes += estimatedBytes
       this.touch(key, entry)
       this.evict(key)
+      this.notify()
       return value
     }, error => {
       if (this.entries.get(key) === entry) this.entries.delete(key)
@@ -81,11 +83,19 @@ export class DeferredBodyCache<T> {
     const entry = this.entries.get(key)
     if (!entry) return
     this.remove(key, entry)
+    this.notify()
   }
 
   clear(): void {
+    if (!this.entries.size && this.totalEstimatedBytes === 0) return
     this.entries.clear()
     this.totalEstimatedBytes = 0
+    this.notify()
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
   }
 
   stats(): { size: number; estimatedBytes: number; pending: number; keys: string[] } {
@@ -97,6 +107,10 @@ export class DeferredBodyCache<T> {
       pending,
       keys: [...this.entries.keys()]
     }
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener()
   }
 
   private touch(key: string, entry: DeferredBodyCacheEntry<T>): void {
@@ -138,6 +152,11 @@ export interface DeferredMessageContent {
   thinking: string
 }
 
+export interface CachedDeferredMessageContent extends DeferredMessageContent {
+  /** True only when every message id in the descriptor is already cached. */
+  complete: boolean
+}
+
 interface DeferredBodyPart {
   role: string
   content: string
@@ -152,6 +171,35 @@ const deferredBodyCache = new DeferredBodyCache<DeferredBodyPart>({
 
 function deferredBodyKey(source: number, deferred: DeferredContentDescriptor, messageId: string): string {
   return JSON.stringify([source, deferred.sessionId, deferred.bytes, messageId])
+}
+
+function combineDeferredBodyParts(parts: readonly DeferredBodyPart[]): DeferredMessageContent {
+  return {
+    content: parts.filter(row => row.role === 'user' || row.role === 'assistant')
+      .map(row => row.content).filter(Boolean).join('\n\n'),
+    thinking: parts.map(row => row.thinking).join('')
+  }
+}
+
+/**
+ * Read already-loaded deferred parts without starting a network request. The
+ * search controller uses this to see the same body that MessageContent has
+ * already rendered locally.
+ */
+export function getCachedDeferredMessageContent(
+  deferred: DeferredContentDescriptor,
+  source: number
+): CachedDeferredMessageContent | undefined {
+  const parts = deferred.messageIds.map(messageId =>
+    deferredBodyCache.get(deferredBodyKey(source, deferred, messageId))
+  )
+  if (!parts.some(Boolean)) return undefined
+  const present = parts.filter((part): part is DeferredBodyPart => Boolean(part))
+  return { ...combineDeferredBodyParts(present), complete: present.length === parts.length }
+}
+
+export function subscribeDeferredBodyCache(listener: () => void): () => void {
+  return deferredBodyCache.subscribe(listener)
 }
 
 /** Read one deferred turn body through the shared bounded cache. */
@@ -176,11 +224,7 @@ export async function loadDeferredMessageContent(
       }
     }
   )))
-  return {
-    content: rows.filter(row => row.role === 'user' || row.role === 'assistant')
-      .map(row => row.content).filter(Boolean).join('\n\n'),
-    thinking: rows.map(row => row.thinking).join('')
-  }
+  return combineDeferredBodyParts(rows)
 }
 
 export function deferredMessageBodyCacheStats(): ReturnType<typeof deferredBodyCache.stats> {

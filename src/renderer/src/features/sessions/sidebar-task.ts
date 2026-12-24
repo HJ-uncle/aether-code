@@ -40,7 +40,9 @@ export function projectSidebarStatus(tasks: readonly SessionTask[], ready: boole
   for (const task of tasks) {
     if (task.archived && !options.includeArchived) continue
     let status = sessionSidebarStatus(task, ready)
-    if (status.kind === 'done' && task.completionUnread) status = { kind: 'unread', label: '已完成，未查看' }
+    if (task.completionUnread && status.kind !== 'running' && status.kind !== 'waiting' && status.kind !== 'permission' && status.kind !== 'question') {
+      status = { kind: 'unread', label: task.status === 'done' ? '已完成，未查看' : '未读' }
+    }
     if (['done', 'stopped', 'draft'].includes(status.kind)) continue
     if (status.kind === 'permission' || status.kind === 'question') waiting.push(status)
     // Dependency progress belongs to each session; the project counts running

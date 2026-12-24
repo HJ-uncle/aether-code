@@ -1,5 +1,5 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
-import { useMemo, type JSX } from 'react'
+import { useLayoutEffect, useMemo, useRef, type JSX } from 'react'
 import {
   resolveConversationSearchCaseSensitive,
   sliceHighlightedText,
@@ -111,6 +111,9 @@ export function ProjectContentSearchResults({
   ready,
   state,
   tasksById,
+  initialScrollTop = 0,
+  scrollResetKey,
+  onScrollTopChange,
   onOpenTask
 }: {
   query: string
@@ -130,8 +133,28 @@ export function ProjectContentSearchResults({
   ready: boolean
   state: ConversationSearchState
   tasksById: ReadonlyMap<string, SessionTask>
+  initialScrollTop?: number
+  scrollResetKey?: string
+  onScrollTopChange?: (scrollTop: number) => void
   onOpenTask: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const initialScrollAppliedRef = useRef(false)
+  const prevResetKeyRef = useRef(scrollResetKey)
+  const hasHits = state.hits.length > 0
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (scrollResetKey !== undefined && prevResetKeyRef.current !== scrollResetKey) {
+      prevResetKeyRef.current = scrollResetKey
+      initialScrollAppliedRef.current = true
+      if (el) el.scrollTop = 0
+      onScrollTopChange?.(0)
+      return
+    }
+    if (!el || initialScrollAppliedRef.current) return
+    initialScrollAppliedRef.current = true
+    if (initialScrollTop > 0) el.scrollTop = initialScrollTop
+  }, [hasHits, initialScrollTop, scrollResetKey, onScrollTopChange])
   const scanned = state.progress?.scannedSessions ?? state.progress?.scanned ?? 0
   const total = state.progress?.totalSessions ?? state.progress?.total ?? 0
   const progressPercent = total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0
@@ -305,7 +328,8 @@ export function ProjectContentSearchResults({
       )}
     </div>}
 
-    {state.hits.length > 0 && <div className="work-content-search__scroll">
+    {state.hits.length > 0 && <div ref={scrollRef} className="work-content-search__scroll"
+      onScroll={onScrollTopChange ? event => onScrollTopChange(event.currentTarget.scrollTop) : undefined}>
       <ul className="work-content-search__list">
         {state.hits.map((hit, hitIndex) => {
           const task = tasksById.get(hit.sessionId)

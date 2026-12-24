@@ -2806,6 +2806,48 @@
   font-size: 0.86em;
 }
 
+/* 数学公式（KaTeX 懒加载渲染；未加载或语法超限时保持原文可读） */
+.md-math-inline {
+  display: inline;
+  color: inherit;
+}
+
+.md-math-inline .katex {
+  font-size: 1.04em;
+}
+
+.md-math-inline--fallback {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  color: var(--fg-muted);
+}
+
+.md-math-block {
+  display: block;
+  margin: 0.65em 0;
+  padding: 0.35em 0.25em;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+  color: inherit;
+}
+
+.md-math-block .katex-display {
+  margin: 0;
+}
+
+.md-math-block--fallback {
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--bg-inset);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: left;
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+}
+
 /* 代码块：头部（语言名 + 复制按钮）+ 高亮正文 */
 .md-code {
   margin: 0.7em 0;
@@ -2952,6 +2994,72 @@
 
 .md tr:last-child td {
   border-bottom: none;
+}
+
+.md th.md-table-cell--numeric,
+.md td.md-table-cell--numeric {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.md th[data-col-size="sm"],
+.md td[data-col-size="sm"] {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.md th[data-col-size="md"],
+.md td[data-col-size="md"] {
+  min-width: 88px;
+}
+
+.md th[data-col-size="lg"],
+.md td[data-col-size="lg"] {
+  min-width: 180px;
+}
+
+/* ── 助手回复划词一键引用浮条 ── */
+.selection-quote-bar {
+  position: fixed;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong, var(--border));
+  background: var(--bg-elevated, var(--bg-surface));
+  box-shadow: var(--shadow-md, 0 6px 20px rgba(0, 0, 0, 0.22));
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+}
+
+.selection-quote-bar--below {
+  transform: translate(-50%, 0);
+}
+
+.selection-quote-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-strong);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.selection-quote-bar__btn:hover {
+  background: var(--bg-hover);
+}
+
+.selection-quote-bar__btn:active {
+  background: var(--bg-active, var(--bg-hover));
 }
 
 /* ── 每轮问答末尾的累计用量：与顶部会话用量同款胶囊，点开看该轮明细 ── */

@@ -221,7 +221,7 @@ function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, stat
     >
       {children}
       {onEdit ? <button type="button" className="btn btn--sm model-row__action" aria-label={`编辑网关模型 ${name}`}
-        disabled={batchTesting} title="编辑此模型的上下文、输出上限与能力参数，不改变所属网关的地址和凭据" onClick={onEdit}><Icon name="pencil" size={14} /></button> : null}
+        disabled={batchTesting} title={kind === 'chat' ? '编辑此模型的显示名称、能力与运行参数，不改变所属网关的地址和凭据' : '编辑此模型的显示名称与默认参数，不改变所属网关的地址和凭据'} onClick={onEdit}><Icon name="pencil" size={14} /></button> : null}
       <button type="button" className="btn btn--sm model-row__action" aria-label={`测试网关模型 ${name}`} aria-describedby={result ? resultId : undefined}
         aria-busy={state.kind === 'testing'} disabled={state.kind === 'testing' || batchTesting} title={kind !== 'chat' ? '仅做只读连接探测，不发起付费生成' : '会向供应商发送一条测试消息，可能产生费用'} onClick={onTest}>
         {state.kind === 'testing' ? <Spinner size={14} /> : <Icon name="plug" size={14} />}
@@ -658,7 +658,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
                     <GatewayModelRow model={model}
                       state={gatewayTests[model.id] ?? { kind: 'idle' }} batchTesting={batchTesting}
                       onTest={() => void testGateway(model.id)}
-                      onEdit={isChatModel(model) ? () => { setBatchSummary(null); setEditing(model.id) } : undefined}
+                      onEdit={() => { setBatchSummary(null); setEditing(model.id) }}
                       onDelete={() => void deleteGatewayModel(model)}>
                       {mediaChoice(model)}
                     </GatewayModelRow>

@@ -65,9 +65,9 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
   const { items, dialogs, busy } = useSessionTaskActions(task, controller, { forkIndex, onOpenTask: onOpen })
   const pluginItems = useExtensionMenuItems('session.context', { sessionId: task.id, workspacePath: task.workspacePath, engineReady: controller.ready })
   const status = sessionSidebarStatus(task, controller.ready, busy === 'stop')
-  const unread = task.status === 'done' && task.completionUnread === true
-  const showStatus = status.kind !== 'draft' && (task.status !== 'done' || unread)
-  const statusLabel = unread ? '已完成，未查看' : status.label
+  const unread = task.completionUnread === true && task.status !== 'running' && task.status !== 'waiting'
+  const showStatus = (status.kind !== 'draft' && task.status !== 'done') || unread
+  const statusLabel = unread ? (task.status === 'done' ? '已完成，未查看' : '未读') : status.label
   const statusText: Record<string, string> = {
     permission: status.label, question: status.label,
     // Auto-resuming source guard: name the wait instead of an empty slot.

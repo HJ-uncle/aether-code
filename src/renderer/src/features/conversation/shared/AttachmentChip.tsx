@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type JSX } from 'react'
 import { readFile, readSessionFile, readWorkspaceImageFile } from '@renderer/core/workspace/fs-client'
 import { readWorkspaceImageThumbnail, cancelWorkspaceImageThumbnail } from '@renderer/core/engine/client'
 import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
@@ -207,10 +207,28 @@ export function AttachmentChip({
   const { src, error, retry } = useAttachmentImageThumbnail(root, file, sessionId, isImage ? priority : null)
   const thumbFailed = Boolean(error || (src && failedSrc === src))
   const pastedLabel = pastedTextLabel(file.name, file.type)
+  const dragOutPath = useMemo(() => {
+    if (onRemove) return null
+    const resolved = resolveChatPath(file.path, root)?.filePath
+    if (resolved && /^(?:[A-Za-z]:[\\/]|\/)/.test(resolved)) return resolved
+    return /^(?:[A-Za-z]:[\\/]|\/)/.test(file.path) ? file.path : null
+  }, [onRemove, file.path, root])
+  const handleNativeDragStart = dragOutPath
+    ? (event: DragEvent<HTMLElement>): void => {
+        event.preventDefault()
+        void window.aether?.window?.startFileDrag?.(dragOutPath).catch(() => undefined)
+      }
+    : undefined
 
   if (isImage) {
     return (
-      <span ref={chipRef} className={`attach-chip attach-chip--image${thumbFailed ? ' attach-chip--image-error' : ''}`} title={file.path}>
+      <span
+        ref={chipRef}
+        className={`attach-chip attach-chip--image${thumbFailed ? ' attach-chip--image-error' : ''}`}
+        title={dragOutPath ? `${file.path}\n可拖出到桌面或其他应用` : file.path}
+        draggable={Boolean(dragOutPath)}
+        onDragStart={handleNativeDragStart}
+      >
         <button
           type="button"
           className="attach-chip__image-btn"
@@ -292,7 +310,12 @@ export function AttachmentChip({
   )
 
   return (
-    <span className={`attach-chip${isText || isImage ? ' attach-chip--clickable' : ''}`} title={file.path}>
+    <span
+      className={`attach-chip${isText || isImage ? ' attach-chip--clickable' : ''}`}
+      title={dragOutPath ? `${file.path}\n可拖出到桌面或其他应用` : file.path}
+      draggable={Boolean(dragOutPath)}
+      onDragStart={handleNativeDragStart}
+    >
       {isText || isImage ? (
         <button
           type="button"

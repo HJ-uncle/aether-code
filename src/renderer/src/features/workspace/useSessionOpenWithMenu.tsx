@@ -6,6 +6,7 @@ import { toast } from '@renderer/core/toast'
 import type { ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { isMacPlatform } from '@renderer/core/platform/platform'
 import type { SessionTask } from '../sessions/state'
+import { getLastOpenWithApp, recordLastOpenWithApp, sortOpenWithApps } from './open-with-preference'
 
 const supportedApplications = new Set<string>(OPEN_WITH_APP_IDS)
 
@@ -22,6 +23,7 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
   const pending = useRef<string | null>(null)
   const opening = useRef(false)
   const [catalog, setCatalog] = useState<{ scope: string; apps?: OpenWithApp[]; error?: string }>()
+  const [lastUsedApp, setLastUsedApp] = useState<OpenWithAppId | null>(() => getLastOpenWithApp())
   const current = catalog?.scope === scope ? catalog : undefined
   const disabledReason = remote ? '远端工作区无法使用本机应用打开'
     : draft && !task.workspacePath ? '请先选择工作目录'
@@ -59,6 +61,8 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
       if (app !== 'file-explorer') await window.aether.fs.allowRoot(root)
       assertCurrent()
       await window.aether.system.openWith(root, app)
+      recordLastOpenWithApp(app)
+      setLastUsedApp(app)
     })().catch((error: unknown) => {
       toast.error(error instanceof Error ? error.message : '打开失败，请重试。')
     }).finally(() => { opening.current = false })
@@ -68,12 +72,18 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
   // project tools from this UI's contract belong in the menu, even then.
   return useMemo<ContextMenuItem>(() => {
     const apps = current?.apps?.filter(app => app.available && supportedApplications.has(app.id))
-    const tools = draft || ready ? apps?.filter(app => app.id !== 'file-explorer') ?? [] : []
+    const rawTools = draft || ready ? apps?.filter(app => app.id !== 'file-explorer') ?? [] : []
+    const { apps: tools, lastUsedId } = sortOpenWithApps(rawTools, lastUsedApp)
     const directory = apps?.find(app => app.id === 'file-explorer')
-    const children: ContextMenuItem[] = tools.map(app => ({
-      id: `open-with-${app.id}`, label: app.label, onSelect: () => openWith(app.id)
+    const children: ContextMenuItem[] = tools.map((app, index) => ({
+      id: `open-with-${app.id}`,
+      label: app.label,
+      hint: app.id === lastUsedId ? '上次使用' : undefined,
+      separatorBefore: index > 0 && app.id !== lastUsedId && tools[index - 1]?.category !== app.category && tools[index - 1]?.id !== lastUsedId,
+      onSelect: () => openWith(app.id)
     }))
     if (directory) children.push({ id: 'open-with-file-explorer', label: '项目目录',
+      hint: directory.id === lastUsedApp ? '上次使用' : undefined,
       separatorBefore: tools.length > 0, onSelect: () => openWith(directory.id) })
 
     return {
@@ -82,5 +92,5 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
       children: children.length ? children : [{ id: 'open-with-loading', label: current?.error ? '无法检测应用' : '正在检测应用…',
         title: current?.error, disabled: true, onSelect: () => {} }]
     }
-  }, [current, disabledReason, draft, ready, loadApps, openWith])
+  }, [current, disabledReason, draft, ready, lastUsedApp, loadApps, openWith])
 }

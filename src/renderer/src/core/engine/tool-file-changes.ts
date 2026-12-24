@@ -45,6 +45,7 @@ interface TurnToolFileSource {
   state?: string
   change?: EngineFileChange
   changes?: EngineFileChange[]
+  commandJob?: { sessionId?: string; changes?: EngineFileChange[] }
 }
 
 const FILE_MUTATION_TOOLS = new Set(['write_file', 'edit_file', 'delete_file'])
@@ -91,12 +92,15 @@ function inferToolPaths(tool: TurnToolFileSource): Array<{ path: string; kind: T
 export function collectTurnFileChanges(source: {
   fileChanges?: EngineFileChange[]
   tools?: TurnToolFileSource[]
+  sessionId?: string
 }): TurnFileChangeSummary {
   const byPath = new Map<string, TurnFileChangeEntry>()
   const seenIds = new Set<string>()
+  const belongsToSession = (change: EngineFileChange): boolean =>
+    !source.sessionId || !change.sessionId || change.sessionId === source.sessionId
 
   const recordChange = (change: EngineFileChange): void => {
-    if (!change || typeof change.path !== 'string' || !change.path.trim()) return
+    if (!change || !belongsToSession(change) || typeof change.path !== 'string' || !change.path.trim()) return
     const dedupeKey = change.id ? `id:${change.id}` : `${change.toolCallId ?? ''}\0${change.kind}\0${normalizeFilePathKey(change.path)}`
     if (seenIds.has(dedupeKey)) return
     seenIds.add(dedupeKey)
@@ -116,7 +120,8 @@ export function collectTurnFileChanges(source: {
   }
 
   for (const tool of source.tools ?? []) {
-    const toolChanges = mergeFileChanges(tool.change, tool.changes)
+    const commandChanges = !source.sessionId || tool.commandJob?.sessionId === source.sessionId ? tool.commandJob?.changes : undefined
+    const toolChanges = mergeFileChanges(tool.change, tool.changes, commandChanges).filter(belongsToSession)
     if (toolChanges.length > 0) {
       for (const change of toolChanges) recordChange(change)
       continue

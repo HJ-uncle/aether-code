@@ -1,4 +1,4 @@
-export type InlinePreviewKind = 'svg' | 'html'
+export type InlinePreviewKind = 'svg' | 'html' | 'mermaid'
 
 const FULL_HTML_DOC_RE = /^\s*(?:<!doctype\s+html\b|<html[\s>])/i
 const HTML_CLOSING_RE = /<\/html\s*>/i
@@ -16,6 +16,9 @@ export function detectInlinePreviewKind(lang: string | undefined, code: string):
   }
   if (normalized === 'html' || normalized === 'htm') {
     return FULL_HTML_DOC_RE.test(code) ? 'html' : null
+  }
+  if (normalized === 'mermaid') {
+    return 'mermaid'
   }
   return null
 }

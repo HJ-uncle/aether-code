@@ -1,4 +1,4 @@
-import { app, dialog, shell, BrowserWindow, screen } from 'electron'
+import { app, dialog, shell, BrowserWindow, screen, systemPreferences } from 'electron'
 import { join } from 'node:path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { appIcon, nativeWindowIcon } from './window-icon'
@@ -41,6 +41,16 @@ import { createShutdownHandler } from './shutdown'
 import { finishUpdateExit, prepareUpdateExit, startUpdates } from './updates/bootstrap'
 import { BUNDLED_BACKGROUND_UTILITY } from 'virtual:aether-background-utility'
 import { attachUtilityClient, configureBackgroundUtilityBundle, disposeBackgroundUtility } from './utility/supervisor'
+import {
+  bindSystemPowerMonitor,
+  clampWindowBoundsToWorkArea,
+  clearRunningTasksForOwner,
+  confirmCloseWithRunningTasks,
+  disposeDesktopUx,
+  ensureWindowWithinDisplays,
+  hasVisibleDisplayOverlap,
+  pickNearestDisplayWorkArea
+} from './desktop-ux'
 
 // An explicit instance profile is opt-in. It is applied before settings,
 // graphics recovery, or engine state are read so each desktop process gets an
@@ -70,19 +80,21 @@ function loadWindowState(): WindowState {
     if (typeof parsed.width !== 'number' || typeof parsed.height !== 'number') return fallback
     const state: WindowState = { width: parsed.width, height: parsed.height }
     if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
-      // 位置必须在某块屏幕的可见范围内（拔掉外接显示器后不能恢复到屏幕外）
-      const visible = screen.getAllDisplays().some((d) => {
-        const { x, y, width, height } = d.workArea
-        return (
-          parsed.x! >= x - 100 &&
-          parsed.y! >= y - 50 &&
-          parsed.x! < x + width - 50 &&
-          parsed.y! < y + height - 50
-        )
-      })
-      if (visible) {
+      const candidate = { x: parsed.x, y: parsed.y, width: parsed.width, height: parsed.height }
+      const displays = screen.getAllDisplays()
+      const areas = displays.map((d) => d.workArea)
+      if (hasVisibleDisplayOverlap(candidate, areas)) {
         state.x = parsed.x
         state.y = parsed.y
+      } else {
+        const nearest = pickNearestDisplayWorkArea(candidate, displays)
+        if (nearest) {
+          const clamped = clampWindowBoundsToWorkArea(candidate, nearest)
+          state.x = clamped.x
+          state.y = clamped.y
+          state.width = clamped.width
+          state.height = clamped.height
+        }
       }
     }
     if (parsed.maximized) state.maximized = true
@@ -179,6 +191,32 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
     confirmGraphicsStartup()
+  })
+
+  // Allow audio-only microphone requests exclusively from the trusted workbench window
+  // (used by optional voice dictation). Reject camera and untrusted origins.
+  mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    if (permission !== 'media') {
+      callback(false)
+      return
+    }
+    const url = webContents.getURL()
+    const mediaTypes = Array.isArray((details as { mediaTypes?: unknown }).mediaTypes)
+      ? ((details as { mediaTypes?: string[] }).mediaTypes ?? [])
+      : []
+    const audioOnly = mediaTypes.length > 0 && mediaTypes.every((item) => item === 'audio')
+    if (!audioOnly || !isTrustedWorkbenchUrl(url, workbenchEntryUrl())) {
+      callback(false)
+      return
+    }
+    if (process.platform === 'darwin') {
+      void systemPreferences.askForMediaAccess('microphone').then(
+        (granted) => callback(granted),
+        () => callback(false)
+      )
+      return
+    }
+    callback(true)
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -292,8 +330,24 @@ function createWindow(): void {
     clearUnresponsiveTimer()
   })
 
+  const ownerWebContentsId = mainWindow.webContents.id
+  const keepWindowOnScreen = (): void => {
+    ensureWindowWithinDisplays(mainWindow)
+  }
+  screen.on('display-removed', keepWindowOnScreen)
+  screen.on('display-metrics-changed', keepWindowOnScreen)
+
+  mainWindow.on('close', (event) => {
+    if (!confirmCloseWithRunningTasks(mainWindow, appQuitting)) {
+      event.preventDefault()
+    }
+  })
+
   mainWindow.on('closed', () => {
     clearUnresponsiveTimer()
+    screen.removeListener('display-removed', keepWindowOnScreen)
+    screen.removeListener('display-metrics-changed', keepWindowOnScreen)
+    clearRunningTasksForOwner(ownerWebContentsId)
   })
 
   loadMainWindowEntry(mainWindow)
@@ -369,6 +423,7 @@ if (!gotTheLock) {
     registerInlinePreview()
     registerPluginHost()
     registerMediaStreamProtocol()
+    bindSystemPowerMonitor()
     configureBackgroundUtilityBundle(BUNDLED_BACKGROUND_UTILITY, __dirname)
 
     // 用英文输出，避免在非 UTF-8 控制台（Windows 默认 GBK）下显示成乱码
@@ -415,7 +470,8 @@ if (!gotTheLock) {
       documentation: () => documentationServer.stop(),
       canvas: () => canvasBoardStore.flush(),
       nextStepCache: () => nextStepCacheStore.close(),
-      backgroundUtility: disposeBackgroundUtility
+      backgroundUtility: disposeBackgroundUtility,
+      desktopUx: disposeDesktopUx
     },
     disposeLsp,
     stopEngine: () => engineHost.stop(),

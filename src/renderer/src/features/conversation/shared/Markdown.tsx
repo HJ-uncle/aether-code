@@ -13,6 +13,10 @@ import { openBrowser } from '@renderer/features/browser/browser-store'
 import { ResizableBlock } from '../../../ui/ResizableBlock'
 import { detectInlinePreviewKind, type InlinePreviewKind } from './inline-code-preview-utils'
 import { highlightCodeHtml, normalizeHighlightLang, shouldSkipCodeHighlight } from './markdown-highlight'
+import { createMathExtensions, type MathBlockToken, type MathInlineToken } from './markdown-math'
+import { MathExpression } from './MathExpression'
+import { analyzeTableColumns } from './table-layout'
+import { useStreamSelectionPreserver } from './stream-selection'
 import { observeViewportOnce, scheduleProgressiveWork } from './viewport-gate'
 
 const CODE_HIGHLIGHT_ROOT_MARGIN = '600px'
@@ -231,6 +235,10 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, parent: So
         return <br key={key} />
       case 'escape':
         return revealText(token.text, key, source, reveal)
+      case 'mathInline': {
+        const math = token as MathInlineToken
+        return <MathExpression key={key} tex={math.text} raw={math.raw} displayMode={math.displayMode} asBlock={false} />
+      }
       default:
         return 'raw' in token ? revealText((token as { raw: string }).raw, key, source, reveal) : null
     }
@@ -285,6 +293,10 @@ function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: 
           <code className="md-inline-code">{revealText(token.text, key, source, reveal)}</code>
         </p>
       )
+    case 'mathBlock': {
+      const math = token as MathBlockToken
+      return <MathExpression key={key} tex={math.text} raw={math.raw} displayMode={true} />
+    }
     default:
       return 'raw' in token ? <p key={key}>{revealText((token as { raw: string }).raw, key, source, reveal)}</p> : null
   }
@@ -458,26 +470,43 @@ function ListBlock({ token, prefix, source, reveal }: { token: Tokens.List; pref
 
 function TableBlock({ token, prefix, source, reveal }: { token: Tokens.Table; prefix: string; source?: SourceRange; reveal: StreamReveal }): JSX.Element {
   const sources = tokenSources([...token.header, ...token.rows.flat()].map(cell => cell.text), source, reveal)
+  const columns = useMemo(() => analyzeTableColumns(token), [token])
   return (
     <div className="md-table-wrap" data-scroll-axis="x">
       <table>
         <thead>
           <tr>
-            {token.header.map((cell, index) => (
-              <th key={`${prefix}-h-${index}`} style={{ textAlign: token.align?.[index] ?? 'left' }}>
-                {renderInline(cell.tokens, `${prefix}-h-${index}`, sources[index], reveal)}
-              </th>
-            ))}
+            {token.header.map((cell, index) => {
+              const col = columns[index]
+              return (
+                <th
+                  key={`${prefix}-h-${index}`}
+                  className={col?.numeric ? 'md-table-cell--numeric' : undefined}
+                  data-col-size={col?.size}
+                  style={{ textAlign: col?.align ?? token.align?.[index] ?? 'left' }}
+                >
+                  {renderInline(cell.tokens, `${prefix}-h-${index}`, sources[index], reveal)}
+                </th>
+              )
+            })}
           </tr>
         </thead>
         <tbody>
           {token.rows.map((row, rowIndex) => (
             <tr key={`${prefix}-r-${rowIndex}`}>
-              {row.map((cell, cellIndex) => (
-                <td key={`${prefix}-r-${rowIndex}-c-${cellIndex}`} style={{ textAlign: token.align?.[cellIndex] ?? 'left' }}>
-                  {renderInline(cell.tokens, `${prefix}-r-${rowIndex}-c-${cellIndex}`, sources[token.header.length + rowIndex * token.header.length + cellIndex], reveal)}
-                </td>
-              ))}
+              {row.map((cell, cellIndex) => {
+                const col = columns[cellIndex]
+                return (
+                  <td
+                    key={`${prefix}-r-${rowIndex}-c-${cellIndex}`}
+                    className={col?.numeric ? 'md-table-cell--numeric' : undefined}
+                    data-col-size={col?.size}
+                    style={{ textAlign: col?.align ?? token.align?.[cellIndex] ?? 'left' }}
+                  >
+                    {renderInline(cell.tokens, `${prefix}-r-${rowIndex}-c-${cellIndex}`, sources[token.header.length + rowIndex * token.header.length + cellIndex], reveal)}
+                  </td>
+                )
+              })}
             </tr>
           ))}
         </tbody>
@@ -487,15 +516,20 @@ function TableBlock({ token, prefix, source, reveal }: { token: Tokens.Table; pr
 }
 
 const FENCE_LINE_RE = /^ {0,3}(?:`{3,}|~{3,})/
+const MATH_DOLLAR_OPEN_RE = /^ {0,3}\$\$/
+const MATH_DOLLAR_CLOSE_RE = /^ {0,3}\$\$[ \t]*$/
+const MATH_BRACKET_OPEN_RE = /^ {0,3}\\\[/
+const MATH_BRACKET_CLOSE_RE = /^ {0,3}\\\][ \t]*$/
 const LINK_REF_DEF_RE = /^ {0,3}\[[^\]]+\]:/m
 
 /**
- * 找稳定切点：最后一个「后面紧跟非空内容、且此前围栏全闭合」的双换行位置。
+ * 找稳定切点：最后一个「后面紧跟非空内容、且此前围栏与多行数学块全闭合」的双换行位置。
  * 单趟 O(L) 扫描，避免每遇到 `\n\n` 就重扫整段前缀造成 O(L²) 退化。
  */
 export function stablePrefixLength(text: string): number {
   let cut = 0
   let inFence = false
+  let inMathBlock: 'dollar' | 'bracket' | null = null
   let index = 0
   const length = text.length
   while (index < length) {
@@ -503,16 +537,29 @@ export function stablePrefixLength(text: string): number {
     if (lineEnd === -1) lineEnd = length
     if (lineEnd > index) {
       const first = text.charCodeAt(index)
-      // Fast precheck before regex: fence lines start with space, backtick, or tilde.
-      if ((first === 32 || first === 96 || first === 126) && FENCE_LINE_RE.test(text.slice(index, lineEnd))) {
+      // Fast precheck before regex: fence/math block lines start with space, backtick, tilde, `$`, or `\`.
+      if (!inMathBlock && (first === 32 || first === 96 || first === 126) && FENCE_LINE_RE.test(text.slice(index, lineEnd))) {
         inFence = !inFence
+      } else if (!inFence && (first === 32 || first === 36 || first === 92)) {
+        const line = text.slice(index, lineEnd)
+        if (inMathBlock === 'dollar') {
+          if (MATH_DOLLAR_CLOSE_RE.test(line)) inMathBlock = null
+        } else if (inMathBlock === 'bracket') {
+          if (MATH_BRACKET_CLOSE_RE.test(line)) inMathBlock = null
+        } else if (MATH_DOLLAR_OPEN_RE.test(line)) {
+          const rest = line.replace(MATH_DOLLAR_OPEN_RE, '')
+          if (!rest.includes('$$')) inMathBlock = 'dollar'
+        } else if (MATH_BRACKET_OPEN_RE.test(line)) {
+          const rest = line.replace(MATH_BRACKET_OPEN_RE, '')
+          if (!rest.includes('\\]')) inMathBlock = 'bracket'
+        }
       }
     }
     if (lineEnd < length && lineEnd + 1 < length && text.charCodeAt(lineEnd + 1) === 10) {
       // Absorb contiguous blank lines (\n\n, \n\n\n, ...) so the cut stays at the end of the blank-line cluster.
       let end = lineEnd + 2
       while (end < length && text.charCodeAt(end) === 10) end += 1
-      if (end < length && !inFence) cut = end
+      if (end < length && !inFence && !inMathBlock) cut = end
       index = end
     } else {
       index = lineEnd + 1
@@ -523,6 +570,7 @@ export function stablePrefixLength(text: string): number {
 
 /** 单例 lexer：Marked 实例无可变状态依赖文本，可安全复用 */
 const sharedMarked = new Marked({ gfm: true, breaks: false })
+sharedMarked.use({ extensions: createMathExtensions() })
 
 function lex(text: string): Token[] {
   return sharedMarked.lexer(text)
@@ -583,8 +631,10 @@ function tokenizeIncremental(text: string): { tokens: Token[]; stableCount: numb
 }
 
 export const Markdown = memo(function Markdown({ text, fileContext, streaming = false, renderImages = true, readOnly = false, resizeScope }: { resizeScope?: string; text: string; fileContext?: ChatFileContext; streaming?: boolean; renderImages?: boolean; readOnly?: boolean }): JSX.Element {
+  const containerRef = useRef<HTMLDivElement>(null)
   const { tokens, stableCount, stableCut } = useMemo(() => tokenizeIncremental(text), [text])
   const reveal = useStreamReveal(text, streaming)
+  useStreamSelectionPreserver(containerRef, streaming, text)
   const hasReveal = reveal.births.length > 0
   const minBirthStart = hasReveal ? reveal.births.reduce((min, birth) => Math.min(min, birth.start), Infinity) : Infinity
   // Stable prefix blocks are already settled when every active reveal birth sits
@@ -595,7 +645,7 @@ export const Markdown = memo(function Markdown({ text, fileContext, streaming = 
       ? tokenSources(tokens.slice(stableCount).map(token => token.raw), { start: stableCut, end: text.length }, reveal)
       : tokenSources(tokens.map(token => token.raw), { start: 0, end: text.length }, reveal)
     : null
-  return <ReadOnly.Provider value={readOnly}><FileContext.Provider value={fileContext}><RenderImages.Provider value={renderImages}><div className="md">{tokens.map((token, index) => {
+  return <ReadOnly.Provider value={readOnly}><FileContext.Provider value={fileContext}><RenderImages.Provider value={renderImages}><div ref={containerRef} className="md">{tokens.map((token, index) => {
     if (token.type === 'space') return null
     const blockKey = `md-${index}`
     const source = tailOnlySources

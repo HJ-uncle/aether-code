@@ -100,6 +100,27 @@ export function ApplicationView({ renderSettings }: {
   useEffect(() => () => setBrowserSessionOverride(null), [])
   const [storedView, setView] = useState(initialView)
   const task = controller.activeTask
+  // Session history is restored asynchronously. Retain the last ready
+  // conversation tree during a task switch so a cache miss never paints a
+  // blank/loading frame over the user's current transcript.
+  const lastReadyConversation = useRef<{
+    taskId: string
+    source: number
+    controller: ReturnType<typeof useSessionController>
+  } | null>(null)
+  useLayoutEffect(() => {
+    if (controller.activeTask && controller.historyReady) {
+      lastReadyConversation.current = { taskId: controller.activeTask.id, source: browserSource, controller }
+    }
+  }, [browserSource, controller])
+  const conversationSwitching = Boolean(
+    task && controller.preserveConversationOnSwitch && controller.ready && !controller.historyReady && !controller.historyError && !controller.error &&
+    lastReadyConversation.current && lastReadyConversation.current.source === browserSource &&
+    lastReadyConversation.current.taskId !== task.id
+  )
+  const conversationController = conversationSwitching
+    ? lastReadyConversation.current!.controller
+    : controller
   const activityTools = useSessionTools(controller.messages)
   // Tabs are remembered per session, not per workspace directory: two tasks in
   // the same project keep independent open files and destinations.
@@ -134,6 +155,7 @@ export function ApplicationView({ renderSettings }: {
   const [projectSearchFocusRequest, setProjectSearchFocusRequest] = useState(0)
   const [projectOpenRequest, setProjectOpenRequest] = useState(0)
   const acknowledgeProjectSearchFocus = useCallback(() => setProjectSearchFocusRequest(0), [])
+  const acknowledgeProjectOpen = useCallback(() => setProjectOpenRequest(0), [])
   const [artifactSelection, setArtifactSelection] = useState<{ scope: string; id: string | null; file?: WorkspaceFileSelection } | null>(null)
   const [fileRevealRequest, setFileRevealRequest] = useState<SessionFileRevealRequest | null>(null)
   const [terminalReveal, setTerminalReveal] = useState<{ scope: string; request: TerminalPanelProps['reveal'] } | null>(null)
@@ -323,6 +345,52 @@ export function ApplicationView({ renderSettings }: {
   }, [completedUnreadCount, browserSource])
   const runningCount = useMemo(() => activeTasks.filter(item => item.status === 'running').length, [activeTasks])
   const waiting = useMemo(() => activeTasks.filter((item) => item.status === 'waiting').length, [activeTasks])
+
+  // #1 防休眠 + #6a 运行中任务误关窗口确认：仅在运行数量变化时同步给主进程，零轮询。
+  useEffect(() => {
+    void window.aether?.window?.setRunningTaskCount?.(runningCount).catch(() => undefined)
+  }, [runningCount])
+
+  // #2 后台审批 / 完成原生桌面通知：仅在已观测会话从 running 跃迁至 done/waiting 时通知，避免初始加载误弹。
+  const prevTaskStatusRef = useRef<Map<string, string>>(new Map())
+  useEffect(() => {
+    const previous = prevTaskStatusRef.current
+    const next = new Map<string, string>()
+    for (const item of activeTasks) {
+      next.set(item.id, item.status)
+      const before = previous.get(item.id)
+      if (before === 'running' && item.status === 'done') {
+        const label = item.title?.trim() || '当前会话'
+        void window.aether?.window?.notifyTask?.({
+          kind: 'completed',
+          sessionId: item.id,
+          title: '任务已完成',
+          body: label,
+          mode: 'unfocused'
+        }).catch(() => undefined)
+      } else if (before === 'running' && item.status === 'waiting') {
+        const label = item.title?.trim() || '当前会话'
+        void window.aether?.window?.notifyTask?.({
+          kind: 'approval',
+          sessionId: item.id,
+          title: '任务等待确认',
+          body: `${label} 需要你的审批或回复`,
+          mode: 'unfocused'
+        }).catch(() => undefined)
+      }
+    }
+    prevTaskStatusRef.current = next
+  }, [activeTasks])
+
+  // 点击原生通知直接回到对应会话。
+  useEffect(() => {
+    const unsubscribe = window.aether?.window?.onNotificationClicked?.(({ sessionId }) => {
+      if (!sessionId) return
+      controller.selectTask(sessionId)
+      set({ page: 'home', pane: 'conversation' })
+    })
+    return () => unsubscribe?.()
+  }, [controller.selectTask, set])
   const revealRequestId = browser.revealRequest?.requestId ?? null
   const handledRevealRef = useRef<string | null>(null)
   useEffect(() => {
@@ -922,6 +990,14 @@ export function ApplicationView({ renderSettings }: {
     setFinalSelection(previous => ({ sessionId: result.sessionId, runId: result.runId, itemId: item.id, revision: (previous?.revision ?? 0) + 1 }))
     openWorkspace('files')
   }, [task?.id, openWorkspace])
+  const restoreArtifact = useCallback((id: string, file: WorkspaceFileSelection): void => {
+    if (!task || file.target.sessionId !== task.id || file.target.source !== browserSource) return
+    if (!id.startsWith('path:')) return
+    setArtifactSelection(previous => {
+      if (previous?.scope === fileTreeScope && previous.id?.startsWith('path:')) return previous
+      return { scope: fileTreeScope, id, file }
+    })
+  }, [task?.id, browserSource, fileTreeScope])
   const openArtifact = useCallback((id: string, file?: WorkspaceFileSelection): void => {
     setFinalSelection(null)
     setSelectedArtifact(id, file)
@@ -1368,11 +1444,11 @@ export function ApplicationView({ renderSettings }: {
                 </div>
                 <Conversation
                   key={getEngineSource()}
-                  controller={controller}
-                  active={conversationActive}
-                  activitySelection={activitySelection?.taskId === task.id ? activitySelection : null}
+                  controller={conversationController}
+                  active={conversationActive && !conversationSwitching}
+                  activitySelection={!conversationSwitching && activitySelection?.taskId === task.id ? activitySelection : null}
                   onActivityRevealed={acknowledgeActivityReveal}
-                  messageReveal={messageReveal?.taskId === task.id ? messageReveal : null}
+                  messageReveal={!conversationSwitching && messageReveal?.taskId === task.id ? messageReveal : null}
                   onMessageRevealed={acknowledgeMessageReveal}
                   onOpenTask={openTask}
                   onNewWorkspace={openNewWorkspace}
@@ -1383,6 +1459,7 @@ export function ApplicationView({ renderSettings }: {
                   selectionToggleRef={conversationSelectionToggle}
                   findOpenRef={conversationFindOpen}
                   onSelectionModeChange={setConversationSelectMode}
+                  switching={conversationSwitching}
                 />
                 {branchMenu && activeBranchMenuItems.length > 1 ? (
                   <ContextMenu
@@ -1414,6 +1491,7 @@ export function ApplicationView({ renderSettings }: {
                     fileRevealRequest={fileRevealRequest?.scope === fileTreeScope ? fileRevealRequest : null}
                     onDidReveal={acknowledgeFileReveal}
                     selectArtifact={openArtifact}
+                    restoreArtifact={restoreArtifact}
                     changeSelection={changeSelection?.sessionId === task.id ? changeSelection : null}
                     finalSelection={finalSelection?.sessionId === task.id ? finalSelection : null}
                     onOpenArtifacts={openSessionArtifacts}
@@ -1441,7 +1519,7 @@ export function ApplicationView({ renderSettings }: {
             tasks={controller.tasks} ready={controller.ready} controller={controller} onOpenTask={openTask} onNewTask={newProjectTask}
             remote={controller.remote} uploading={controller.uploading} workspaceHistory={controller.workspaceHistory}
             searchFocusRequest={projectSearchFocusRequest} onSearchFocused={acknowledgeProjectSearchFocus}
-            projectOpenRequest={projectOpenRequest} />
+            projectOpenRequest={projectOpenRequest} onProjectOpened={acknowledgeProjectOpen} />
         ) : view.page === 'monitor' ? (
           <EngineMonitorView tasks={controller.tasks} />
         ) : view.page === 'plugins' ? (

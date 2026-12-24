@@ -427,6 +427,8 @@ function getModifiedKeys(
   if (settings.accent !== DEFAULT_SETTINGS.accent || settings.customAccentColor !== DEFAULT_SETTINGS.customAccentColor) modified.add('aether.appearance.accent')
   if (settings.showConversationUsage !== DEFAULT_SETTINGS.showConversationUsage) modified.add('aether.conversationUsage')
   if (settings.showNextStepRecommendations !== DEFAULT_SETTINGS.showNextStepRecommendations) modified.add('aether.nextStepRecommendations')
+  if (settings.sendKeyMode !== DEFAULT_SETTINGS.sendKeyMode) modified.add('aether.sendKeyMode')
+  if (settings.autoArchiveInactiveDays !== DEFAULT_SETTINGS.autoArchiveInactiveDays) modified.add('aether.autoArchiveInactiveDays')
   if (settings.lastModelId !== DEFAULT_SETTINGS.lastModelId) modified.add('aether.models.default')
   return modified
 }

@@ -1,8 +1,10 @@
 /** Pure Work turn grouping: segmented assistant progress/tools share one process,
  * while the last assistant retains final identity and partial archives keep all source rows intact. */
 import { expect, test } from 'vitest'
+import type { EngineFileChange } from '@shared/ipc'
 import type { ChatMessage, ToolActivity } from '../engine/useChat'
-import { sessionConversationComplete, sessionConversationEntries, sessionConversationGroups, sessionMissingDisplayTurns } from '../../features/conversation/conversation-turns'
+import { collectTurnFileChanges } from '../engine/tool-file-changes'
+import { replaceLastAssistantSegments, sessionConversationComplete, sessionConversationEntries, sessionConversationGroups, sessionMissingDisplayTurns } from '../../features/conversation/conversation-turns'
 
 const tool: ToolActivity = { id: 'read-input', name: 'read_file', args: '{"path":"input.txt"}', result: 'input contents', state: 'done' }
 function message(id: string, role: ChatMessage['role'], text: string, overrides: Partial<ChatMessage> = {}): ChatMessage {
@@ -153,4 +155,143 @@ test('indexed completeness includes legacy supplements, but not unrelated or uni
   expect(sessionConversationComplete(optimistic, sessionMissingDisplayTurns(index, []))).toBe(true)
   const withoutConversationId = [{ userMessageId: 'user', preview: '' }]
   expect(sessionConversationComplete(group, sessionMissingDisplayTurns(withoutConversationId, []))).toBe(false)
+})
+
+test('merged assistant entries aggregate fileChanges and tools across the entire turn', () => {
+  const makeChange = (id: string, path: string, oldContent: string | null, newContent: string, toolCallId?: string): EngineFileChange => ({
+    id, sessionId: 'task', kind: 'write', path, oldContent, newContent, toolCallId,
+    truncated: false, status: 'pending', createdAt: 10
+  })
+  const firstChange = makeChange('fc-1', 'src/mermaid-renderer.ts', null, 'export const a = 1', 'write-1')
+  const editedFirst = makeChange('fc-2', 'src/mermaid-renderer.ts', 'export const a = 1', 'export const a = 2', 'edit-1')
+  const unlinkedChange = makeChange('fc-3', 'src/generated.css', 'a{}', 'b{}')
+  const lastChange = makeChange('fc-4', 'e2e/spec.ts', null, 'test()', 'write-last')
+
+  const firstTool: ToolActivity = { id: 'write-1', name: 'write_file', args: '{"path":"src/mermaid-renderer.ts"}', result: 'ok', state: 'done', change: firstChange, changes: [firstChange] }
+  const editTool: ToolActivity = { id: 'edit-1', name: 'edit_file', args: '{"path":"src/mermaid-renderer.ts"}', result: 'ok', state: 'done', change: editedFirst, changes: [editedFirst] }
+  const lastTool: ToolActivity = { id: 'write-last', name: 'write_file', args: '{"path":"e2e/spec.ts"}', result: 'ok', state: 'done', change: lastChange, changes: [lastChange] }
+
+  const first = message('step-1', 'assistant', '', {
+    tools: [firstTool, editTool],
+    items: [{ kind: 'tool', id: firstTool.id }, { kind: 'tool', id: editTool.id }],
+    fileChanges: [firstChange, unlinkedChange]
+  })
+  const last = message('final', 'assistant', '完成。', {
+    tools: [lastTool],
+    items: [{ kind: 'tool', id: lastTool.id }, { kind: 'content', text: '完成。' }],
+    fileChanges: [lastChange]
+  })
+  const messages = [admission(), first, last], original = structuredClone(messages)
+  const group = sessionConversationGroups(messages)[0]
+  const entries = sessionConversationEntries(group)
+  const finalEntry = entries[1]
+
+  expect(finalEntry.fileChanges).toEqual([firstChange, unlinkedChange, lastChange])
+  const processTools = (finalEntry.segments ?? []).flatMap(segment => segment.kind === 'tools' ? segment.tools : [])
+  const summary = collectTurnFileChanges({ fileChanges: finalEntry.fileChanges, tools: processTools, sessionId: 'task' })
+  expect(summary.totalFiles).toBe(3)
+  expect(summary.createdCount).toBe(2)
+  expect(summary.modifiedCount).toBe(1)
+  expect(summary.files).toEqual([
+    { path: 'src/mermaid-renderer.ts', kind: 'created', count: 2 },
+    { path: 'src/generated.css', kind: 'modified', count: 1 },
+    { path: 'e2e/spec.ts', kind: 'created', count: 1 }
+  ])
+  expect(messages).toEqual(original)
+})
+
+test('deferred hydration replaces only the final assistant slice while preserving prior segments, followups, key prefixes, and fileContext', () => {
+  const fileContext = { sessionId: 'task', workspaceRoot: 'D:/repo' }
+  const firstTool: ToolActivity = {
+    id: 'write-earlier',
+    name: 'write_file',
+    args: '{"path":"D:/repo/src/earlier.ts"}',
+    result: 'ok',
+    state: 'done',
+    change: {
+      id: 'fc-earlier', sessionId: 'task', kind: 'write', path: 'D:/repo/src/earlier.ts',
+      oldContent: null, newContent: 'export const x = 1', toolCallId: 'write-earlier',
+      truncated: false, status: 'pending', createdAt: 10
+    }
+  }
+  const lastDirTool: ToolActivity = {
+    id: 'list-last',
+    name: 'list_files',
+    args: JSON.stringify({ path: 'D:/repo' }),
+    result: 'src/',
+    state: 'done'
+  }
+  const earlier = message('step-1', 'assistant', '先写文件。', {
+    tools: [firstTool],
+    items: [{ kind: 'content', text: '先写文件。' }, { kind: 'tool', id: firstTool.id }]
+  })
+  const midFollowup = followup()
+  const lastDeferred = message('final', 'assistant', '', {
+    tools: [lastDirTool],
+    items: [{ kind: 'tool', id: lastDirTool.id }],
+    deferredContent: { sessionId: 'task', messageIds: ['final'], bytes: 256 }
+  })
+  const trailingFollowup = message('supplement-after', 'user', '收尾补充。', {
+    rootFollowup: { messageId: 'delivery-after', rootRunId: 'root', turnId: 'turn' }
+  })
+  const group = sessionConversationGroups([admission(), earlier, midFollowup, lastDeferred, trailingFollowup])[0]
+  const entry = sessionConversationEntries(group, fileContext)[1]
+
+  const hydrated = {
+    ...lastDeferred,
+    content: '完整总结。',
+    thinking: '核对完毕。',
+    deferredContent: undefined
+  }
+  const updated = replaceLastAssistantSegments(entry.segments!, hydrated, fileContext)
+
+  expect(updated.map(segment => segment.key)).toEqual([
+    'user:assistant:0:content:0',
+    'user:assistant:0:tool:write-earlier',
+    'supplement',
+    'supplement:assistant:0:thinking',
+    'supplement:assistant:0:tool:list-last',
+    'supplement:assistant:0:content',
+    'supplement-after'
+  ])
+  // Earlier assistant tool object is preserved intact (reference equality)
+  expect(updated[1]).toBe(entry.segments![1])
+  // Trailing followup stays after hydrated final assistant segments
+  expect(updated[6]).toEqual({ kind: 'followup', key: 'supplement-after', message: trailingFollowup })
+  // Earlier tool without message.fileChanges is still seen by collectTurnFileChanges
+  const processTools = updated.flatMap(segment => segment.kind === 'tools' ? segment.tools : [])
+  expect(collectTurnFileChanges({ tools: processTools, sessionId: 'task' }).files).toEqual([
+    { path: 'D:/repo/src/earlier.ts', kind: 'created', count: 1 }
+  ])
+  // fileContext is applied to rebuilt final assistant tool segments
+  const rebuiltTool = updated[4].kind === 'tools' ? updated[4].tools[0] : undefined
+  expect(rebuiltTool?.args).toBe(entry.segments![3].kind === 'tools' ? entry.segments![3].tools[0].args : undefined)
+})
+
+test('deferred hydration also inserts segments when the final assistant initially had no segments', () => {
+  const earlier = message('step-1', 'assistant', '前置步骤。')
+  const midFollowup = followup()
+  const emptyDeferred = message('final', 'assistant', '', {
+    deferredContent: { sessionId: 'task', messageIds: ['final'], bytes: 128 }
+  })
+  const group = sessionConversationGroups([admission(), earlier, midFollowup, emptyDeferred])[0]
+  const entry = sessionConversationEntries(group)[1]
+  expect(entry.segments?.map(segment => segment.key)).toEqual(['user:assistant:0:content:0', 'supplement'])
+
+  const hydrated = { ...emptyDeferred, content: '迟到的长正文。', deferredContent: undefined }
+  const updated = replaceLastAssistantSegments(entry.segments!, hydrated)
+  expect(updated.map(segment => segment.key)).toEqual([
+    'user:assistant:0:content:0',
+    'supplement',
+    'supplement:assistant:0:content'
+  ])
+  expect(updated[2]).toMatchObject({ kind: 'content', text: '迟到的长正文。' })
+})
+
+test('replaceLastAssistantSegments falls back cleanly for standalone segments without group metadata', () => {
+  const standalone = message('single', 'assistant', '', {
+    deferredContent: { sessionId: 'task', messageIds: ['single'], bytes: 64 }
+  })
+  const updated = replaceLastAssistantSegments([], { ...standalone, content: '独立正文。', deferredContent: undefined })
+  expect(updated).toEqual([{ kind: 'content', key: 'content', text: '独立正文。' }])
 })

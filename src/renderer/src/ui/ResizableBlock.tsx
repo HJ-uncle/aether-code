@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type JSX, type ReactNode, type PointerEven
 import './resizable-block.css'
 
 type Size = { width?: number; height?: number }
-const labels = { table: '表格', code: '代码块', svg: 'SVG 图形', html: 'HTML 预览' }
+const labels = { table: '表格', code: '代码块', svg: 'SVG 图形', html: 'HTML 预览', mermaid: 'Mermaid 图表' }
 // Keep recent adjustments across transcript unmounts, not across app restarts.
 const sizes = new Map<string, Size>()
 
@@ -33,7 +33,7 @@ export function ResizableBlock({ kind, cacheKey, children }: {
   const [size, setSize] = useState<Size>(() => sizes.get(cacheKey) ?? {})
   const [dragging, setDragging] = useState(false)
   const cancel = useRef<(() => void) | null>(null)
-  const minHeight = kind === 'html' || kind === 'svg' ? 120 : 100
+  const minHeight = kind === 'html' || kind === 'svg' || kind === 'mermaid' ? 120 : 100
   useEffect(() => () => cancel.current?.(), [])
 
   function commit(next: Size) {

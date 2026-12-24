@@ -115,7 +115,7 @@ function resolveTurnOrder(
  */
 export function mergeRemoteSessionFindMatches(
   loadedMatches: readonly ConversationFindMatchEntry[],
-  loadedMessages: readonly Pick<ChatMessage, 'id' | 'run'>[],
+  loadedMessages: readonly Pick<ChatMessage, 'id' | 'run' | 'content' | 'deferredContent'>[],
   remoteHits: readonly ConversationSearchHit[],
   displayTurns?: readonly ConversationFindDisplayTurn[]
 ): ConversationFindMatchEntry[] {
@@ -123,6 +123,12 @@ export function mergeRemoteSessionFindMatches(
 
   const loadedIds = new Set<string>()
   for (const msg of loadedMessages) {
+    // A deferred message may already have a mounted row while its real body
+    // is still absent from ChatMessage.content. Keep remote hits for it;
+    // otherwise the search backend result would be discarded as "loaded" and
+    // the user would see 0/0 even though MessageContent later renders the body.
+    const bodyIsSearchable = !msg.deferredContent || Boolean(msg.content.trim())
+    if (!bodyIsSearchable) continue
     loadedIds.add(msg.id)
     if (msg.run?.assistantMessageId) loadedIds.add(msg.run.assistantMessageId)
   }
@@ -265,6 +271,7 @@ const EXCLUDED_DOM_SELECTOR = [
   '.work-message__user-controls',
   '.work-message__reply-actions',
   '.work-message__process-bar',
+  '.work-process-section__bar',
   '.work-message__attachments',
   '.work-message__peer-meta',
   '.work-message__processing',

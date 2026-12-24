@@ -1,7 +1,31 @@
 export type CommandJobStatus = 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted'
 
+export type CommandSandboxMode = 'none' | 'read-only' | 'restricted' | 'workspace-write'
+
+export type OsSandboxMechanism =
+  | 'none'
+  | 'windows-restricted-token-low-il-job'
+  | 'windows-appcontainer'
+  | 'macos-seatbelt'
+  | 'linux-bwrap'
+  | 'linux-landlock-seccomp'
+
+export interface CommandSandboxStatus {
+  requestedMode: CommandSandboxMode
+  effectiveMode: CommandSandboxMode
+  enforced: boolean
+  mechanism: OsSandboxMechanism
+  fsMode?: 'none' | 'read-only' | 'workspace-write'
+  networkMode?: 'none' | 'proxy-only' | 'full'
+  networkIsolated?: boolean
+  integrityLevel?: 'low'
+  integritySid?: string
+  fallbackReason?: string
+}
+
 /** Engine-owned identity and status; accepting dispatch or cancel is not process completion. */
 export interface CommandJobSnapshot {
+  sandbox?: CommandSandboxStatus
   changes?: import('./ipc').EngineFileChange[]
   changeTracking?: {
     status: 'observing' | 'complete' | 'partial' | 'unavailable'

@@ -180,6 +180,75 @@ export async function uploadMediaAsset(
   return unwrap(res, '未能上传媒体文件')
 }
 
+export async function submitMediaJob(input: {
+  sessionId: string
+  modelRecordId: string
+  operation: VideoOperation | AudioOperation
+  idempotencyKey: string
+  prompt?: string
+  inputs?: Array<{ port: 'first_frame' | 'last_frame' | 'audio_source'; assetId: string }>
+  params?: Record<string, unknown>
+}): Promise<MediaJobRecord> {
+  const res = await request<MediaJobRecord>({
+    method: 'POST',
+    path: '/media/jobs',
+    body: input
+  })
+  return unwrap(res, '未能提交媒体作业')
+}
+
+/**
+ * Reuses the existing session media asset upload + audio-transcription media job routes
+ * to transcribe recorded microphone audio into text without changing the engine API.
+ */
+export async function transcribeAudioViaMediaJob(input: {
+  sessionId: string
+  modelRecordId: string
+  file: File
+  signal?: AbortSignal
+  pollIntervalMs?: number
+  timeoutMs?: number
+}): Promise<string> {
+  const asset = await uploadMediaAsset(input.sessionId, 'audio', input.file, 'uploaded')
+  if (input.signal?.aborted) throw new Error('语音转写已取消')
+  let job = await submitMediaJob({
+    sessionId: input.sessionId,
+    modelRecordId: input.modelRecordId,
+    operation: 'audio-transcription',
+    idempotencyKey: `voice-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    inputs: [{ port: 'audio_source', assetId: asset.assetId }],
+    params: {}
+  })
+  const deadline = Date.now() + (input.timeoutMs ?? 60_000)
+  const interval = Math.max(200, input.pollIntervalMs ?? 600)
+  while (job.status === 'queued' || job.status === 'submitting' || job.status === 'polling' || job.status === 'downloading') {
+    if (input.signal?.aborted) {
+      void cancelMediaJob(input.sessionId, job.jobId).catch(() => {})
+      throw new Error('语音转写已取消')
+    }
+    if (Date.now() >= deadline) {
+      throw new Error('语音转写超时，请稍后重试。')
+    }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, interval)
+      const onAbort = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      input.signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    if (input.signal?.aborted) {
+      void cancelMediaJob(input.sessionId, job.jobId).catch(() => {})
+      throw new Error('语音转写已取消')
+    }
+    job = await getMediaJob(input.sessionId, job.jobId)
+  }
+  if (job.status === 'succeeded') {
+    return (job.outputText ?? '').trim()
+  }
+  throw new Error(job.errorMessage || '语音转写失败，请检查音频转写模型配置。')
+}
+
 export async function listMediaJobs(sessionId: string): Promise<MediaJobRecord[]> {
   const res = await request<MediaJobRecord[]>({
     method: 'GET',

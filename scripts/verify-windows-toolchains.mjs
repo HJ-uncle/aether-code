@@ -197,12 +197,13 @@ function assertNonEmptyHelperBinary(filePath, label) {
   }
   const shaPath = filePath.replace(/\.exe$/i, '.sha256')
   if (existsSync(shaPath)) {
-    const expected = readFileSync(shaPath, 'utf8').trim().toLowerCase()
-    if (/^[a-f0-9]{64}$/.test(expected)) {
-      const actual = createHash('sha256').update(readFileSync(filePath)).digest('hex')
-      if (actual !== expected) {
-        throw new Error(`[toolchains] Engine native helper SHA-256 mismatch for ${label}: expected ${expected}, got ${actual}`)
-      }
+    const expected = readFileSync(shaPath, 'utf8').trim().split(/\s+/, 1)[0]?.toLowerCase() ?? ''
+    if (!/^[a-f0-9]{64}$/.test(expected)) {
+      throw new Error(`[toolchains] Malformed SHA-256 checksum file for ${label}: ${shaPath}`)
+    }
+    const actual = createHash('sha256').update(readFileSync(filePath)).digest('hex')
+    if (actual !== expected) {
+      throw new Error(`[toolchains] Engine native helper SHA-256 mismatch for ${label}: expected ${expected}, got ${actual}`)
     }
   }
 }

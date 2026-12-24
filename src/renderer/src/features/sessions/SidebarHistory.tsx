@@ -86,6 +86,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     exportTask: id => actionController.current.exportTask(id),
     addConversationReference: id => actionController.current.addConversationReference(id),
     setTaskPinned: (id, pinned) => actionController.current.setTaskPinned(id, pinned),
+    setTaskUnread: (id, unread) => actionController.current.setTaskUnread?.(id, unread),
     setTaskLabelColor: (id, color) => actionController.current.setTaskLabelColor(id, color)
   }), [ready])
   const [sort, setSort] = useState(readSort)

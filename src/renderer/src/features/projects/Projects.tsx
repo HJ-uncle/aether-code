@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { getEngineSource, getEngineStorageKey, isEngineReady, sessionStorageKey } from '@renderer/core/engine/source'
 import {
   resolveConversationSearchRoles,
@@ -7,7 +7,7 @@ import {
   type ConversationSearchSort,
   type ConversationSearchTimePreset
 } from '@renderer/core/engine/conversation-search-contract'
-import { useConversationSearch } from '@renderer/core/engine/useConversationSearch'
+import { useConversationSearch, type ConversationSearchCacheEntry } from '@renderer/core/engine/useConversationSearch'
 import { pickFolder, stat } from '@renderer/core/workspace/fs-client'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
@@ -30,6 +30,7 @@ import { WorkspacePathDialog } from '../workspace/WorkspacePathDialog'
 import { validSessionWorkspacePath } from '../workspace/workspace-history'
 import { buildProjectGroups, normalizeProjectPath, PROJECT_PREFERENCES_KEY, readProjectPreferences, type ProjectGroup as SharedProjectGroup } from './project-preferences'
 import { useProjectPreferences } from './useProjectPreferences'
+import { createDefaultProjectViewState, patchProjectViewState, readProjectViewState } from './project-view-state'
 import './projects.css'
 
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -37,27 +38,29 @@ const fullDateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', 
 interface ProjectGroup extends SharedProjectGroup { matches: SessionTask[] }
 interface ProjectMenu { id: number; path: string; anchor: HTMLButtonElement; x: number; y: number }
 
-export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, source, remote, uploading, workspaceHistory, searchFocusRequest = 0, onSearchFocused, projectOpenRequest = 0 }: {
+export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, source, remote, uploading, workspaceHistory, searchFocusRequest = 0, onSearchFocused, projectOpenRequest = 0, onProjectOpened }: {
   tasks: SessionTask[]; ready: boolean; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; onNewTask: (path: string) => Promise<void>
   source: string; remote: boolean; uploading: boolean; controller: SessionTaskActionController; workspaceHistory: readonly { path: string }[]
-  searchFocusRequest?: number; onSearchFocused?: () => void; projectOpenRequest?: number
+  searchFocusRequest?: number; onSearchFocused?: () => void; projectOpenRequest?: number; onProjectOpened?: () => void
 }): JSX.Element {
   const storageKey = sessionStorageKey(PROJECT_PREFERENCES_KEY, source)
+  const initialViewRef = useRef(readProjectViewState(source) ?? createDefaultProjectViewState())
+  const initialView = initialViewRef.current
   const forkIndex = useMemo(() => buildSessionForkIndex(tasks), [tasks])
   const [preferences, persist] = useProjectPreferences(storageKey)
-  const [search, setSearch] = useState('')
-  const [searchMode, setSearchMode] = useState<'title' | 'content'>('content')
-  const [contentCaseSensitive, setContentCaseSensitive] = useState(false)
-  const [contentRegex, setContentRegex] = useState(false)
-  const [contentSessionId, setContentSessionId] = useState('')
-  const [contentTimePreset, setContentTimePreset] = useState<ConversationSearchTimePreset>('all')
-  const [contentTimeAnchorMs, setContentTimeAnchorMs] = useState(() => Date.now())
-  const [contentRoleFilter, setContentRoleFilter] = useState<ConversationSearchRoleFilter>('all')
-  const [contentSort, setContentSort] = useState<ConversationSearchSort>('recent')
+  const [search, setSearch] = useState(initialView.search)
+  const [searchMode, setSearchMode] = useState<'title' | 'content'>(initialView.searchMode)
+  const [contentCaseSensitive, setContentCaseSensitive] = useState(initialView.contentCaseSensitive)
+  const [contentRegex, setContentRegex] = useState(initialView.contentRegex)
+  const [contentSessionId, setContentSessionId] = useState(initialView.contentSessionId)
+  const [contentTimePreset, setContentTimePreset] = useState<ConversationSearchTimePreset>(initialView.contentTimePreset)
+  const [contentTimeAnchorMs, setContentTimeAnchorMs] = useState(initialView.contentTimeAnchorMs)
+  const [contentRoleFilter, setContentRoleFilter] = useState<ConversationSearchRoleFilter>(initialView.contentRoleFilter)
+  const [contentSort, setContentSort] = useState<ConversationSearchSort>(initialView.contentSort)
   const [searchComposing, setSearchComposing] = useState(false)
-  const [searchCollection, setSearchCollection] = useState<'projects' | 'independent' | null>(null)
-  const [filter, setFilter] = useState<'all' | 'pinned' | 'archived'>('all')
-  const [independentScope, setIndependentScope] = useState<'current' | 'archived'>('current')
+  const [searchCollection, setSearchCollection] = useState<'projects' | 'independent' | null>(initialView.searchCollection)
+  const [filter, setFilter] = useState<'all' | 'pinned' | 'archived'>(initialView.filter)
+  const [independentScope, setIndependentScope] = useState<'current' | 'archived'>(initialView.independentScope)
   const [menu, setMenu] = useState<ProjectMenu | null>(null)
   const menuSequence = useRef(0)
   const [renaming, setRenaming] = useState<ProjectGroup | null>(null)
@@ -67,16 +70,63 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const busy = useRef(false)
   const mounted = useRef(true)
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const [mobileDetail, setMobileDetail] = useState(false)
+  const [mobileDetail, setMobileDetail] = useState(initialView.mobileDetail)
   const [focusRequest, setFocusRequest] = useState(0)
   const [recoverFocus, setRecoverFocus] = useState(false)
+  const contentScrollTopRef = useRef(initialView.contentScrollTop)
+  const saveContentScrollTop = useCallback((scrollTop: number) => {
+    contentScrollTopRef.current = scrollTop
+    patchProjectViewState(source, { contentScrollTop: scrollTop })
+  }, [source])
   useLayoutEffect(() => {
     if (!projectOpenRequest) return
     setSearch('')
     setSearchCollection(null)
     setFilter('all')
     setMobileDetail(true)
-  }, [projectOpenRequest])
+    contentScrollTopRef.current = 0
+    patchProjectViewState(source, {
+      search: '',
+      searchCollection: null,
+      filter: 'all',
+      mobileDetail: true,
+      contentScrollTop: 0,
+      searchCache: null
+    })
+    onProjectOpened?.()
+  }, [projectOpenRequest, onProjectOpened, source])
+  useEffect(() => {
+    patchProjectViewState(source, {
+      search,
+      searchMode,
+      contentCaseSensitive,
+      contentRegex,
+      contentSessionId,
+      contentTimePreset,
+      contentTimeAnchorMs,
+      contentRoleFilter,
+      contentSort,
+      searchCollection,
+      filter,
+      independentScope,
+      mobileDetail
+    })
+  }, [
+    source,
+    search,
+    searchMode,
+    contentCaseSensitive,
+    contentRegex,
+    contentSessionId,
+    contentTimePreset,
+    contentTimeAnchorMs,
+    contentRoleFilter,
+    contentSort,
+    searchCollection,
+    filter,
+    independentScope,
+    mobileDetail
+  ])
   const searchRef = useRef<HTMLInputElement>(null)
   const allProjectsRef = useRef<HTMLButtonElement>(null)
   const independentRef = useRef<HTMLButtonElement>(null)
@@ -158,6 +208,12 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   }
   const contentMatchMode = contentRegex ? 'regex' : 'literal'
   const contentCaseMode = contentCaseSensitive ? 'sensitive' : 'smart'
+  const contentSearchCache = useMemo(() => ({
+    read: () => readProjectViewState(source)?.searchCache ?? null,
+    write: (entry: ConversationSearchCacheEntry | null) => {
+      patchProjectViewState(source, { searchCache: entry })
+    }
+  }), [source])
   const contentSearch = useConversationSearch(search, {
     enabled: ready && searchMode === 'content' && Boolean(query),
     sessionIds: contentSearchSessionIds,
@@ -167,8 +223,10 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
     sinceMs: contentTimeBounds.sinceMs,
     untilMs: contentTimeBounds.untilMs,
     sort: contentSort,
-    isComposing: searchComposing
+    isComposing: searchComposing,
+    cache: contentSearchCache
   })
+  const contentScrollResetKey = `${search.trim()}\0${showIndependent ? 'independent' : showAllProjects ? 'all-projects' : selected?.path ?? ''}\0${filter}\0${independentScope}\0${effectiveContentSessionId}\0${contentTimePreset}\0${contentRoleFilter}\0${contentSort}\0${contentMatchMode}\0${contentCaseMode}`
   const showContentSearchResults = searchMode === 'content' && Boolean(query)
   const contentValidationInvalid = showContentSearchResults && Boolean(contentSearch.validationError)
   const contentScanned = contentSearch.progress?.scannedSessions ?? contentSearch.progress?.scanned ?? 0
@@ -205,7 +263,14 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const navigation = useMemo(() => filtered.map(group => ({ path: group.path, name: group.name,
     taskCount: group.matches.length, updatedAt: group.updatedAt, pinned: group.pinned })), [filtered])
   const total = groups.reduce((count, group) => count + group.tasks.length, 0)
-  const clearSearch = (): void => { setSearch(''); setSearchCollection(null); contentSearch.reset(); searchRef.current?.focus() }
+  const clearSearch = (): void => {
+    setSearch('')
+    setSearchCollection(null)
+    contentScrollTopRef.current = 0
+    patchProjectViewState(source, { search: '', searchCollection: null, contentScrollTop: 0, searchCache: null })
+    contentSearch.reset()
+    searchRef.current?.focus()
+  }
   const selectProject = (path: string): void => {
     setSearchCollection('projects')
     persist({ selectedPath: path, selectedCollection: 'projects' })
@@ -400,7 +465,11 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
         sort={contentSort} onSortChange={setContentSort}
         onResetFilters={resetContentFilters}
         matchMode={contentMatchMode} caseMode={contentCaseMode}
-        ready={ready} state={contentSearch} tasksById={tasksById} onOpenTask={onOpenTask} />
+        ready={ready} state={contentSearch} tasksById={tasksById}
+        initialScrollTop={contentScrollTopRef.current}
+        scrollResetKey={contentScrollResetKey}
+        onScrollTopChange={saveContentScrollTop}
+        onOpenTask={onOpenTask} />
         : showIndependent ? <IndependentDetail tasks={independentMatches}
         total={scopedIndependent.length} archivedCount={archivedIndependent} ready={ready} query={query} scope={independentScope}
         onScope={setIndependentScope} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} showDetail={mobileDetail}

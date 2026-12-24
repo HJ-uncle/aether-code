@@ -1,12 +1,38 @@
 const { spawnSync } = require('node:child_process')
 const { createHash } = require('node:crypto')
-const { appendFileSync, createReadStream, existsSync, lstatSync, readFileSync, realpathSync } = require('node:fs')
-const { basename, isAbsolute, join, relative, resolve, sep } = require('node:path')
+const { appendFileSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } = require('node:fs')
+const { basename, dirname, isAbsolute, join, relative, resolve, sep } = require('node:path')
 
 const root = resolve(__dirname, '..')
 const roles = ['application', 'uninstaller', 'installer']
 const journalName = '.windows-release-signing.jsonl'
 const manifestName = 'windows-release-manifest.json'
+const SHA256_HEX = /^[a-f0-9]{64}$/
+const SHA256_TAGGED = /^sha256:[a-f0-9]{64}$/
+
+const nativeEngineHelpers = [
+  {
+    id: 'command-supervisor',
+    relDir: 'core/command-jobs/assets',
+    exeName: 'command-supervisor.exe',
+    shaName: 'command-supervisor.sha256',
+    relExe: 'core/command-jobs/assets/command-supervisor.exe'
+  },
+  {
+    id: 'aether-sandbox-runner',
+    relDir: 'core/command-jobs/assets',
+    exeName: 'aether-sandbox-runner.exe',
+    shaName: 'aether-sandbox-runner.sha256',
+    relExe: 'core/command-jobs/assets/aether-sandbox-runner.exe'
+  },
+  {
+    id: 'aether-desktop-cua',
+    relDir: 'tools/desktop/assets',
+    exeName: 'aether-desktop-cua.exe',
+    shaName: 'aether-desktop-cua.sha256',
+    relExe: 'tools/desktop/assets/aether-desktop-cua.exe'
+  }
+]
 
 function signingOptions(env = process.env) {
   const tool = env.AETHER_WIN_SIGNTOOL?.trim() || ''
@@ -88,6 +114,100 @@ function runVerification(mode, args = []) {
     '-Mode', mode, ...args], `Windows 发行验签 (${mode})`)
 }
 
+function signBinaryWithOptions(file, options, label) {
+  runChecked(options.tool, ['sign', '/s', 'My', '/sha1', options.thumbprint, '/fd', 'SHA256',
+    '/tr', options.timestamp, '/td', 'SHA256', file], `SignTool 签名 ${label}`)
+}
+
+function readDigestHexFile(filePath, label) {
+  const info = lstatSync(filePath, { throwIfNoEntry: false })
+  if (!info || info.isSymbolicLink() || !info.isFile() || info.size <= 0) {
+    throw new Error(`缺少有效的校验文件（${label}）：${filePath}`)
+  }
+  const digest = readFileSync(filePath, 'utf8').trim().split(/\s+/, 1)[0]?.toLowerCase() || ''
+  if (!SHA256_HEX.test(digest)) {
+    throw new Error(`校验文件格式无效（${label}）：${filePath}`)
+  }
+  return digest
+}
+
+async function stageAndSignEngineNativeHelpers(engineRoot, stagingDir, options, deps = {}) {
+  const dirInfo = lstatSync(stagingDir, { throwIfNoEntry: false })
+  if (!dirInfo || dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
+    throw new Error(`原生辅助程序签名临时目录无效：${stagingDir}`)
+  }
+  const canonicalStaging = realpathSync(stagingDir)
+  const signFile = deps.signFile || ((file, opts, label) => signBinaryWithOptions(file, opts, label))
+  const verifyFile = deps.verifyFile || ((file) => runVerification('File', ['-Artifact', file]))
+  const assets = {}
+
+  for (const helper of nativeEngineHelpers) {
+    const srcExe = join(engineRoot, 'src', ...helper.relDir.split('/'), helper.exeName)
+    const srcSha = join(engineRoot, 'src', ...helper.relDir.split('/'), helper.shaName)
+    const srcInfo = lstatSync(srcExe, { throwIfNoEntry: false })
+    if (!srcInfo || srcInfo.isSymbolicLink() || !srcInfo.isFile() || srcInfo.size <= 0) {
+      throw new Error(`缺少待签名的引擎原生辅助程序：${helper.relExe}`)
+    }
+    const expectedUnsignedHex = readDigestHexFile(srcSha, helper.shaName)
+    const actualUnsignedHex = (await sha256(srcExe)).slice('sha256:'.length)
+    if (actualUnsignedHex !== expectedUnsignedHex) {
+      throw new Error(`待签名的引擎原生辅助程序与源码校验不一致：${helper.relExe}`)
+    }
+
+    const stagedExe = join(canonicalStaging, ...helper.relDir.split('/'), helper.exeName)
+    const stagedSha = join(canonicalStaging, ...helper.relDir.split('/'), helper.shaName)
+    mkdirSync(dirname(stagedExe), { recursive: true })
+    copyFileSync(srcExe, stagedExe)
+
+    // Sign first, verify Authenticode + timestamp, then compute and write SHA-256.
+    await signFile(stagedExe, options, helper.id)
+    await verifyFile(stagedExe, options, helper.id)
+
+    const signedInfo = lstatSync(stagedExe)
+    if (!signedInfo.isFile() || signedInfo.isSymbolicLink() || signedInfo.size <= 0) {
+      throw new Error(`签名后的引擎原生辅助程序无效：${helper.relExe}`)
+    }
+    const signedTaggedSha = await sha256(stagedExe)
+    const signedHex = signedTaggedSha.slice('sha256:'.length)
+    writeFileSync(stagedSha, `${signedHex}  ${helper.exeName}\n`, 'utf8')
+    assets[helper.relExe] = {
+      sha256: signedTaggedSha,
+      bytes: signedInfo.size
+    }
+  }
+
+  const manifest = {
+    schemaVersion: 1,
+    signed: true,
+    publisher: { subject: options.subject, thumbprint: options.thumbprint },
+    signedAtUtc: new Date().toISOString(),
+    assets
+  }
+  writeFileSync(join(canonicalStaging, 'native-signing-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+  return manifest
+}
+
+function verifySignedNativeBundleManifest(bundleManifest, expectedNativeManifest, options) {
+  const nativeAssets = bundleManifest?.nativeAssets
+  if (!nativeAssets || nativeAssets.signed !== true) {
+    throw new Error('引擎 bundle-manifest.json 未声明已签名的原生辅助程序')
+  }
+  if (nativeAssets.publisher?.thumbprint !== options.thumbprint || nativeAssets.publisher?.subject !== options.subject) {
+    throw new Error('引擎 bundle-manifest.json 的原生辅助程序签名证书与本次发行配置不一致')
+  }
+  const files = nativeAssets.files || {}
+  const verifiedDigests = {}
+  for (const helper of nativeEngineHelpers) {
+    const expected = expectedNativeManifest?.assets?.[helper.relExe]?.sha256
+    const actual = files[helper.relExe]?.sha256
+    if (!SHA256_TAGGED.test(expected || '') || actual !== expected) {
+      throw new Error(`引擎 bundle-manifest.json 中的原生辅助程序哈希与签名结果不一致：${helper.relExe}`)
+    }
+    verifiedDigests[helper.relExe] = actual
+  }
+  return verifiedDigests
+}
+
 async function assertVendorCopies(output) {
   const packaged = join(output, 'win-unpacked', 'resources')
   const toolchains = join('toolchains', 'win32-x64')
@@ -118,12 +238,26 @@ function readReleaseDigests(entries) {
   return Object.fromEntries(entries.map(({ role, sha256 }) => [role, sha256]))
 }
 
-async function makeManifest(app, output, options, engineBuildId) {
+async function makeManifest(app, output, options, engineBuildId, nativeHelpers) {
   const paths = artifactPaths(app)
   const digests = readReleaseDigests(readSigningJournal(output))
   for (const role of ['application', 'installer']) {
     if (await sha256(join(output, paths[role])) !== digests[role]) {
       throw new Error(`打包后的签名产物与签名记录不一致：${role}`)
+    }
+  }
+  let validatedNativeHelpers
+  if (nativeHelpers !== undefined) {
+    if (!nativeHelpers || typeof nativeHelpers !== 'object') {
+      throw new Error('原生辅助程序签名摘要格式无效')
+    }
+    validatedNativeHelpers = {}
+    for (const helper of nativeEngineHelpers) {
+      const digest = nativeHelpers[helper.relExe]
+      if (typeof digest !== 'string' || !SHA256_TAGGED.test(digest)) {
+        throw new Error(`原生辅助程序签名摘要缺失或无效：${helper.relExe}`)
+      }
+      validatedNativeHelpers[helper.relExe] = digest
     }
   }
   return {
@@ -133,7 +267,8 @@ async function makeManifest(app, output, options, engineBuildId) {
     version: app.version,
     engineBuildId,
     publisher: { subject: options.subject, thumbprint: options.thumbprint },
-    sha256: digests
+    sha256: digests,
+    ...(validatedNativeHelpers ? { nativeHelpers: validatedNativeHelpers } : {})
   }
 }
 
@@ -150,10 +285,23 @@ async function sign({ path: file, hash, isNest }) {
   if (roles[entries.length] !== role) throw new Error(`Windows 签名顺序异常：${role}`)
 
   const options = signingOptions()
-  runChecked(options.tool, ['sign', '/s', 'My', '/sha1', options.thumbprint, '/fd', 'SHA256',
-    '/tr', options.timestamp, '/td', 'SHA256', file], `SignTool 签名 ${role}`)
+  signBinaryWithOptions(file, options, role)
   runVerification('File', ['-Artifact', file])
   appendFileSync(join(output, journalName), `${JSON.stringify({ role, sha256: await sha256(file) })}\n`, 'utf8')
 }
 
-module.exports = { artifactPaths, assertVendorCopies, makeManifest, manifestName, releaseDirectory, runVerification, sha256, sign, signingOptions, signingRole }
+module.exports = {
+  artifactPaths,
+  assertVendorCopies,
+  makeManifest,
+  manifestName,
+  nativeEngineHelpers,
+  releaseDirectory,
+  runVerification,
+  sha256,
+  sign,
+  signingOptions,
+  signingRole,
+  stageAndSignEngineNativeHelpers,
+  verifySignedNativeBundleManifest
+}

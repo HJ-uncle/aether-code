@@ -40,6 +40,7 @@ import { stageText, useMessageStage } from './SessionRunFeedback'
 import { sessionProcessSections, type ProcessItem } from './process-sections'
 import { ToolActivity } from './ToolActivity'
 import { SESSION_THINKING_LABEL, captureSessionCollaborationMembership, sessionMessageThinking, sessionMessageTimeline, sessionMessagePresentation, sessionTranscriptPresentation, type SessionCollaborationMembership, type SessionMessageSegment, type SessionPresentationSegment } from './message-timeline'
+import { replaceLastAssistantSegments } from './conversation-turns'
 import { imageProcessOutcome, sessionMessageRunning } from './tool-presentation'
 import './followup-disclosure.css'
 import { sessionDeliveryProse } from './delivery-prose'
@@ -53,18 +54,19 @@ import type { ArtifactNavigation } from '../sessions/session-presentation'
 import { sessionProgressTurnScope } from './turn-progress'
 
 // Only mount the receipt merge and line diffs while the popover is present.
-function TurnFileDetails({ files, message, processTools, sessionId, fileContext, turnRunning, readOnly, onViewArtifacts }:
-  Pick<MessageContentProps, 'message' | 'sessionId' | 'fileContext' | 'readOnly'> & {
+function TurnFileDetails({ files, fileChanges, processTools, sessionId, fileContext, turnRunning, readOnly, onViewArtifacts }:
+  Pick<MessageContentProps, 'sessionId' | 'fileContext' | 'readOnly'> & {
     files: ReturnType<typeof collectTurnFileChanges>['files']
+    fileChanges?: EngineFileChange[]
     onViewArtifacts?: () => void
     processTools: NonNullable<ChatMessage['tools']>
     turnRunning: boolean
   }): JSX.Element {
   const root = fileContext.workspaceRoot
   const changes = useMemo(() => mergeFileChanges(
-    message.fileChanges,
+    fileChanges,
     processTools.flatMap(tool => [tool.change, tool.changes, tool.commandJob?.sessionId === sessionId ? tool.commandJob.changes : undefined])
-  ).filter(change => !change.sessionId || change.sessionId === sessionId).map(change => change.sessionId ? change : { ...change, sessionId }), [message.fileChanges, processTools, sessionId])
+  ).filter(change => !change.sessionId || change.sessionId === sessionId).map(change => change.sessionId ? change : { ...change, sessionId }), [fileChanges, processTools, sessionId])
   const statsByPath = useMemo(() => {
     const grouped = new Map<string, EngineFileChange[]>()
     for (const change of changes) {
@@ -153,6 +155,7 @@ export interface MessageContentProps {
   revealTool?: { toolId: string; revision: number } | null
   reveal?: MessageReveal
   turnSegments?: SessionMessageSegment[]
+  turnFileChanges?: EngineFileChange[]
   processKey?: string
   todos?: EngineTodo[]
   /** Render the plan as a top-level card at the turn bottom instead of inside this process section. */
@@ -176,7 +179,7 @@ export interface MessageContentProps {
 /** Message presentation is shared; the owning conversation supplies its actions and approvals. */
 export const MessageContent = memo(function MessageContent({
   message: sourceMessage, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange, onOpenArtifacts,
-  revealTool = null, reveal, turnSegments, processKey, todos, planAtTurnBottom, defaultProcessOpen, onLoadProcess, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
+  revealTool = null, reveal, turnSegments, turnFileChanges: turnFileChangesProp, processKey, todos, planAtTurnBottom, defaultProcessOpen, onLoadProcess, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
   userActions, replyActions, replyMenuItems, usage, footer, children, resizeBlocks
 }: MessageContentProps): JSX.Element {
   const deferred = sourceMessage.deferredContent
@@ -231,9 +234,14 @@ export const MessageContent = memo(function MessageContent({
   const pluginButton = active && !readOnly && pluginMenuItems.length ? <button type="button" className="message__action" aria-label="消息插件操作" title="插件操作" aria-haspopup="menu" aria-expanded={Boolean(pluginMenu)} onClick={event => { const anchor = event.currentTarget, rect = anchor.getBoundingClientRect(); setPluginMenu({ x: rect.right, y: rect.bottom, anchor }) }}><Icon name="dots-horizontal" size={14} /></button> : null
   const assistantMenuButton = active && assistantMenuItems.length ? <button type="button" className="message__action" aria-label={hasBuiltInReplyMenu ? '更多回复操作' : '消息插件操作'} title={hasBuiltInReplyMenu ? '更多操作' : '插件操作'} aria-haspopup="menu" aria-expanded={Boolean(pluginMenu)} onClick={event => { const anchor = event.currentTarget, rect = anchor.getBoundingClientRect(); setPluginMenu({ x: rect.right, y: rect.bottom, anchor }) }}><Icon name="dots-horizontal" size={14} /></button> : null
   const activeMenuItems = message.role === 'assistant' ? assistantMenuItems : pluginMenuItems
-  const segments = useMemo(() => deferred && deferredState.key === deferredKey && deferredState.status === 'loaded'
-    ? sessionMessageTimeline(message)
-    : turnSegments ?? sessionMessageTimeline(message), [deferred, deferredKey, deferredState.status, message, turnSegments])
+  const segments = useMemo(() => {
+    if (deferred && deferredState.key === deferredKey && deferredState.status === 'loaded') {
+      return turnSegments
+        ? replaceLastAssistantSegments(turnSegments, message, fileContext)
+        : sessionMessageTimeline(message, fileContext)
+    }
+    return turnSegments ?? sessionMessageTimeline(message, fileContext)
+  }, [deferred, deferredKey, deferredState.status, fileContext, message, turnSegments])
   const processTools = useMemo(() => segments.flatMap(segment => segment.kind === 'tools' ? segment.tools : []), [segments])
   const collaborationMessages = useMemo(
     () => segments.flatMap(item => item.kind === 'followup' && (item.message.childSenderId || item.message.collaborationOrigin) ? [item.message] : []),
@@ -310,9 +318,10 @@ export const MessageContent = memo(function MessageContent({
   const inlineProcess = turnRunning && !showAllContent
   const showProcessToggle = hasProcess && !inlineProcess
   const [fileSummaryOpen, setFileSummaryOpen] = useState(false)
+  const effectiveFileChanges = turnFileChangesProp ?? message.fileChanges
   const turnFileChanges = useMemo(
-    () => collectTurnFileChanges({ fileChanges: message.fileChanges, tools: message.tools }),
-    [message.fileChanges, message.tools]
+    () => collectTurnFileChanges({ fileChanges: effectiveFileChanges, tools: processTools, sessionId }),
+    [effectiveFileChanges, processTools, sessionId]
   )
   const hasReplyContent = presentation.some(segment => segment.kind === 'answer' || segment.kind === 'content')
   const hasStandaloneActivity = presentation.some(segment => segment.kind === 'tool' || segment.kind === 'collaboration')
@@ -323,12 +332,39 @@ export const MessageContent = memo(function MessageContent({
   const imageOutcome = hasImageStep ? imageProcessOutcome(processTools, message.run?.assistantMessageId === message.id ? message.run.imageBatch : undefined) : undefined
   const processScope = `${getEngineSource()}:${sessionId}:${processKey ?? message.id}`
   const processPhase = turnRunning ? 'running' : 'settled'
+  const processSections = !showAllContent && hasRecords
+    ? sessionProcessSections(executionSegments, fileContext.sessionId, fileContext.receiptParentSessionId)
+    : []
+  const visibleProcessSections = processSections.filter(item =>
+    item.kind !== 'section' || item.toolCount > 0 || (thinkingOpen && item.thinkingCount > 0)
+  )
+  // A single settled tool stage already has its own disclosure row; skip the
+  // redundant outer “过程” bar and host file summary / jump buttons on it.
+  const singleSection = !showAllContent && !inlineProcess && showDirectProcessPanel && !inProcessPlan
+    && visibleProcessSections.length === 1
+    && visibleProcessSections[0].kind === 'section'
+    && visibleProcessSections[0].toolCount > 0
+    ? visibleProcessSections[0]
+    : undefined
   const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${hasImageStep ? 'image-process' : plan ? 'plan-process' : processPhase}`)
+  const [singleSectionManual, setSingleSectionOpen] = useCollapseMemory(singleSection ? `work-process-section:${processScope}:${singleSection.key}` : undefined)
+  const singleSectionOpen = singleSectionManual ?? false
   const [revealedProcess, setRevealedProcess] = useRevealOpen(followupTarget)
   const processOpen = inlineProcess || revealedProcess || (processMemory ?? defaultProcessOpen ?? false)
+  const effectiveProcessOpen = singleSection ? singleSectionOpen : processOpen
+  const handleSingleSectionOpenChange = (next: boolean): void => {
+    if (next && !singleSectionOpen && message.deferredReasoning?.messageIds.length) onLoadProcess?.()
+    setSingleSectionOpen(next)
+  }
   // A folded process is not visible output. Keep acknowledging active work
-  // instead of leaving only its disclosure bar and an empty reply.
-  const awaitingVisibleOutput = showProcessing && turnRunning && !message.error && !hasReplyContent && !hasStandaloneActivity && (!hasProcess || !processOpen)
+  // instead of leaving only its disclosure bar and an empty reply, except when
+  // an active image batch skeleton card already owns the visible wait state.
+  const hasActiveImageBatch = Boolean(
+    message.run?.sessionId === sessionId
+    && message.run?.assistantMessageId === message.id
+    && message.run.imageBatch?.frames.some(frame => frame.state === 'running' || frame.state === 'queued')
+  )
+  const awaitingVisibleOutput = showProcessing && turnRunning && !message.error && !hasReplyContent && !hasStandaloneActivity && !hasActiveImageBatch && (!hasProcess || !processOpen)
   const processId = `work-process-${useId().replace(/:/g, '')}`
   const article = useRef<HTMLElement>(null)
   const processBar = useRef<HTMLDivElement>(null)
@@ -357,24 +393,24 @@ export const MessageContent = memo(function MessageContent({
     // A phase change updates the memory setter; it is not a fresh reveal request.
     if (previous?.scope === processScope && previous.toolId === revealTool.toolId && previous.revision === revealTool.revision) return
     consumedReveal.current = { scope: processScope, toolId: revealTool.toolId, revision: revealTool.revision }
-    if (!inlineProcess) setProcessOpen(true)
-  }, [inlineProcess, processScope, revealTool, setProcessOpen])
+    if (!inlineProcess && !singleSection) setProcessOpen(true)
+  }, [inlineProcess, singleSection, processScope, revealTool, setProcessOpen])
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
     const timer = window.setTimeout(() => setCopied(false), 1800)
     return () => window.clearTimeout(timer)
   }, [copied])
-  const renderProcessItem = (item: ProcessItem, latestSection = false, latestItemKey?: string): ReactNode => item.kind === 'tools' ? (
+  const renderProcessItem = (item: ProcessItem, latestSection = false, latestItemKey?: string, itemActive = processOpen): ReactNode => item.kind === 'tools' ? (
     <InlineActivity key={item.key} tools={item.tools} fileContext={fileContext} onOpenFile={onOpenFile} onOpenChange={onOpenChange}
       revealTool={revealTool} expanded contained={!showAllContent} groupRepeated={false}
-      turnRunning={turnRunning} active={active && processOpen} readOnly={readOnly} />
+      turnRunning={turnRunning} active={active && itemActive} readOnly={readOnly} />
   ) : item.kind === 'tool' ? (
     <ToolActivity key={item.key} tool={item.tool} fileContext={fileContext} onOpenFile={onOpenFile} onOpenChange={onOpenChange}
-      revealRevision={revealTool?.toolId === item.tool.id ? revealTool.revision : undefined} turnRunning={turnRunning} active={active && processOpen} readOnly={readOnly} />
+      revealRevision={revealTool?.toolId === item.tool.id ? revealTool.revision : undefined} turnRunning={turnRunning} active={active && itemActive} readOnly={readOnly} />
   ) : item.kind === 'collaboration' ? (
     <CollaborationSummary key={item.key} tools={item.tools} fileContext={fileContext} revealTool={revealTool}
-      turnRunning={turnRunning} active={active && processOpen} readOnly={readOnly} />
+      turnRunning={turnRunning} active={active && itemActive} readOnly={readOnly} />
   ) : item.kind === 'thinking' ? (
     <MotionPresence key={item.key} className="work-message__thinking" show={thinkingOpen}>
       <ThinkingRow text={item.text} autoOpen={latestSection && latestItemKey === item.key} memoryKey={`work-thinking:${getEngineSource()}:${sessionId}:${processKey ?? message.id}:${item.key}`} />
@@ -383,33 +419,55 @@ export const MessageContent = memo(function MessageContent({
     item.message.childSenderId || item.message.collaborationOrigin ? <div className="work-message work-message--peer" key={item.message.id} data-message-id={item.message.id}>
       <PeerDeliveryMessage message={item.message} fileContext={fileContext} reveal={followupTarget?.messageId === item.message.id ? followupTarget : undefined} />
     </div> : <FollowupMessage key={item.message.id} message={item.message} sessionId={sessionId}
-      fileContext={fileContext} active={active && processOpen} readOnly={readOnly} />
+      fileContext={fileContext} active={active && itemActive} readOnly={readOnly} />
   ) : (
     <div key={item.key} className={showAllContent ? undefined : 'work-message__process-note'}>
       <SessionAssistantContent text={item.text} streaming={message.status === 'streaming'} fileContext={fileContext} renderImages={showAllContent} />
     </div>
   )
-  const renderProcess = (segment: Extract<SessionPresentationSegment, { kind: 'process' }>): ReactNode => {
-    const sections = sessionProcessSections(segment.segments, fileContext.sessionId, fileContext.receiptParentSessionId)
+  const latestItemKeyForSection = (section?: { segments: ProcessItem[] }): string | undefined => section?.segments.findLast(item => {
+    if (item.kind === 'thinking') return thinkingOpen && Boolean(item.text.trim())
+    return item.kind === 'tool' || item.kind === 'tools' || item.kind === 'collaboration'
+  })?.key
+  const renderProcess = (segment: Extract<SessionPresentationSegment, { kind: 'process' }>, precomputed?: ReturnType<typeof sessionProcessSections>): ReactNode => {
+    const sections = precomputed ?? sessionProcessSections(segment.segments, fileContext.sessionId, fileContext.receiptParentSessionId)
     // New prose ends the previous stage, even before the next tool arrives.
     // Hidden reasoning must not take over the visible stage's disclosure.
     const latest = sections.findLast(item => item.kind !== 'section' || item.toolCount > 0 || thinkingOpen && item.thinkingCount > 0)
     const latestSection = latest?.kind === 'section' ? latest : undefined
     const latestSectionKey = latestSection?.key
-    const latestItem = latestSection?.segments.findLast(item => {
-      if (item.kind === 'thinking') return thinkingOpen && Boolean(item.text.trim())
-      return item.kind === 'tool' || item.kind === 'tools' || item.kind === 'collaboration'
-    })
-    const latestItemKey = latestItem?.key
+    const latestItemKey = latestItemKeyForSection(latestSection)
     return sections.map(item => item.kind === 'section' ? (
       <ProcessSection key={item.key} section={item} memoryKey={`${processScope}:${item.key}`} running={turnRunning}
         isLatest={item === latestSection} stage={stage} thinking={thinking}
         workspacePath={fileContext.workspaceRoot}
-        showThinking={thinkingOpen} revealTool={revealTool}>
+        showThinking={thinkingOpen} revealTool={revealTool} quietRunning={hasActiveImageBatch}>
         {item.segments.map(child => renderProcessItem(child, item.key === latestSectionKey, latestItemKey))}
       </ProcessSection>
     ) : renderProcessItem(item, false, latestItemKey))
   }
+  const fileSummaryPopover = turnFileChanges.totalFiles > 0 ? (
+    <Popover label="本轮已修改文件" align="start" width={440} fitHeight flush
+      open={fileSummaryOpen} onOpenChange={setFileSummaryOpen}
+      className="work-message__file-summary" panelClassName="work-message__file-summary-card"
+      trigger={({ open }) => (
+        <button type="button" className="work-message__file-summary-trigger" aria-haspopup="dialog" aria-expanded={open}>
+          <span className="work-message__process-stat">已修改 {turnFileChanges.totalFiles} 个文件</span>
+        </button>
+      )}>
+      <TurnFileDetails files={turnFileChanges.files} fileChanges={effectiveFileChanges} processTools={processTools}
+        sessionId={sessionId} fileContext={fileContext} turnRunning={turnRunning} readOnly={readOnly}
+        onViewArtifacts={onOpenArtifacts ? () => {
+          setFileSummaryOpen(false)
+          const scope = sessionProgressTurnScope(sessionId, { id: message.id, messages: [message] })
+          const file = turnFileChanges.files.find(item => item.kind !== 'deleted')
+          onOpenArtifacts({ sessionId, path: (file ?? turnFileChanges.files[0]).path,
+            view: file ? 'current' : 'operation', turnScope: scope.kind === 'turn' ? scope : { kind: 'session' } })
+        } : undefined} />
+    </Popover>
+  ) : null
+  const showOuterProcessBar = !singleSection && (showProcessToggle || turnFileChanges.totalFiles > 0)
+  const singleSectionLatestItemKey = latestItemKeyForSection(singleSection)
   return (
     <article
       ref={article}
@@ -417,7 +475,7 @@ export const MessageContent = memo(function MessageContent({
       tabIndex={message.role === 'assistant' ? -1 : undefined}
       aria-label={peer ? '子代理转交主代理' : message.role === 'user' ? '用户消息' : 'AI 回复'}
       data-message-id={message.id}
-      data-process-expanded={hasProcess && processOpen ? 'true' : undefined}
+      data-process-expanded={hasProcess && effectiveProcessOpen ? 'true' : undefined}
       data-process-view={message.role === 'assistant' && !showAllContent ? 'focused' : undefined}
       onClickCapture={onFileLink}
       onContextMenuCapture={onFileContextMenu}
@@ -433,27 +491,8 @@ export const MessageContent = memo(function MessageContent({
         </SessionUserMessageBody>
       ) : (
         <>
-          {showProcessToggle || turnFileChanges.totalFiles > 0 ? <div ref={processBar} className="work-message__process-bar" data-expanded={showProcessToggle && processOpen ? 'true' : undefined}>
-            {turnFileChanges.totalFiles > 0 ? (
-              <Popover label="本轮已修改文件" align="start" width={440} fitHeight flush
-                open={fileSummaryOpen} onOpenChange={setFileSummaryOpen}
-                className="work-message__file-summary" panelClassName="work-message__file-summary-card"
-                trigger={({ open }) => (
-                  <button type="button" className="work-message__file-summary-trigger" aria-haspopup="dialog" aria-expanded={open}>
-                    <span className="work-message__process-stat">已修改 {turnFileChanges.totalFiles} 个文件</span>
-                  </button>
-                )}>
-                <TurnFileDetails files={turnFileChanges.files} message={message} processTools={processTools}
-                  sessionId={sessionId} fileContext={fileContext} turnRunning={turnRunning} readOnly={readOnly}
-                  onViewArtifacts={onOpenArtifacts ? () => {
-                    setFileSummaryOpen(false)
-                    const scope = sessionProgressTurnScope(sessionId, { id: message.id, messages: [message] })
-                    const file = turnFileChanges.files.find(item => item.kind !== 'deleted')
-                    onOpenArtifacts({ sessionId, path: (file ?? turnFileChanges.files[0]).path,
-                      view: file ? 'current' : 'operation', turnScope: scope.kind === 'turn' ? scope : { kind: 'session' } })
-                  } : undefined} />
-              </Popover>
-            ) : null}
+          {showOuterProcessBar ? <div ref={processBar} className="work-message__process-bar" data-expanded={showProcessToggle && processOpen ? 'true' : undefined}>
+            {fileSummaryPopover}
             {showProcessToggle ? <button
               type="button"
               className="work-message__process-toggle"
@@ -484,28 +523,55 @@ export const MessageContent = memo(function MessageContent({
             onFocusCapture={preserveCollaborationLayout} onKeyDownCapture={preserveCollaborationLayout}>
             {/* Search measures the range in this commit. A zero-height entrance
                 would clamp outer scrolling before a long message is visible. */}
-            {!showAllContent && hasProcess ? <MotionPresence className="work-message__process" show={processOpen}
-              style={revealedProcess ? { gridTemplateRows: '1fr', transition: 'none' } : undefined}>
-              <div className="work-process-stack">
-                {showDirectProcessPanel ? (
-                  <ProcessPanel running={turnRunning} memoryKey={`${processScope}:${processPhase}`}>
-                    {renderProcess({ kind: 'process', key: processScope, segments: executionSegments })}
-                  </ProcessPanel>
-                ) : showFallbackProcessPanel ? (
-                  <details className="work-plan__raw-records" open={Boolean(revealTool) || undefined}>
-                    <summary className="work-plan__raw-summary">
-                      <Icon name="chevron-right" size={12} className="work-plan__arrow" />
-                      <span>其他执行记录</span>
-                      {planToolStats.unassigned ? <small>{planToolStats.unassigned} 步</small> : null}
-                    </summary>
-                    <ProcessPanel running={turnRunning} memoryKey={`${processScope}:${processPhase}`}>
-                      {renderProcess({ kind: 'process', key: processScope, segments: executionSegments })}
-                    </ProcessPanel>
-                  </details>
-                ) : null}
-                {inProcessPlan ? <TodoProgress todos={inProcessPlan} running={turnRunning} scope={goalScope} /> : null}
-              </div>
-            </MotionPresence> : null}
+            {!showAllContent && hasProcess ? (
+              singleSection ? (
+                <div className="work-message__process work-message__process--standalone">
+                  <ProcessSection
+                    key={singleSection.key}
+                    section={singleSection}
+                    memoryKey={`${processScope}:${singleSection.key}`}
+                    running={turnRunning}
+                    isLatest={true}
+                    stage={stage}
+                    thinking={thinking}
+                    workspacePath={fileContext.workspaceRoot}
+                    showThinking={thinkingOpen}
+                    revealTool={revealTool}
+                    standalone
+                    open={singleSectionOpen}
+                    onOpenChange={handleSingleSectionOpenChange}
+                    fileSummary={fileSummaryPopover}
+                    outcome={imageOutcome}
+                    quietRunning={hasActiveImageBatch}
+                  >
+                    {singleSection.segments.map(child => renderProcessItem(child, true, singleSectionLatestItemKey, singleSectionOpen))}
+                  </ProcessSection>
+                </div>
+              ) : (
+                <MotionPresence className="work-message__process" show={processOpen}
+                  style={revealedProcess ? { gridTemplateRows: '1fr', transition: 'none' } : undefined}>
+                  <div className="work-process-stack">
+                    {showDirectProcessPanel ? (
+                      <ProcessPanel running={turnRunning} memoryKey={`${processScope}:${processPhase}`}>
+                        {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
+                      </ProcessPanel>
+                    ) : showFallbackProcessPanel ? (
+                      <details className="work-plan__raw-records" open={Boolean(revealTool) || undefined}>
+                        <summary className="work-plan__raw-summary">
+                          <Icon name="chevron-right" size={12} className="work-plan__arrow" />
+                          <span>其他执行记录</span>
+                          {planToolStats.unassigned ? <small>{planToolStats.unassigned} 步</small> : null}
+                        </summary>
+                        <ProcessPanel running={turnRunning} memoryKey={`${processScope}:${processPhase}`}>
+                          {renderProcess({ kind: 'process', key: processScope, segments: executionSegments }, processSections)}
+                        </ProcessPanel>
+                      </details>
+                    ) : null}
+                    {inProcessPlan ? <TodoProgress todos={inProcessPlan} running={turnRunning} scope={goalScope} /> : null}
+                  </div>
+                </MotionPresence>
+              )
+            ) : null}
             {!showAllContent && hasProcess && hasReplyContent ? <hr className="work-message__process-divider" /> : null}
             {active && onFileLink && deliveryCandidates.length > 0 ? <DeliveryOriginalFiles sessionId={sessionId} workspaceRoot={originalRoot} candidates={deliveryCandidates} /> : null}
             {presentation.filter(segment => showAllContent || segment.kind !== 'process').map(segment => segment.kind === 'tool' ? (

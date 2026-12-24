@@ -2072,6 +2072,33 @@
 .work-conversation__top-overlay > .session-connection-notice .session-connection-notice__row {
   min-height: 24px;
 }
+.work-conversation__switching {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 5px var(--space-3);
+  border: 1px solid var(--material-border);
+  border-radius: var(--radius-panel);
+  color: var(--fg-muted);
+  background: var(--material-bg);
+  backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  box-shadow: var(--shadow-control), var(--material-highlight);
+  font-size: 12px;
+  pointer-events: auto;
+}
+.work-conversation.is-switching::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  background: transparent;
+  pointer-events: auto;
+}
+.work-conversation.is-switching .work-conversation__body,
+.work-conversation.is-switching .work-conversation__footer {
+  pointer-events: none;
+}
 .work-conversation__footer > .work-history-notice {
   margin: 0 var(--work-content-inset) 12px;
   padding: 9px 14px;

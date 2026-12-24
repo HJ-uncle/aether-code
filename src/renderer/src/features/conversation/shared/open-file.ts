@@ -31,7 +31,7 @@ export async function openFileFromChat(rawPath: string, context?: ChatFileContex
   const reveal = match ? { line: Number(match[1]), column: match[2] ? Number(match[2]) : undefined, revision: Date.now() } : undefined
   const tryPreview = async (path: string, root: string, external = false): Promise<boolean> => {
     try {
-      await runHtmlFile({ path, root, autoPreview: true, sessionId: external ? undefined : sessionId })
+      await runHtmlFile({ path, root, sessionId: external ? undefined : sessionId })
       return true
     } catch (error) {
       console.warn('HTML 预览失败，改为打开源码', error)

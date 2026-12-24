@@ -363,6 +363,27 @@ function caretBoundaries(range: Range, box: HTMLElement): { left: string; hasRig
   return { left, hasRight }
 }
 
+export interface MentionSubmitOptions {
+  /** Single-shot inversion between queuing for the next turn and steering the active turn. */
+  invertDelivery?: boolean
+}
+
+export type ComposerEnterAction = 'submit' | 'submit-invert' | 'newline' | 'none'
+
+export function resolveComposerEnterAction(
+  event: { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey?: boolean; isComposing?: boolean },
+  sendKeyMode: 'enter' | 'mod-enter' = 'enter',
+  isMac = false
+): ComposerEnterAction {
+  if (event.key !== 'Enter' || event.isComposing || event.altKey) return 'none'
+  const modKey = isMac ? event.metaKey : event.ctrlKey
+  if (modKey && event.shiftKey) return 'submit-invert'
+  if (sendKeyMode === 'mod-enter') {
+    return modKey && !event.shiftKey ? 'submit' : 'newline'
+  }
+  return !event.shiftKey ? 'submit' : 'newline'
+}
+
 interface MentionInputProps {
   value: string
   mentions: Mention[]
@@ -382,7 +403,9 @@ interface MentionInputProps {
   attachmentRoot?: string | null
   attachmentSessionId?: string
   onChange: (text: string, mentions: Mention[]) => void
-  onSubmit: () => void
+  onSubmit: (options?: MentionSubmitOptions) => void
+  /** Send shortcut preference: Enter sends vs Ctrl/Cmd+Enter sends. */
+  sendKeyMode?: 'enter' | 'mod-enter'
   /** 粘贴到剪贴板里的文件（截图/复制的文件），交给附件体系处理 */
   onPasteFiles: (files: File[]) => void
   /** 粘贴的文本超过阈值时交给附件体系落成「粘贴的文本-xxx.txt」；返回 true 表示已接管 */
@@ -401,11 +424,13 @@ interface MentionInputProps {
   onMentionQuery?: (keyword: string | null) => void
   /** / 资源补全触发；与 @ 文件引用互相独立 */
   onSlashQuery?: (keyword: string | null) => void
+  /** Optional handler for ArrowUp / ArrowDown prompt history or queued-message recall at line boundaries. */
+  onArrowHistory?: (direction: 'up' | 'down', boundary: { atStart: boolean; atEnd: boolean; empty: boolean }) => boolean
 }
 
 export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
   function MentionInput(
-    { value, mentions, disabled, placeholder, ariaLabel, className, baseClassName, includeMentionClass = true, attachmentReferences = [], clipboardAttachmentReferences, attachmentRoot = null, attachmentSessionId, onChange, onSubmit, onPasteFiles, onPasteText, onPasteClipboard, onOpenMention, onMoveAttachmentToInline, onAttachmentChipDragChange, onMentionQuery, onSlashQuery },
+    { value, mentions, disabled, placeholder, ariaLabel, className, baseClassName, includeMentionClass = true, attachmentReferences = [], clipboardAttachmentReferences, attachmentRoot = null, attachmentSessionId, onChange, onSubmit, sendKeyMode = 'enter', onPasteFiles, onPasteText, onPasteClipboard, onOpenMention, onMoveAttachmentToInline, onAttachmentChipDragChange, onMentionQuery, onSlashQuery, onArrowHistory },
     ref
   ): JSX.Element {
     const boxRef = useRef<HTMLDivElement>(null)
@@ -1892,11 +1917,62 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
                 unwrapCaretPin('before')
               }
             }
+            if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && onArrowHistory && !completionRef.current && boxRef.current) {
+              const el = boxRef.current
+              const rawText = (el.textContent ?? '').replace(/\u200B/g, '')
+              const empty = rawText.length === 0 && mentionsRef.current.size === 0
+              let atStart = empty
+              let atEnd = empty
+              if (!empty) {
+                const selection = window.getSelection()
+                if (selection && selection.isCollapsed && selection.rangeCount > 0 && el.contains(selection.anchorNode)) {
+                  const caretRange = selection.getRangeAt(0)
+                  const before = document.createRange()
+                  before.selectNodeContents(el)
+                  before.setEnd(caretRange.startContainer, caretRange.startOffset)
+                  const after = document.createRange()
+                  after.selectNodeContents(el)
+                  after.setStart(caretRange.endContainer, caretRange.endOffset)
+                  const beforeText = before.toString().replace(/\u200B/g, '')
+                  const afterText = after.toString().replace(/\u200B/g, '')
+                  if (!beforeText.includes('\n')) {
+                    const caretRect = caretRange.getBoundingClientRect()
+                    const boxRect = el.getBoundingClientRect()
+                    const lineHeight = parseFloat(window.getComputedStyle(el).lineHeight || '20') || 20
+                    const paddingTop = parseFloat(window.getComputedStyle(el).paddingTop || '0') || 0
+                    atStart = beforeText.length === 0 || (caretRect.height > 0 ? caretRect.top <= boxRect.top + paddingTop + lineHeight * 0.75 : true)
+                  }
+                  if (!afterText.includes('\n')) {
+                    const caretRect = caretRange.getBoundingClientRect()
+                    const boxRect = el.getBoundingClientRect()
+                    const lineHeight = parseFloat(window.getComputedStyle(el).lineHeight || '20') || 20
+                    const paddingBottom = parseFloat(window.getComputedStyle(el).paddingBottom || '0') || 0
+                    atEnd = afterText.length === 0 || (caretRect.height > 0 ? caretRect.bottom >= boxRect.bottom - paddingBottom - lineHeight * 0.75 : true)
+                  }
+                }
+              }
+              if (onArrowHistory(event.key === 'ArrowUp' ? 'up' : 'down', { atStart, atEnd, empty })) {
+                event.preventDefault()
+                return
+              }
+            }
           }
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+          const enterAction = resolveComposerEnterAction(
+            {
+              key: event.key,
+              shiftKey: event.shiftKey,
+              ctrlKey: event.ctrlKey,
+              metaKey: event.metaKey,
+              altKey: event.altKey,
+              isComposing: event.nativeEvent.isComposing
+            },
+            sendKeyMode,
+            typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+          )
+          if (enterAction === 'submit' || enterAction === 'submit-invert') {
             if (caretPinRef.current) unwrapCaretPin('before')
             event.preventDefault()
-            onSubmit()
+            onSubmit(enterAction === 'submit-invert' ? { invertDelivery: true } : undefined)
             return
           }
           // 引用 chip 的整枚删除（见 chipAdjacentToCaret 的说明）。

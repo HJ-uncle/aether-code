@@ -52,7 +52,7 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, value)
   }
   const preview = new BrowserPreviewServer()
-  let chatPreview: { sessionId: string; access: Awaited<ReturnType<typeof sessionPreviewAccess>> } | undefined
+  let chatPreview: { sessionId: string; engineId: string; access: Awaited<ReturnType<typeof sessionPreviewAccess>> } | undefined
   const service = new BrowserService(() => window.isDestroyed() ? undefined : window, event => send(BROWSER_IPC.event, event),
     (context, url) => workspacePreviewUrl(context, url, preview))
   service.resetSurface()
@@ -157,24 +157,26 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
           let access
           if (options?.sessionId !== undefined) {
             const snapshot = engineHost.getSnapshot()
+            const engineId = browserEngineId(snapshot)
             if (typeof options.sessionId !== 'string' || !options.sessionId.trim() ||
                 options.owner.mode !== 'work' || options.owner.sessionId !== options.sessionId ||
-                options.owner.engineId !== browserEngineId(snapshot) || snapshot.phase !== 'ready') {
+                options.owner.engineId !== engineId || snapshot.phase !== 'ready') {
               throw new Error('当前会话的工作区已变化，请重新打开文件')
             }
             // Reuse only a live binding: validate rechecks engine, root and epoch.
             const previous = chatPreview
-            if (options.autoPreview && previous?.sessionId === options.sessionId) {
+            if (previous?.sessionId === options.sessionId && previous.engineId === engineId) {
               try {
                 await previous.access.validate()
                 access = previous.access
               } catch (error) {
                 if (chatPreview === previous) chatPreview = undefined
-                throw error
+                if (options.autoPreview) throw error
               }
-            } else {
+            }
+            if (!access) {
               access = await sessionPreviewAccess(options.sessionId, engineIdentityOf(snapshot))
-              if (options.autoPreview) chatPreview = { sessionId: options.sessionId, access }
+              chatPreview = { sessionId: options.sessionId, engineId, access }
             }
           }
           assertOwner()

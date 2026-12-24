@@ -540,6 +540,29 @@ try {
     env: { SystemRoot: process.env.SystemRoot, TEMP: tempParent, TMP: tempParent, PATH: toolchains.nodeDir }
   }))
 
+  // Release signing gate: verify all staged Windows native helpers carry approved Authenticode signatures
+  // and match bundle-manifest.json digests before sealing engine.tar.zst.
+  const requireSignedNativeHelpers = process.env.AETHER_REQUIRE_SIGNED_NATIVE_HELPERS === '1'
+  const signedNativeAssets = distFormat === 'bundle' && engineBundleManifest?.nativeAssets?.signed === true
+  if (requireSignedNativeHelpers && !signedNativeAssets) {
+    fail('正式发行要求引擎原生辅助程序均已完成代码签名（bundle-manifest.json nativeAssets.signed !== true）')
+  }
+  if (requireSignedNativeHelpers || (signedNativeAssets && process.env.AETHER_WIN_SIGNTOOL && process.env.AETHER_WIN_SIGN_THUMBPRINT && process.env.AETHER_WIN_SIGN_SUBJECT)) {
+    const { default: windowsRelease } = await import('./sign-windows-release.cjs')
+    const signOpts = windowsRelease.signingOptions()
+    if (engineBundleManifest.nativeAssets.publisher?.thumbprint !== signOpts.thumbprint ||
+        engineBundleManifest.nativeAssets.publisher?.subject !== signOpts.subject) {
+      fail('引擎原生辅助程序的签名证书信息与当前发行配置不一致')
+    }
+    for (const helper of windowsRelease.nativeEngineHelpers) {
+      const stagedHelper = join(stageDir, 'dist', ...helper.relExe.split('/'))
+      const expectedDigest = engineBundleManifest.nativeAssets.files?.[helper.relExe]?.sha256
+      if (!expectedDigest) fail(`bundle-manifest.json 缺少原生辅助程序摘要：${helper.relExe}`)
+      windowsRelease.runVerification('File', ['-Artifact', stagedHelper, '-ExpectedInstallerSha256', expectedDigest])
+    }
+    console.log(`[engine-runtime] Verified Authenticode signatures for ${windowsRelease.nativeEngineHelpers.length} Windows native helpers`)
+  }
+
   // Compress the verified engine tree into a single Zstd tar archive.
   const tar = join(process.env.SystemRoot, 'System32', 'tar.exe')
   const archiveOut = join(outDir, ARCHIVE_FILENAME)

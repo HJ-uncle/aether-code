@@ -83,6 +83,23 @@ function backgroundUtilityBundle() {
   }
 }
 
+/** Electron runs modern Chromium, so KaTeX only needs .woff2 fonts (saves ~1.5 MB of .woff/.ttf assets). */
+function katexWoff2OnlyPlugin() {
+  return {
+    name: 'aether-katex-woff2-only',
+    enforce: 'pre' as const,
+    transform(code: string, id: string) {
+      const normalized = id.replace(/\\/g, '/')
+      if (!normalized.includes('/node_modules/katex/dist/') || !normalized.endsWith('.css')) return null
+      const stripped = code.replace(
+        /,\s*url\([^)]*\.woff\)\s*format\(["']woff["']\)|,\s*url\([^)]*\.ttf\)\s*format\(["']truetype["']\)/g,
+        ''
+      )
+      return stripped === code ? null : { code: stripped, map: null }
+    }
+  }
+}
+
 export default defineConfig({
   main: {
     define: {
@@ -139,6 +156,7 @@ export default defineConfig({
             if (normalized.includes('/node_modules/monaco-editor/')) return 'vendor-monaco'
             if (normalized.includes('/node_modules/@xterm/')) return 'vendor-xterm'
             if (normalized.includes('/node_modules/highlight.js/')) return 'vendor-highlight'
+            if (normalized.includes('/node_modules/katex/')) return 'vendor-katex'
             if (normalized.includes('/node_modules/exceljs/') || normalized.includes('/node_modules/@xmldom/')) return 'vendor-excel'
             if (normalized.includes('/node_modules/pdfjs-dist/')) return 'vendor-pdf'
             if (
@@ -156,6 +174,6 @@ export default defineConfig({
         }
       }
     },
-    plugins: [react(), pptxPreviewPatch()]
+    plugins: [react(), pptxPreviewPatch(), katexWoff2OnlyPlugin()]
   }
 })

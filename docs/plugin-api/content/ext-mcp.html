@@ -159,6 +159,12 @@
       <td>全部</td>
       <td>按<strong>原始工具名</strong>屏蔽高危或无关工具（<strong>不要包含</strong> <code>mcp_&lt;服务ID&gt;_</code> 前缀）</td>
     </tr>
+    <tr>
+      <td><code>sandbox</code></td>
+      <td>object</td>
+      <td><code>stdio</code>（可选）</td>
+      <td>本地 <code>stdio</code> 子进程 OS 沙箱策略：支持 <code>fsMode</code>（<code>read-only</code> / <code>workspace-write</code> / <code>none</code>）、<code>networkMode</code>（<code>none</code> / <code>proxy-only</code> / <code>full</code>）、<code>envAllowlist</code>（显式透传宿主环境变量，始终过滤引擎令牌与注入变量）、<code>reuseWorkspaceCache</code>（复用工作区隔离缓存 <code>.ae/sandbox-cache</code>）与 <code>allowNetworkInSafeMode</code></td>
+    </tr>
   </tbody>
 </table>
 

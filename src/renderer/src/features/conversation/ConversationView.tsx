@@ -1,4 +1,4 @@
-import { type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
+import { type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, type ReactNode, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine/pending'
@@ -13,6 +13,7 @@ import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { openFileFromChat } from './shared/open-file'
+import { SelectionQuoteBar } from './shared/SelectionQuoteBar'
 import { isRemoteEngine } from '@renderer/core/engine/source'
 import { conversationFileLink } from './file-link-target'
 import { useFileLinkMenu } from './useFileLinkMenu'
@@ -31,9 +32,12 @@ import { sessionGroupedDisplayTurns, sessionConversationCatalog, selectedConvers
 import { useSessionConversationDate, formatSessionConversationTime, sessionConversationStartedAt } from './conversation-time'
 import { FinalDeliverables } from '../artifacts/FinalDeliverables'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
+import { streamMediaDeliverableKind } from '../artifacts/final-result-preview-format'
 import { OpenTurnDeliverables } from './shared/DeliveryReceipt'
 import { getMessageFinalResult, getPublishedImageFrames } from '@renderer/core/engine/final-result'
 import { ImageBatchProgress } from '../artifacts/ImageBatchProgress'
+import { AudioGenerationProgress, VideoBatchProgress } from '../artifacts/MediaBatchProgress'
+import { extractMediaToolProgress, selectPendingMediaItems } from '../artifacts/media-tool-progress'
 import { TurnUsage, type TurnUsageInfo } from './shared/ConversationUsage'
 import { summarizeTurnUsage } from './shared/turn-usage'
 import { TodoProgress } from './TodoProgress'
@@ -266,7 +270,8 @@ export function Conversation({
   onOpenFinalItem,
   selectionToggleRef,
   findOpenRef,
-  onSelectionModeChange
+  onSelectionModeChange,
+  switching = false
 }: {
   controller: SessionController
   active: boolean
@@ -283,6 +288,8 @@ export function Conversation({
   selectionToggleRef: MutableRefObject<(() => void) | null>
   findOpenRef?: MutableRefObject<(() => void) | null>
   onSelectionModeChange: (active: boolean) => void
+  /** Keep the last ready transcript visible while the requested session loads. */
+  switching?: boolean
 }): JSX.Element {
   const { engine, settings } = useApp()
   const task = controller.activeTask!
@@ -306,6 +313,7 @@ export function Conversation({
     return groups
   }, [controller.messages])
   const scrollRef = useRef<HTMLDivElement>(null)
+  const insertQuoteRef = useRef<((quotedMarkdown: string) => void) | null>(null)
   const turnWindowRef = useRef<ConversationTurnWindowHandle>(null)
   const readingAnchor = useRef<{ messageId?: string; turnId?: string; offset: number; scrollTop: number; navigation?: boolean; top?: boolean } | null>(null)
   const previousFirstMessageId = useRef<string | undefined>(controller.messages[0]?.id)
@@ -624,7 +632,7 @@ export function Conversation({
   useEffect(() => {
     // Reading old turns (or retaining this component in Code mode) is not
     // seeing the new result. Reuse the conversation's existing scroll state.
-    if (!task.completionUnread || task.status !== 'done' || !active || !following ||
+    if (!task.completionUnread || task.manualUnread || task.status !== 'done' || !active || !following ||
       awayFromBottom || !controller.historyReady || controller.historyError ||
       controller.displayHistoryLoading || controller.displayHistoryError ||
       task.activity && (controller.currentRun?.runId !== task.activity.runId || controller.currentRun.status !== 'succeeded')) return
@@ -640,7 +648,7 @@ export function Conversation({
       window.removeEventListener('focus', acknowledge)
       document.removeEventListener('visibilitychange', acknowledge)
     }
-  }, [task.id, task.completionUnread, task.status, task.activity, active, following, awayFromBottom,
+  }, [task.id, task.completionUnread, task.manualUnread, task.status, task.activity, active, following, awayFromBottom,
     controller.historyReady, controller.historyError, controller.displayHistoryLoading, controller.displayHistoryError,
     controller.currentRun?.runId, controller.currentRun?.status, controller.draftSource])
   const conversationDate = useSessionConversationDate(active)
@@ -1159,7 +1167,7 @@ export function Conversation({
     if (!(target instanceof Element) || !scrollRef.current?.contains(target)) return
     const control = target.closest('button, summary, [role="button"]')
     if (!control || control.matches(':disabled')) return
-    const opening = control.getAttribute('aria-expanded') === 'false' && control.matches('.work-inline-activity button, .work-tool-activity button, .work-tool-activity summary, .work-tool-activity [role="button"], .work-message__process-toggle, .logline, .message__collapse-toggle')
+    const opening = control.getAttribute('aria-expanded') === 'false' && control.matches('.work-inline-activity button, .work-tool-activity button, .work-tool-activity summary, .work-tool-activity [role="button"], .work-message__process-toggle, .work-process-section__toggle, .logline, .message__collapse-toggle')
     const paging = control.matches('.work-inline-activity__pages button, button.subagent-card__header:not([aria-expanded]), .subagent-history__more, .subagent-history__toolbar button, .subagent-history__error button')
     if (opening || paging) pauseReading()
   }
@@ -1242,6 +1250,12 @@ export function Conversation({
     const finalMessage = group.messages.findLast(message => message.role === 'assistant')
     const turnRunning = Boolean(finalMessage && sessionMessageRunning(finalMessage))
     const hasRecommendation = Boolean(!selectMode && latestRecommendationMessageId && finalMessage?.id === latestRecommendationMessageId)
+    const turnBatch = finalMessage?.run?.sessionId === task.id && finalMessage?.run?.assistantMessageId === finalMessage.id
+      ? finalMessage.run.imageBatch
+      : undefined
+    const previousImageAspect = turnBatch && turnBatch.frames.some(frame => frame.useLastImage)
+      ? findPreviousImageAspect(conversationGroups, group.id, task.id)
+      : undefined
     const turnRestartableMessageId = restartableMessageId && group.messages.some(message => message.id === restartableMessageId)
       ? restartableMessageId
       : undefined
@@ -1302,6 +1316,7 @@ export function Conversation({
         activitySelection={turnActivitySelection}
         followupReceipts={followupReceiptsByGroup?.get(group.id)}
         todos={turnTodos.get(group.id)}
+        previousImageAspect={previousImageAspect}
         forkParent={forkParent && forkDividerGroupId === group.id ? forkParent : null}
         loadDisplayTurn={controller.loadDisplayTurn}
       />
@@ -1309,7 +1324,8 @@ export function Conversation({
   }
   return (
     <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length}>
-    <section className="work-conversation" aria-label="协作对话" data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
+    <section className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label="协作对话"
+      aria-busy={switching || undefined} data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
       if (selectMode && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !getTopOverlayId()) {
         event.preventDefault()
         event.stopPropagation()
@@ -1347,6 +1363,7 @@ export function Conversation({
       ) : null}
       <div className="work-conversation__body">
         <div className="work-conversation__top-overlay">
+          {switching ? <div className="work-conversation__switching" role="status" aria-live="polite">正在打开会话…</div> : null}
           <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
             source={getEngineSource()} connection={controller.historyRecovery}
             active={controller.streaming || ['running', 'waiting'].includes(task.status)}
@@ -1437,6 +1454,11 @@ export function Conversation({
           {!taskModeEnabled && taskRunning && turnTodos.has('') ? <LegacyTodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
         </div>
       </div>
+      <SelectionQuoteBar
+        containerRef={scrollRef}
+        disabled={task.archived}
+        onQuote={(quoted) => insertQuoteRef.current?.(quoted)}
+      />
       </div>
       <div className="work-conversation__footer">
         <div className="work-conversation__floating">
@@ -1495,6 +1517,7 @@ export function Conversation({
               onNewWorkspace={onNewWorkspace}
               continuation={continuation}
               onContinue={continueTask}
+              insertQuoteRef={insertQuoteRef}
               statusTray={showStop =>
                 <SessionRunStatus
                   controller={controller}
@@ -1646,6 +1669,34 @@ const ConversationTurnPlaceholder = memo(function ConversationTurnPlaceholder({
   )
 })
 
+function latestImageAspectFromResult(result?: FinalResult): number | undefined {
+  if (!result) return undefined
+  for (let i = result.items.length - 1; i >= 0; i--) {
+    const item = result.items[i]
+    if (item.kind !== 'image' || !item.width || !item.height || item.width <= 0 || item.height <= 0) continue
+    const ratio = item.width / item.height
+    if (Number.isFinite(ratio)) return Math.min(2.5, Math.max(0.5, ratio))
+  }
+  return undefined
+}
+
+function findPreviousImageAspect(
+  groups: readonly SessionConversationGroup[],
+  currentGroupId: string,
+  taskId: string
+): number | undefined {
+  const idx = groups.findIndex(item => item.id === currentGroupId)
+  if (idx <= 0) return undefined
+  for (let i = idx - 1; i >= 0; i--) {
+    const assistant = groups[i].messages.findLast(message => message.role === 'assistant')
+    if (!assistant) continue
+    const result = getMessageFinalResult(assistant, taskId) ?? getPublishedImageFrames(assistant, taskId)
+    const ratio = latestImageAspectFromResult(result)
+    if (ratio) return ratio
+  }
+  return undefined
+}
+
 const ConversationTurnRow = memo(function ConversationTurnRow({
   reveal,
   group,
@@ -1691,6 +1742,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   activitySelection,
   followupReceipts,
   todos,
+  previousImageAspect,
   forkParent,
   loadDisplayTurn
 }: {
@@ -1738,6 +1790,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   activitySelection: ActivitySelection | null
   followupReceipts?: readonly RootFollowupDisplay[]
   todos?: EngineTodo[]
+  previousImageAspect?: number
   forkParent: NonNullable<ReturnType<typeof resolveForkParent>> | null
   loadDisplayTurn: SessionController['loadDisplayTurn']
 }): JSX.Element {
@@ -1751,6 +1804,24 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const finalResult = finalMessage ? getMessageFinalResult(finalMessage, taskId) : undefined
   const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, taskId))
   const imageBatch = finalMessage?.run?.sessionId === taskId && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
+  const referenceImageAspect = latestImageAspectFromResult(visibleResult) ?? (imageBatch?.frames.some(frame => frame.useLastImage) ? previousImageAspect : undefined)
+  const completedImageCount = visibleResult?.items.filter(item => item.kind === 'image').length ?? 0
+  const completedVideoCount = visibleResult?.items.filter(item => streamMediaDeliverableKind(item) === 'video').length ?? 0
+  const completedAudioCount = visibleResult?.items.filter(item => streamMediaDeliverableKind(item) === 'audio').length ?? 0
+  const hasStreamMedia = completedVideoCount > 0 || completedAudioCount > 0
+  const galleryHostsImageBatch = Boolean(imageBatch && completedImageCount > 0 && !hasStreamMedia)
+  const turnTools = entries.flatMap(entry => entry.message.role === 'assistant' ? entry.message.tools : [])
+  const { videos: videoToolItems, audios: audioToolItems } = extractMediaToolProgress(turnTools)
+  const pendingVideoItems = selectPendingMediaItems(videoToolItems, turnRunning)
+  const pendingAudioItems = selectPendingMediaItems(audioToolItems, turnRunning)
+  const galleryHostsVideoBatch = Boolean(
+    pendingVideoItems.length > 0 &&
+    completedVideoCount > 0 &&
+    completedAudioCount === 0 &&
+    completedImageCount === 0
+  )
+  const showStandaloneVideoProgress = pendingVideoItems.length > 0 && !galleryHostsVideoBatch
+  const videoReferenceAspect = videoToolItems.some(item => item.usesReferenceImage) ? (referenceImageAspect ?? previousImageAspect) : undefined
   const processUserMessageId = finalMessage?.run?.userMessageId ?? group.messages.find(message => message.role === 'user')?.id
   const loadProcess = useCallback(() => {
     if (processUserMessageId) void loadDisplayTurn(processUserMessageId, false, false, true)
@@ -1786,22 +1857,51 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
           </header>
         </MotionPresence>
         <OpenTurnDeliverables.Provider value={openTurnDeliverables}>
-        {entries.map(({ key, message, segments, processKey }) => {
+        {entries.map(({ key, message, segments, fileChanges, processKey }) => {
           const final = message === finalMessage
-          const recommendation = !selectMode && final && message.id === recommendationMessageId && nextStepSnapshot && onRetryRecommendation ? (
-            <NextStepRecommendations
-              snapshot={nextStepSnapshot}
-              disabled={recommendationDisabled}
-              onSend={onSendRecommendation}
-              onEdit={onEditRecommendation}
-              onRetry={onRetryRecommendation}
-            />
+          const deliverables = final && (imageBatch || visibleResult?.items.length || showStandaloneVideoProgress || pendingAudioItems.length > 0) ? (
+            <>
+              {visibleResult?.items.length ? (
+                <FinalDeliverables
+                  result={visibleResult}
+                  active={active}
+                  live={turnRunning}
+                  onOpenItem={onOpenFinalItem}
+                  imageBatch={galleryHostsImageBatch ? imageBatch : undefined}
+                  imageBatchStartedAt={galleryHostsImageBatch ? finalMessage?.run?.startedAt : undefined}
+                  imageBatchReferenceAspect={galleryHostsImageBatch ? referenceImageAspect : undefined}
+                  videoToolItems={galleryHostsVideoBatch ? videoToolItems : undefined}
+                  pendingVideoItems={galleryHostsVideoBatch ? pendingVideoItems : undefined}
+                  videoReferenceAspect={galleryHostsVideoBatch ? videoReferenceAspect : undefined}
+                />
+              ) : null}
+              {imageBatch && !galleryHostsImageBatch ? (
+                <ImageBatchProgress
+                  batch={imageBatch}
+                  referenceAspect={referenceImageAspect}
+                  startedAt={finalMessage?.run?.startedAt}
+                />
+              ) : null}
+              {showStandaloneVideoProgress ? (
+                <VideoBatchProgress
+                  items={completedVideoCount > 0 ? pendingVideoItems : videoToolItems}
+                  referenceAspect={videoReferenceAspect}
+                />
+              ) : null}
+              {pendingAudioItems.length > 0 ? (
+                <AudioGenerationProgress
+                  items={pendingAudioItems}
+                  totalCount={audioToolItems.length}
+                />
+              ) : null}
+            </>
           ) : undefined
           return (
             <SessionMessage
               key={key}
               message={message}
               turnSegments={segments}
+              turnFileChanges={fileChanges}
               processKey={processKey}
               todos={final ? todos : undefined}
               planAtTurnBottom={!taskModeEnabled}
@@ -1835,21 +1935,60 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               openArtifacts={openArtifacts}
               branchCandidates={final ? branchCandidates : undefined}
               onOpenBranch={openBranch}
-              recommendation={recommendation}
               onLoadProcess={message.deferredReasoning ? loadProcess : undefined}
               revealTool={activitySelection && (segments
                 ? segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.id === activitySelection.toolId))
                 : message.tools.some(tool => tool.id === activitySelection.toolId)) ? activitySelection : null}
-            />
+            >
+              {deliverables}
+            </SessionMessage>
           )
         })}
         </OpenTurnDeliverables.Provider>
         {followupReceipts?.map(item =>
           <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
-        {imageBatch && <ImageBatchProgress batch={imageBatch} />}
-        {visibleResult?.items.length ? <FinalDeliverables result={visibleResult} active={active} live={turnRunning} onOpenItem={onOpenFinalItem} /> : null}
+        {!finalMessage && visibleResult?.items.length ? (
+          <FinalDeliverables
+            result={visibleResult}
+            active={active}
+            live={turnRunning}
+            onOpenItem={onOpenFinalItem}
+            imageBatch={galleryHostsImageBatch ? imageBatch : undefined}
+            imageBatchReferenceAspect={galleryHostsImageBatch ? referenceImageAspect : undefined}
+            videoToolItems={galleryHostsVideoBatch ? videoToolItems : undefined}
+            pendingVideoItems={galleryHostsVideoBatch ? pendingVideoItems : undefined}
+            videoReferenceAspect={galleryHostsVideoBatch ? videoReferenceAspect : undefined}
+          />
+        ) : null}
+        {!finalMessage && imageBatch && !galleryHostsImageBatch ? (
+          <ImageBatchProgress
+            batch={imageBatch}
+            referenceAspect={referenceImageAspect}
+          />
+        ) : null}
+        {!finalMessage && showStandaloneVideoProgress ? (
+          <VideoBatchProgress
+            items={completedVideoCount > 0 ? pendingVideoItems : videoToolItems}
+            referenceAspect={videoReferenceAspect}
+          />
+        ) : null}
+        {!finalMessage && pendingAudioItems.length > 0 ? (
+          <AudioGenerationProgress
+            items={pendingAudioItems}
+            totalCount={audioToolItems.length}
+          />
+        ) : null}
         {turnRunning && todos && !taskModeEnabled ? <LegacyTodoProgress todos={todos} running={turnRunning} /> : null}
         {turnRunning && todos && taskModeEnabled && !finalMessage ? <TodoProgress todos={todos} running={turnRunning} /> : null}
+        {!selectMode && finalMessage && finalMessage.id === recommendationMessageId && nextStepSnapshot && onRetryRecommendation ? (
+          <NextStepRecommendations
+            snapshot={nextStepSnapshot}
+            disabled={recommendationDisabled}
+            onSend={onSendRecommendation}
+            onEdit={onEditRecommendation}
+            onRetry={onRetryRecommendation}
+          />
+        ) : null}
       </section>
       {forkParent ? (
         <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>
@@ -1877,6 +2016,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
 const SessionMessage = memo(function SessionMessage({
   message,
   turnSegments,
+  turnFileChanges,
   processKey,
   todos,
   deliveryResult,
@@ -1908,14 +2048,15 @@ const SessionMessage = memo(function SessionMessage({
   openArtifacts,
   branchCandidates,
   onOpenBranch,
-  recommendation,
   showProcessing,
   revealTool,
   planAtTurnBottom,
-  onLoadProcess
+  onLoadProcess,
+  children
 }: {
   message: ChatMessage
   turnSegments?: import('./message-timeline').SessionMessageSegment[]
+  turnFileChanges?: EngineFileChange[]
   processKey?: string
   todos?: EngineTodo[]
   deliveryResult?: FinalResult
@@ -1947,14 +2088,14 @@ const SessionMessage = memo(function SessionMessage({
   openArtifacts: (request: ArtifactNavigation) => void
   branchCandidates?: readonly SessionTask[]
   onOpenBranch: (id: string, reveal?: MessageRevealTarget) => void
-  recommendation?: JSX.Element
   showProcessing: boolean
   revealTool: ActivitySelection | null
   planAtTurnBottom?: boolean
   onLoadProcess?: () => void
+  children?: ReactNode
 }): JSX.Element {
   const branches = branchCandidates ? matchForkChildrenForMessage(branchCandidates, message) : []
-  const footer = branches.length ? <><ReplyBranchBadge branches={branches} onOpenTask={onOpenBranch} />{recommendation}</> : recommendation
+  const footer = branches.length ? <ReplyBranchBadge branches={branches} onOpenTask={onOpenBranch} /> : undefined
   const forkAnchor = useMemo(() => offerFork ? buildConversationForkAnchor(message) : null, [offerFork, message])
   const imageTurn = message.run?.requestConfig?.modelKind === 'image'
   const notice = imageTurn && message.run?.status === 'cancelled' ? '已停止生成图片。' : message.error ||
@@ -1986,6 +2127,7 @@ const SessionMessage = memo(function SessionMessage({
       reveal={reveal}
       revealTool={revealTool}
       turnSegments={turnSegments}
+      turnFileChanges={turnFileChanges}
       processKey={processKey}
       todos={todos}
       planAtTurnBottom={planAtTurnBottom}
@@ -2001,6 +2143,7 @@ const SessionMessage = memo(function SessionMessage({
         workspaceRoot={fileContext.workspaceRoot} attachments={message.attachments}
         readOnly={readOnly} canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
     >
+      {children}
       {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || '任务已停止'} context={message.run} compact retryInMenu
         editLabel={imageTurn ? '编辑原描述' : undefined}
         resolved={restart?.resolved} busy={restart?.busy} busyLabel={restart?.label}

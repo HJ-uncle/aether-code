@@ -1293,6 +1293,15 @@ test.describe.serial('Work 项目页', () => {
       return (api?.get('conversation-search-current')?.size ?? 0) + (api?.get('conversation-search-match')?.size ?? 0)
     })).toBe(0)
     expect(contentSearchRequests.length).toBe(countBeforeLocalFind)
+
+    // 从搜索结果跳入会话后返回项目页，应保留关键词与结果且不重复发搜索请求。
+    await page.locator('.work-sidebar .work-navigation__item').filter({ hasText: /^项目$/ }).click()
+    await expect(projects()).toBeVisible()
+    await expect(projects().getByRole('searchbox', { name: '搜索对话内容', exact: true })).toHaveValue('特殊验收关键词')
+    await expect(results).toBeVisible()
+    await expect(results).toContainText('命中 1 个会话')
+    await expect(results.locator('.work-content-search__mark')).toHaveText('特殊验收关键词')
+    expect(contentSearchRequests.length).toBe(countBeforeLocalFind)
     expect(forbidden).toEqual([])
   })
 })

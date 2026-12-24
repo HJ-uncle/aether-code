@@ -1,6 +1,6 @@
 /** Deferred history bodies are shared across virtualized rows, but remain bounded. */
 import { expect, test } from 'vitest'
-import { DeferredBodyCache } from '../engine/deferred-body-cache'
+import { clearDeferredMessageBodyCache, DeferredBodyCache, getCachedDeferredMessageContent, loadDeferredMessageContent } from '../engine/deferred-body-cache'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -50,4 +50,25 @@ test('a body larger than the byte budget is returned but not retained', async ()
   await expect(cache.load('large', async () => '12345')).resolves.toBe('12345')
   expect(cache.get('large')).toBeUndefined()
   expect(cache.stats().estimatedBytes).toBe(0)
+})
+
+
+test('exposes completed deferred message content to the conversation search snapshot', async () => {
+  clearDeferredMessageBodyCache()
+  const deferred = { sessionId: 'search-session', messageIds: ['user-1', 'assistant-1'], bytes: 32 }
+  await expect(loadDeferredMessageContent(
+    deferred,
+    77,
+    async (_sessionId, messageId) => messageId === 'user-1'
+      ? { role: 'user', content: 'prompt' }
+      : { role: 'assistant', content: 'answer containing KaTeX' },
+    value => typeof value === 'string' ? value : ''
+  )).resolves.toEqual({ content: 'prompt\n\nanswer containing KaTeX', thinking: '' })
+
+  expect(getCachedDeferredMessageContent(deferred, 77)).toEqual({
+    content: 'prompt\n\nanswer containing KaTeX',
+    thinking: '',
+    complete: true
+  })
+  clearDeferredMessageBodyCache()
 })

@@ -2,10 +2,18 @@ import { execFile, spawn } from 'node:child_process'
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import type { OpenWithApp, OpenWithAppId } from '../shared/ipc'
+import type { OpenWithApp, OpenWithAppId, OpenWithOptions } from '../shared/ipc'
 import { recoverHiddenVSCodeWindow } from './open-with-vscode-window'
 
-type LaunchKind = 'vscode' | 'sublime' | 'zed' | 'notepad-plus-plus' | 'jetbrains' | 'mac-app'
+type LaunchKind =
+  | 'vscode'
+  | 'sublime'
+  | 'zed'
+  | 'notepad-plus-plus'
+  | 'jetbrains'
+  | 'windows-terminal'
+  | 'powershell'
+  | 'mac-app'
 
 export interface OpenWithInstallation {
   app: OpenWithApp
@@ -31,6 +39,7 @@ export interface OpenWithEnvironment {
 interface DeveloperApplication {
   id: Exclude<OpenWithAppId, 'file-explorer'>
   label: string
+  category: 'editor' | 'terminal'
   kind: Exclude<LaunchKind, 'mac-app'>
   executables: string[]
   folders: string[]
@@ -38,26 +47,32 @@ interface DeveloperApplication {
   macBundles: string[]
   linuxCommands: string[]
   toolbox?: string[]
+  /** Extra absolute roots checked directly on Windows/macOS (e.g. System32, Utilities). */
+  systemPaths?: string[]
 }
 
 const developerApplications: DeveloperApplication[] = [
-  { id: 'vscode', label: 'VS Code', kind: 'vscode', executables: ['Code.exe'], folders: ['Microsoft VS Code'], registryName: /^(?:Microsoft )?Visual Studio Code(?!.*Insiders)/i, macBundles: ['Visual Studio Code.app'], linuxCommands: ['code'] },
-  { id: 'vscode-insiders', label: 'VS Code Insiders', kind: 'vscode', executables: ['Code - Insiders.exe'], folders: ['Microsoft VS Code Insiders'], registryName: /Visual Studio Code.*Insiders/i, macBundles: ['Visual Studio Code - Insiders.app'], linuxCommands: ['code-insiders'] },
-  { id: 'cursor', label: 'Cursor', kind: 'vscode', executables: ['Cursor.exe'], folders: ['cursor', 'Cursor'], registryName: /^Cursor(?:\s|$)/i, macBundles: ['Cursor.app'], linuxCommands: ['cursor'] },
-  { id: 'windsurf', label: 'Windsurf', kind: 'vscode', executables: ['Windsurf.exe'], folders: ['Windsurf'], registryName: /^Windsurf(?:\s|$)/i, macBundles: ['Windsurf.app'], linuxCommands: ['windsurf'] },
-  { id: 'trae', label: 'Trae', kind: 'vscode', executables: ['TRAE.exe', 'Trae CN.exe'], folders: ['Trae', 'TRAE', 'Trae CN'], registryName: /^TRAE(?:\s|$)/i, macBundles: ['Trae.app', 'TRAE.app', 'Trae CN.app'], linuxCommands: ['trae'] },
-  { id: 'vscodium', label: 'VSCodium', kind: 'vscode', executables: ['VSCodium.exe'], folders: ['VSCodium'], registryName: /^VSCodium(?:\s|$)/i, macBundles: ['VSCodium.app'], linuxCommands: ['codium'] },
-  { id: 'zed', label: 'Zed', kind: 'zed', executables: ['Zed.exe'], folders: ['Zed'], registryName: /^Zed(?:\s|$)/i, macBundles: ['Zed.app'], linuxCommands: ['zed', 'zeditor'] },
-  { id: 'sublime-text', label: 'Sublime Text', kind: 'sublime', executables: ['sublime_text.exe'], folders: ['Sublime Text', 'Sublime Text 3'], registryName: /^Sublime Text(?:\s|$)/i, macBundles: ['Sublime Text.app'], linuxCommands: ['subl', 'sublime_text'] },
-  { id: 'notepad-plus-plus', label: 'Notepad++', kind: 'notepad-plus-plus', executables: ['notepad++.exe'], folders: ['Notepad++'], registryName: /^Notepad\+\+(?:\s|$)/i, macBundles: [], linuxCommands: [] },
-  { id: 'intellij-idea', label: 'IntelliJ IDEA', kind: 'jetbrains', executables: ['idea64.exe', 'idea.exe'], folders: ['IntelliJ IDEA', 'IntelliJ IDEA Community Edition'], registryName: /^(?:JetBrains )?IntelliJ IDEA(?:\s|$)/i, macBundles: ['IntelliJ IDEA.app', 'IntelliJ IDEA CE.app'], linuxCommands: ['idea', 'idea.sh'], toolbox: ['IDEA-U', 'IDEA-C', 'intellij-idea-ultimate', 'intellij-idea-community-edition'] },
-  { id: 'webstorm', label: 'WebStorm', kind: 'jetbrains', executables: ['webstorm64.exe', 'webstorm.exe'], folders: ['WebStorm'], registryName: /^(?:JetBrains )?WebStorm(?:\s|$)/i, macBundles: ['WebStorm.app'], linuxCommands: ['webstorm', 'webstorm.sh'], toolbox: ['WebStorm', 'webstorm'] },
-  { id: 'pycharm', label: 'PyCharm', kind: 'jetbrains', executables: ['pycharm64.exe', 'pycharm.exe'], folders: ['PyCharm', 'PyCharm Community Edition'], registryName: /^(?:JetBrains )?PyCharm(?:\s|$)/i, macBundles: ['PyCharm.app', 'PyCharm CE.app'], linuxCommands: ['pycharm', 'pycharm.sh'], toolbox: ['PyCharm-P', 'PyCharm-C', 'pycharm-professional', 'pycharm-community'] },
-  { id: 'goland', label: 'GoLand', kind: 'jetbrains', executables: ['goland64.exe', 'goland.exe'], folders: ['GoLand'], registryName: /^(?:JetBrains )?GoLand(?:\s|$)/i, macBundles: ['GoLand.app'], linuxCommands: ['goland', 'goland.sh'], toolbox: ['Goland', 'GoLand', 'goland'] },
-  { id: 'rider', label: 'Rider', kind: 'jetbrains', executables: ['rider64.exe', 'rider.exe'], folders: ['JetBrains Rider', 'Rider'], registryName: /^(?:JetBrains )?Rider(?:\s|$)/i, macBundles: ['Rider.app'], linuxCommands: ['rider', 'rider.sh'], toolbox: ['Rider', 'rider'] },
-  { id: 'clion', label: 'CLion', kind: 'jetbrains', executables: ['clion64.exe', 'clion.exe'], folders: ['CLion'], registryName: /^(?:JetBrains )?CLion(?:\s|$)/i, macBundles: ['CLion.app'], linuxCommands: ['clion', 'clion.sh'], toolbox: ['CLion', 'clion'] },
-  { id: 'rustrover', label: 'RustRover', kind: 'jetbrains', executables: ['rustrover64.exe', 'rustrover.exe'], folders: ['RustRover'], registryName: /^(?:JetBrains )?RustRover(?:\s|$)/i, macBundles: ['RustRover.app'], linuxCommands: ['rustrover', 'rustrover.sh'], toolbox: ['RustRover', 'rustrover'] },
-  { id: 'android-studio', label: 'Android Studio', kind: 'jetbrains', executables: ['studio64.exe', 'studio.exe'], folders: ['Android Studio', 'Android/Android Studio'], registryName: /^Android Studio(?:\s|$)/i, macBundles: ['Android Studio.app'], linuxCommands: ['android-studio', 'studio', 'studio.sh'], toolbox: ['AndroidStudio', 'android-studio'] }
+  { id: 'vscode', label: 'VS Code', category: 'editor', kind: 'vscode', executables: ['Code.exe'], folders: ['Microsoft VS Code'], registryName: /^(?:Microsoft )?Visual Studio Code(?!.*Insiders)/i, macBundles: ['Visual Studio Code.app'], linuxCommands: ['code'] },
+  { id: 'vscode-insiders', label: 'VS Code Insiders', category: 'editor', kind: 'vscode', executables: ['Code - Insiders.exe'], folders: ['Microsoft VS Code Insiders'], registryName: /Visual Studio Code.*Insiders/i, macBundles: ['Visual Studio Code - Insiders.app'], linuxCommands: ['code-insiders'] },
+  { id: 'cursor', label: 'Cursor', category: 'editor', kind: 'vscode', executables: ['Cursor.exe'], folders: ['cursor', 'Cursor'], registryName: /^Cursor(?:\s|$)/i, macBundles: ['Cursor.app'], linuxCommands: ['cursor'] },
+  { id: 'windsurf', label: 'Windsurf', category: 'editor', kind: 'vscode', executables: ['Windsurf.exe'], folders: ['Windsurf'], registryName: /^Windsurf(?:\s|$)/i, macBundles: ['Windsurf.app'], linuxCommands: ['windsurf'] },
+  { id: 'trae', label: 'Trae', category: 'editor', kind: 'vscode', executables: ['TRAE.exe', 'Trae CN.exe'], folders: ['Trae', 'TRAE', 'Trae CN'], registryName: /^TRAE(?:\s|$)/i, macBundles: ['Trae.app', 'TRAE.app', 'Trae CN.app'], linuxCommands: ['trae'] },
+  { id: 'vscodium', label: 'VSCodium', category: 'editor', kind: 'vscode', executables: ['VSCodium.exe'], folders: ['VSCodium'], registryName: /^VSCodium(?:\s|$)/i, macBundles: ['VSCodium.app'], linuxCommands: ['codium'] },
+  { id: 'zed', label: 'Zed', category: 'editor', kind: 'zed', executables: ['Zed.exe'], folders: ['Zed'], registryName: /^Zed(?:\s|$)/i, macBundles: ['Zed.app'], linuxCommands: ['zed', 'zeditor'] },
+  { id: 'sublime-text', label: 'Sublime Text', category: 'editor', kind: 'sublime', executables: ['sublime_text.exe'], folders: ['Sublime Text', 'Sublime Text 3'], registryName: /^Sublime Text(?:\s|$)/i, macBundles: ['Sublime Text.app'], linuxCommands: ['subl', 'sublime_text'] },
+  { id: 'notepad-plus-plus', label: 'Notepad++', category: 'editor', kind: 'notepad-plus-plus', executables: ['notepad++.exe'], folders: ['Notepad++'], registryName: /^Notepad\+\+(?:\s|$)/i, macBundles: [], linuxCommands: [] },
+  { id: 'intellij-idea', label: 'IntelliJ IDEA', category: 'editor', kind: 'jetbrains', executables: ['idea64.exe', 'idea.exe'], folders: ['IntelliJ IDEA', 'IntelliJ IDEA Community Edition'], registryName: /^(?:JetBrains )?IntelliJ IDEA(?:\s|$)/i, macBundles: ['IntelliJ IDEA.app', 'IntelliJ IDEA CE.app'], linuxCommands: ['idea', 'idea.sh'], toolbox: ['IDEA-U', 'IDEA-C', 'intellij-idea-ultimate', 'intellij-idea-community-edition'] },
+  { id: 'webstorm', label: 'WebStorm', category: 'editor', kind: 'jetbrains', executables: ['webstorm64.exe', 'webstorm.exe'], folders: ['WebStorm'], registryName: /^(?:JetBrains )?WebStorm(?:\s|$)/i, macBundles: ['WebStorm.app'], linuxCommands: ['webstorm', 'webstorm.sh'], toolbox: ['WebStorm', 'webstorm'] },
+  { id: 'pycharm', label: 'PyCharm', category: 'editor', kind: 'jetbrains', executables: ['pycharm64.exe', 'pycharm.exe'], folders: ['PyCharm', 'PyCharm Community Edition'], registryName: /^(?:JetBrains )?PyCharm(?:\s|$)/i, macBundles: ['PyCharm.app', 'PyCharm CE.app'], linuxCommands: ['pycharm', 'pycharm.sh'], toolbox: ['PyCharm-P', 'PyCharm-C', 'pycharm-professional', 'pycharm-community'] },
+  { id: 'goland', label: 'GoLand', category: 'editor', kind: 'jetbrains', executables: ['goland64.exe', 'goland.exe'], folders: ['GoLand'], registryName: /^(?:JetBrains )?GoLand(?:\s|$)/i, macBundles: ['GoLand.app'], linuxCommands: ['goland', 'goland.sh'], toolbox: ['Goland', 'GoLand', 'goland'] },
+  { id: 'rider', label: 'Rider', category: 'editor', kind: 'jetbrains', executables: ['rider64.exe', 'rider.exe'], folders: ['JetBrains Rider', 'Rider'], registryName: /^(?:JetBrains )?Rider(?:\s|$)/i, macBundles: ['Rider.app'], linuxCommands: ['rider', 'rider.sh'], toolbox: ['Rider', 'rider'] },
+  { id: 'clion', label: 'CLion', category: 'editor', kind: 'jetbrains', executables: ['clion64.exe', 'clion.exe'], folders: ['CLion'], registryName: /^(?:JetBrains )?CLion(?:\s|$)/i, macBundles: ['CLion.app'], linuxCommands: ['clion', 'clion.sh'], toolbox: ['CLion', 'clion'] },
+  { id: 'rustrover', label: 'RustRover', category: 'editor', kind: 'jetbrains', executables: ['rustrover64.exe', 'rustrover.exe'], folders: ['RustRover'], registryName: /^(?:JetBrains )?RustRover(?:\s|$)/i, macBundles: ['RustRover.app'], linuxCommands: ['rustrover', 'rustrover.sh'], toolbox: ['RustRover', 'rustrover'] },
+  { id: 'android-studio', label: 'Android Studio', category: 'editor', kind: 'jetbrains', executables: ['studio64.exe', 'studio.exe'], folders: ['Android Studio', 'Android/Android Studio'], registryName: /^Android Studio(?:\s|$)/i, macBundles: ['Android Studio.app'], linuxCommands: ['android-studio', 'studio', 'studio.sh'], toolbox: ['AndroidStudio', 'android-studio'] },
+  { id: 'windows-terminal', label: 'Windows Terminal', category: 'terminal', kind: 'windows-terminal', executables: ['wt.exe'], folders: ['Microsoft\\WindowsApps'], registryName: /^Windows Terminal(?:\s|$)/i, macBundles: [], linuxCommands: [] },
+  { id: 'powershell', label: 'PowerShell', category: 'terminal', kind: 'powershell', executables: ['pwsh.exe', 'powershell.exe'], folders: ['PowerShell\\7', 'PowerShell\\7-preview'], registryName: /^PowerShell(?:\s|$)/i, macBundles: [], linuxCommands: [], systemPaths: ['%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'] },
+  { id: 'macos-terminal', label: '终端', category: 'terminal', kind: 'powershell', executables: [], folders: [], registryName: /^$/i, macBundles: ['Terminal.app'], linuxCommands: [], systemPaths: ['/System/Applications/Utilities/Terminal.app'] },
+  { id: 'iterm2', label: 'iTerm2', category: 'terminal', kind: 'powershell', executables: [], folders: [], registryName: /^$/i, macBundles: ['iTerm.app'], linuxCommands: [] }
 ]
 
 // A fixed script reads registration data, never executable command lines. UTF-8
@@ -140,9 +155,14 @@ export async function detectOpenWithApplications(context = nativeEnvironment): P
     for (const candidate of new Set(candidates)) if (await context.isFile(candidate)) return candidate
     return undefined
   }
-  const explorer: OpenWithInstallation = { app: { id: 'file-explorer', label: '项目目录', available: true } }
+  const explorer: OpenWithInstallation = { app: { id: 'file-explorer', label: '项目目录', available: true, category: 'directory' } }
   const install = (app: DeveloperApplication, executable: string, applicationPath?: string): OpenWithInstallation => ({
-    app: { id: app.id, label: app.id === 'trae' && /(?:^|[\\/])trae cn\.(?:exe|app)$/i.test(applicationPath ?? executable) ? 'Trae CN' : app.label, available: true },
+    app: {
+      id: app.id,
+      label: app.id === 'trae' && /(?:^|[\\/])trae cn\.(?:exe|app)$/i.test(applicationPath ?? executable) ? 'Trae CN' : app.label,
+      available: true,
+      category: app.category
+    },
     command: { executable, kind: applicationPath ? 'mac-app' : app.kind, ...(applicationPath ? { applicationPath } : {}) }
   })
 
@@ -174,6 +194,10 @@ export async function detectOpenWithApplications(context = nativeEnvironment): P
       }
       for (const root of roots) for (const folder of app.folders) at(paths.join(root, folder))
       for (const directory of dirs) { at(directory); for (const file of app.executables) candidates.push(paths.join(directory, '..', file)) }
+      for (const systemPath of app.systemPaths ?? []) {
+        const resolved = absolute(systemPath)
+        if (resolved) candidates.push(resolved)
+      }
       if (app.kind === 'jetbrains') {
         for (const [root, children] of directories) for (const child of children) {
           if (app.folders.some(folder => child.toLowerCase() === folder.toLowerCase() || child.toLowerCase().startsWith(folder.toLowerCase() + ' '))) at(paths.join(root, child))
@@ -196,8 +220,13 @@ export async function detectOpenWithApplications(context = nativeEnvironment): P
 
   const found = await Promise.all(developerApplications.map(async app => {
     if (context.platform === 'darwin') {
-      for (const base of ['/Applications', paths.join(context.home, 'Applications')]) for (const bundle of app.macBundles) {
-        const applicationPath = paths.join(base, bundle)
+      const macCandidates = [
+        ...(app.systemPaths ?? []),
+        ...['/Applications', paths.join(context.home, 'Applications')].flatMap((base) =>
+          app.macBundles.map((bundle) => paths.join(base, bundle))
+        )
+      ]
+      for (const applicationPath of macCandidates) {
         if (await context.isFile(paths.join(applicationPath, 'Contents', 'Info.plist')) && await context.isFile('/usr/bin/open')) {
           return install(app, '/usr/bin/open', applicationPath)
         }
@@ -209,12 +238,39 @@ export async function detectOpenWithApplications(context = nativeEnvironment): P
   return [...found.filter((item): item is OpenWithInstallation => Boolean(item)), explorer]
 }
 
-export function openWithLaunchArguments(kind: LaunchKind, target: string, applicationPath?: string, targetKind: 'directory' | 'file' = 'directory'): string[] {
+function formatTargetWithLine(target: string, options?: OpenWithOptions): string {
+  const line = options?.line && Number.isInteger(options.line) && options.line > 0 ? options.line : undefined
+  if (!line) return target
+  const column = options?.column && Number.isInteger(options.column) && options.column > 0 ? options.column : undefined
+  return column ? `${target}:${line}:${column}` : `${target}:${line}`
+}
+
+export function openWithLaunchArguments(
+  kind: LaunchKind,
+  target: string,
+  applicationPath?: string,
+  targetKind: 'directory' | 'file' = 'directory',
+  options?: OpenWithOptions
+): string[] {
+  const line = targetKind === 'file' && options?.line && Number.isInteger(options.line) && options.line > 0 ? options.line : undefined
+  const column = line && options?.column && Number.isInteger(options.column) && options.column > 0 ? options.column : undefined
+  const directory = targetKind === 'directory' ? target : path.dirname(target)
   switch (kind) {
-    case 'vscode': case 'sublime': return ['--new-window', target]
-    case 'zed': return ['--new', target]
-    case 'notepad-plus-plus': return targetKind === 'directory' ? ['-openFoldersAsWorkspace', target] : [target]
-    case 'jetbrains': return [target]
+    case 'vscode':
+      return line ? ['--new-window', '--goto', formatTargetWithLine(target, { line, column })] : ['--new-window', target]
+    case 'sublime':
+      return ['--new-window', line ? formatTargetWithLine(target, { line, column }) : target]
+    case 'zed':
+      return ['--new', line ? formatTargetWithLine(target, { line, column }) : target]
+    case 'notepad-plus-plus':
+      if (targetKind === 'directory') return ['-openFoldersAsWorkspace', target]
+      return line ? [`-n${line}`, ...(column ? [`-c${column}`] : []), target] : [target]
+    case 'jetbrains':
+      return line ? ['--line', String(line), ...(column ? ['--column', String(column)] : []), target] : [target]
+    case 'windows-terminal':
+      return ['-d', directory]
+    case 'powershell':
+      return ['-NoExit']
     case 'mac-app': {
       if (!applicationPath) throw new Error('应用路径不可用')
       return ['-a', applicationPath, target]
@@ -222,16 +278,29 @@ export function openWithLaunchArguments(kind: LaunchKind, target: string, applic
   }
 }
 
-export function launchOpenWithApplication(installation: OpenWithInstallation, target: string, targetKind: 'directory' | 'file' = 'directory'): Promise<void> {
+export function launchOpenWithApplication(
+  installation: OpenWithInstallation,
+  target: string,
+  targetKind: 'directory' | 'file' = 'directory',
+  options?: OpenWithOptions
+): Promise<void> {
   const command = installation.command
   if (!command) return Promise.reject(new Error('此打开方式不可用'))
+  const terminalTarget = installation.app.category === 'terminal'
+    ? (targetKind === 'directory' ? target : path.dirname(target))
+    : target
+  const effectiveKind: 'directory' | 'file' = installation.app.category === 'terminal' ? 'directory' : targetKind
   const launched = new Promise<void>((resolve, reject) => {
     // This is an explicit request to show an editor. SW_HIDE also suppresses
     // Electron GUI windows on Windows, even when the editor starts normally.
-    const child = spawn(command.executable, openWithLaunchArguments(command.kind, target, command.applicationPath, targetKind), {
-      cwd: targetKind === 'directory' ? target : path.dirname(target), detached: true, stdio: ['ignore', 'ignore', 'pipe'], shell: false, windowsHide: false,
-      env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_INSPECT_RESUME_ON_START'].includes(name.toUpperCase())))
-    })
+    const child = spawn(
+      command.executable,
+      openWithLaunchArguments(command.kind, terminalTarget, command.applicationPath, effectiveKind, options),
+      {
+        cwd: effectiveKind === 'directory' ? terminalTarget : path.dirname(terminalTarget), detached: true, stdio: ['ignore', 'ignore', 'pipe'], shell: false, windowsHide: false,
+        env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_INSPECT_RESUME_ON_START'].includes(name.toUpperCase())))
+      }
+    )
     let settled = false, stderr = '', timer: ReturnType<typeof setTimeout> | undefined
     const finish = (error?: Error): void => {
       if (settled) return

@@ -155,15 +155,15 @@ const server = createServer((request, response) => { void (async () => {
 
 const work = (): Locator => page.locator('.work-view')
 const conversation = (): Locator => work().getByRole('region', { name: '协作对话', exact: true })
-const message = (): Locator => conversation().locator('.work-message--assistant[data-process-view="focused"]').filter({ has: page.locator('.work-message__process-toggle, .work-message__process-viewport') })
+const message = (): Locator => conversation().locator('.work-message--assistant[data-process-view="focused"]').filter({ has: page.locator('.work-message__process-toggle, .work-message__process-viewport, .work-process-section__bar') })
 const toggle = (): Locator => message().locator('.work-message__process-toggle')
 const viewport = (): Locator => message().getByRole('region', { name: '执行过程', exact: true })
 const receipt = (id: string, index: number): Locator => message().locator(`[data-work-tool-id="${toolId(id, index)}"]`)
-const toolSections = (): Locator => viewport().locator('.work-process-section:not([data-tool-count="0"])')
-const sectionWithCount = (count: number): Locator => viewport().locator(`.work-process-section[data-tool-count="${count}"]`)
+const toolSections = (): Locator => message().locator('.work-process-section:not([data-tool-count="0"])')
+const sectionWithCount = (count: number): Locator => message().locator(`.work-process-section[data-tool-count="${count}"]`)
 
 async function setSectionOpen(section: Locator, open: boolean): Promise<void> {
-  const button = section.locator(':scope > .work-process-section__toggle')
+  const button = section.locator('.work-process-section__toggle').first()
   if (await button.getAttribute('aria-expanded') !== String(open)) await button.click()
   await expect(button).toHaveAttribute('aria-expanded', String(open))
   if (open) await expect(section.locator('.work-process-section__viewport')).toBeVisible()
@@ -214,12 +214,12 @@ async function waitForProcessLayout(): Promise<void> {
     let previous = '', stable = 0
     const deadline = performance.now() + 5000
     const sample = (): void => {
-      const viewport = element.querySelector('.work-message__process-viewport')!
-      const content = element.querySelector('.work-message__process-content')!
+      const viewport = element.querySelector('.work-message__process-viewport') ?? element.querySelector('.work-process-section__viewport')
+      const content = viewport?.querySelector('.work-message__process-content') ?? null
       const process = element.querySelector('.work-message__process')!
       const rect = process.getBoundingClientRect()
-      const geometry = JSON.stringify([rect.x, rect.y, rect.width, rect.height, viewport.clientHeight,
-        viewport.scrollHeight, viewport.scrollTop, content.getBoundingClientRect().height])
+      const geometry = JSON.stringify([rect.x, rect.y, rect.width, rect.height, viewport?.clientHeight ?? 0,
+        viewport?.scrollHeight ?? 0, viewport?.scrollTop ?? 0, content?.getBoundingClientRect().height ?? 0])
       const moving = element.getAnimations({ subtree: true }).some(animation =>
         (animation.pending || animation.playState === 'running') && Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity))
       stable = !moving && geometry === previous ? stable + 1 : 0
@@ -512,23 +512,36 @@ test.describe.serial('Work 展开过程阅读', () => {
     }
   })
 
-  test('首尾图标打开折叠组，分页与组内阅读位置可用键盘恢复', async () => {
+  test('单段过程直接显示工具调用栏，首尾图标分页与阅读位置可用键盘恢复', async ({}, info) => {
     await selectTask(paged)
-    await toggle().click(); await expectProcessHeaderLayout(true)
+    await expect(message().locator('.work-message__process-toggle')).toHaveCount(0)
+    await expect(message().locator('.work-message__process-bar')).toHaveCount(0)
     const section = sectionWithCount(105), reader = section.locator('.work-process-section__viewport')
-    await expect(section.locator('.work-process-section__toggle')).toHaveAttribute('aria-expanded', 'false')
+    const bar = section.locator('.work-process-section__bar')
+    const stageToggle = section.locator('.work-process-section__toggle')
+    await expect(bar).toBeVisible()
+    await expect(stageToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(stageToggle).toContainText('工具调用 105')
+    await expect(bar.locator('.work-message__process-navigation')).toHaveCount(0)
+    const collapsedPath = info.outputPath('work-process-standalone-collapsed.png')
+    await page.screenshot({ path: collapsedPath, animations: 'disabled' })
+    await info.attach('单段收起', { path: collapsedPath, contentType: 'image/png' })
     await setSectionOpen(section, true)
+    await expect(bar).toHaveAttribute('data-expanded', 'true')
     await expect(reader).toBeVisible()
     const pages = section.getByRole('navigation', { name: '活动分页', exact: true })
     await expect(pages).toContainText('101–105 / 105')
-    const first = message().getByRole('button', { name: '查看最早步骤', exact: true })
-    const latest = message().getByRole('button', { name: '查看最新步骤', exact: true })
+    const first = bar.getByRole('button', { name: '查看最早步骤', exact: true })
+    const latest = bar.getByRole('button', { name: '查看最新步骤', exact: true })
     for (const [button, label] of [[first, '查看最早步骤'], [latest, '查看最新步骤']] as const) {
       await expect(button).toBeVisible(); await expect(button).toHaveText('')
       await expect(button).toHaveAttribute('title', label); await expect(button.locator('svg')).toHaveCount(1)
     }
+    const expandedPath = info.outputPath('work-process-standalone-expanded.png')
+    await page.screenshot({ path: expandedPath, animations: 'disabled' })
+    await info.attach('单段展开', { path: expandedPath, contentType: 'image/png' })
     await first.focus(); await page.keyboard.press('Enter')
-    await expect(section.locator('.work-process-section__toggle')).toHaveAttribute('aria-expanded', 'true')
+    await expect(stageToggle).toHaveAttribute('aria-expanded', 'true')
     await expect(pages).toContainText('1–100 / 105')
     await waitForProcessLayout(); await expectContainedReceipt(receipt(paged, 0))
     await expectScrollEdges('bottom', reader)
@@ -537,8 +550,9 @@ test.describe.serial('Work 展开过程阅读', () => {
     await expectScrollEdges('both', reader)
     await waitForProcessLayout()
     const top = await reader.evaluate(element => element.scrollTop)
-    await toggle().click(); await expectProcessHeaderLayout(false)
-    await toggle().click(); await expectProcessHeaderLayout(true)
+    await setSectionOpen(section, false)
+    await expect(bar.locator('.work-message__process-navigation')).toHaveCount(0)
+    await setSectionOpen(section, true)
     await expect(pages).toContainText('1–100 / 105')
     await expect.poll(() => reader.evaluate((element, saved) => Math.abs(element.scrollTop - saved), top)).toBeLessThanOrEqual(1)
     await latest.click(); await expect(pages).toContainText('101–105 / 105')
@@ -553,15 +567,15 @@ test.describe.serial('Work 展开过程阅读', () => {
     await longReceipt.click(); await expect(longReceipt).toHaveAttribute('aria-expanded', 'false')
     await waitForProcessLayout()
     await setSectionOpen(section, false)
+    await setSectionOpen(section, true)
     await latest.click()
-    await expect(section.locator('.work-process-section__toggle')).toHaveAttribute('aria-expanded', 'true')
     await expect(pages).toContainText('101–105 / 105')
     await waitForProcessLayout(); await expectContainedReceipt(receipt(paged, 104))
     await first.focus(); await page.keyboard.press('Enter')
     await expect(pages).toContainText('1–100 / 105')
     await expect.poll(() => reader.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(1)
     await waitForProcessLayout(); await expectContainedReceipt(receipt(paged, 0))
-    await toggle().click(); await expectProcessHeaderLayout(false)
+    await setSectionOpen(section, false)
   })
 
   test('上滚或输入草稿显示输入栏进度，回到底部且清空草稿后收起', async () => {
@@ -930,8 +944,8 @@ test.describe.serial('Work 展开过程阅读', () => {
 
   test('展开长工具详情时标题吸顶可关闭，内层滚到边界后继续滚带动外层阶段框', async () => {
     await selectTask(paged)
-    if (await toggle().getAttribute('aria-expanded') !== 'true') await toggle().click()
-    await expectProcessHeaderLayout(true)
+    const section = sectionWithCount(105)
+    await setSectionOpen(section, true)
     await message().getByRole('button', { name: '查看最新步骤', exact: true }).click()
     await waitForProcessLayout()
     const stage = toolSections().last()

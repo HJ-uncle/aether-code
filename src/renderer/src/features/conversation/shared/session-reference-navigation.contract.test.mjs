@@ -103,3 +103,22 @@ test('artifact links cannot impersonate another message session', async () => {
   await assert.rejects(fixture.api.openArtifactFromChat({ kind: 'artifact', sessionId: 'other', path: 'report.md' }, { sessionId: 'task-a' }), /不属于/)
   assert.deepEqual(fixture.opened, [])
 })
+
+test('clicking a chat HTML link reloads any existing preview tab instead of reusing stale content', async () => {
+  const runs = []
+  const api = load('./open-file.ts', {
+    '../../editor/run-html': { runHtmlFile: async target => { runs.push(target) } },
+    '@renderer/core/engine/client': { getSnapshot: async () => ({ mode: 'embedded' }) },
+    '@renderer/core/engine/source': { getEngineSource: () => 1, getEngineStorageKey: () => 'account-a', assertEngineSource: () => {}, isRemoteEngine: () => false, isEngineReady: () => true },
+    '@renderer/core/workspace/fs-client': {
+      resolveSessionFilePath: async () => ({ path: '/work/handbook.html', root: '/work', target: { sessionId: 'task-a' } }),
+      paths: { contains: () => true, dirname: p => p.replace(/\/[^/]+$/, '') },
+      workspaceRecoveryCandidates: () => [],
+      readLocalRecoveryFile: async () => { throw new Error('unexpected') }
+    },
+    '../../workspace/resource-store': { openSessionFileResource: () => { throw new Error('expected HTML preview') }, openExternalSessionPathResource: () => { throw new Error('unexpected') } },
+    '../../sessions/state': { getSessionState: () => ({ activeTaskId: 'task-a', homeSessionId: null, tasks: [{ id: 'task-a', workspacePath: '/work' }] }) }
+  })
+  await api.openArtifactFromChat({ kind: 'artifact', sessionId: 'task-a', path: 'handbook.html' }, { sessionId: 'task-a', workspaceRoot: '/work' })
+  assert.deepEqual(runs, [{ path: '/work/handbook.html', root: '/work', sessionId: 'task-a' }])
+})

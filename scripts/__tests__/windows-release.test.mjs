@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import windowsRelease from '../sign-windows-release.cjs'
 
-const { artifactPaths, makeManifest, releaseDirectory, sha256, signingOptions, signingRole } = windowsRelease
+const {
+  artifactPaths,
+  makeManifest,
+  nativeEngineHelpers,
+  releaseDirectory,
+  sha256,
+  signingOptions,
+  signingRole,
+  stageAndSignEngineNativeHelpers,
+  verifySignedNativeBundleManifest
+} = windowsRelease
 const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)))
 const env = {
   AETHER_WIN_SIGNTOOL: join(root, 'approved-sdk', 'signtool.exe'),
@@ -244,5 +254,141 @@ if (($fixtureState.Verified -join '|') -cne (@(${quote(setup)}, ${quote(applicat
 }
 $installed.InstallDirectory = ${quote(join(directory, 'previous'))}
 Assert-Rejected 'Executable SHA-256 does not match' $installed
+`)
+})
+
+test('stageAndSignEngineNativeHelpers signs first, verifies, then writes post-sign SHA-256 without mutating src', async t => {
+  const { directory, write } = fixture(t)
+  const options = signingOptions(env)
+  const fakeEngine = join(directory, 'engine')
+  const staging = join(directory, 'staging')
+  mkdirSync(staging, { recursive: true })
+
+  const unsignedDigests = {}
+  for (const helper of nativeEngineHelpers) {
+    const srcExe = write(join('engine', 'src', ...helper.relDir.split('/'), helper.exeName), `unsigned-${helper.id}-pe-bytes`)
+    const digest = (await sha256(srcExe)).slice('sha256:'.length)
+    unsignedDigests[helper.relExe] = digest
+    write(join('engine', 'src', ...helper.relDir.split('/'), helper.shaName), `${digest}  ${helper.exeName}\n`)
+  }
+
+  const events = []
+  const signedManifest = await stageAndSignEngineNativeHelpers(fakeEngine, staging, options, {
+    signFile(stagedExe, opts, label) {
+      events.push(`sign:${label}`)
+      assert.equal(opts.thumbprint, options.thumbprint)
+      // Simulate Authenticode + RFC 3161 timestamp mutating the PE binary bytes
+      appendFileSync(stagedExe, `::SIGNED::${opts.thumbprint}`)
+    },
+    verifyFile(stagedExe, _opts, label) {
+      events.push(`verify:${label}`)
+      assert.ok(readFileSync(stagedExe, 'utf8').includes('::SIGNED::'))
+    }
+  })
+
+  assert.deepEqual(events, [
+    'sign:command-supervisor', 'verify:command-supervisor',
+    'sign:aether-sandbox-runner', 'verify:aether-sandbox-runner',
+    'sign:aether-desktop-cua', 'verify:aether-desktop-cua'
+  ])
+  assert.equal(signedManifest.schemaVersion, 1)
+  assert.equal(signedManifest.signed, true)
+  assert.deepEqual(signedManifest.publisher, { subject: options.subject, thumbprint: options.thumbprint })
+
+  for (const helper of nativeEngineHelpers) {
+    const srcExe = join(fakeEngine, 'src', ...helper.relDir.split('/'), helper.exeName)
+    const stagedExe = join(staging, ...helper.relDir.split('/'), helper.exeName)
+    const stagedSha = join(staging, ...helper.relDir.split('/'), helper.shaName)
+    assert.equal((await sha256(srcExe)).slice('sha256:'.length), unsignedDigests[helper.relExe])
+    const actualSignedTagged = await sha256(stagedExe)
+    const actualSignedHex = actualSignedTagged.slice('sha256:'.length)
+    assert.notEqual(actualSignedHex, unsignedDigests[helper.relExe])
+    assert.equal(readFileSync(stagedSha, 'utf8').trim(), `${actualSignedHex}  ${helper.exeName}`)
+    assert.equal(signedManifest.assets[helper.relExe].sha256, actualSignedTagged)
+  }
+
+  const fakeBundleManifest = {
+    nativeAssets: {
+      signed: true,
+      publisher: { subject: options.subject, thumbprint: options.thumbprint },
+      files: Object.fromEntries(nativeEngineHelpers.map(helper => [
+        helper.relExe,
+        { sha256: signedManifest.assets[helper.relExe].sha256 }
+      ]))
+    }
+  }
+  const verifiedDigests = verifySignedNativeBundleManifest(fakeBundleManifest, signedManifest, options)
+  assert.equal(Object.keys(verifiedDigests).length, 3)
+
+  assert.throws(() => verifySignedNativeBundleManifest({ nativeAssets: { signed: false } }, signedManifest, options), /未声明已签名/)
+  assert.throws(() => verifySignedNativeBundleManifest({
+    nativeAssets: { ...fakeBundleManifest.nativeAssets, publisher: { subject: options.subject, thumbprint: 'B'.repeat(40) } }
+  }, signedManifest, options), /签名证书/)
+  assert.throws(() => verifySignedNativeBundleManifest({
+    nativeAssets: {
+      ...fakeBundleManifest.nativeAssets,
+      files: {
+        ...fakeBundleManifest.nativeAssets.files,
+        'core/command-jobs/assets/aether-sandbox-runner.exe': { sha256: `sha256:${'0'.repeat(64)}` }
+      }
+    }
+  }, signedManifest, options), /哈希与签名结果不一致/)
+
+  const failingStaging = join(directory, 'staging-fail')
+  mkdirSync(failingStaging, { recursive: true })
+  await assert.rejects(
+    stageAndSignEngineNativeHelpers(fakeEngine, failingStaging, options, {
+      signFile() {},
+      verifyFile() { throw new Error('mock verify failed') }
+    }),
+    /mock verify failed/
+  )
+  assert.equal(existsSync(join(failingStaging, 'native-signing-manifest.json')), false)
+})
+
+test('makeManifest and verify-windows-release.ps1 validate nativeHelpers digests when present', { skip: process.platform !== 'win32' }, async t => {
+  const { directory, write } = fixture(t)
+  const paths = artifactPaths(app)
+  const options = signingOptions(env)
+  const setup = write(paths.installer, 'setup fixture')
+  const application = write(paths.application, 'application fixture')
+  const uninstaller = write(paths.uninstaller, 'uninstaller fixture')
+  const digests = {
+    application: await sha256(application),
+    uninstaller: await sha256(uninstaller),
+    installer: await sha256(setup)
+  }
+  write('.windows-release-signing.jsonl', [
+    ['application', digests.application],
+    ['uninstaller', digests.uninstaller],
+    ['installer', digests.installer]
+  ].map(([role, hash]) => JSON.stringify({ role, sha256: hash })).join('\n'))
+
+  const validNativeHelpers = Object.fromEntries(nativeEngineHelpers.map((helper, idx) => [
+    helper.relExe,
+    `sha256:${String(idx + 1).repeat(64)}`
+  ]))
+  await assert.rejects(makeManifest(app, directory, options, engineBuildId, {}), /原生辅助程序签名摘要缺失/)
+  const manifestObj = await makeManifest(app, directory, options, engineBuildId, validNativeHelpers)
+  assert.deepEqual(manifestObj.nativeHelpers, validNativeHelpers)
+
+  const validManifestFile = write('valid-native-manifest.json', JSON.stringify(manifestObj))
+  const brokenManifestFile = write('broken-native-manifest.json', JSON.stringify({
+    ...manifestObj,
+    nativeHelpers: { ...validNativeHelpers, 'core/command-jobs/assets/aether-sandbox-runner.exe': 'not-a-sha256' }
+  }))
+
+  verifyInPowerShell(write('signtool.exe', ''), `
+function Get-AuthenticodeSignature {
+  param([string]$LiteralPath)
+  [pscustomobject]@{
+    SignatureType = 'Authenticode'; Status = 'Valid'; TimeStamperCertificate = 'Fixture TSA'
+    SignerCertificate = [pscustomobject]@{ Thumbprint = $verification.ExpectedThumbprint; Subject = $verification.ExpectedSubject }
+  }
+}
+function Invoke-FixtureSignTool { $global:LASTEXITCODE = 0 }
+Set-Alias -Name $verification.SignTool -Value Invoke-FixtureSignTool
+& $verify @verification -Mode Candidate -Manifest ${quote(validManifestFile)}
+Assert-Rejected 'Invalid native helper SHA-256 entry' @{ Mode = 'Candidate'; Manifest = ${quote(brokenManifestFile)} }
 `)
 })

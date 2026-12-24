@@ -1,10 +1,20 @@
 import { spawnSync } from 'node:child_process'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import windowsRelease from './sign-windows-release.cjs'
 
-const { artifactPaths, assertVendorCopies, makeManifest, manifestName, runVerification, sha256, signingOptions } = windowsRelease
+const {
+  artifactPaths,
+  assertVendorCopies,
+  makeManifest,
+  manifestName,
+  runVerification,
+  sha256,
+  signingOptions,
+  stageAndSignEngineNativeHelpers,
+  verifySignedNativeBundleManifest
+} = windowsRelease
 
 const appRoot = fileURLToPath(new URL('../', import.meta.url))
 const platform = 'win32-x64'
@@ -15,7 +25,9 @@ const engineEnvKeys = new Set([
   'AETHER_ENGINE_SOURCE_DIR',
   'AETHER_ENGINE_DIST_MODE',
   'AETHER_ENGINE_TGZ',
-  'AETHER_SKIP_BUILD_FRESHNESS_CHECK'
+  'AETHER_SKIP_BUILD_FRESHNESS_CHECK',
+  'AETHER_SIGNED_NATIVE_ASSETS_DIR',
+  'AETHER_REQUIRE_SIGNED_NATIVE_HELPERS'
 ])
 
 function requireNewArtifact(file, before) {
@@ -77,7 +89,27 @@ async function buildWindowsFull(releaseMode) {
 
   console.log(`[build:win:full] 从 ${engineRoot} 构建引擎归档`)
   const oldTgz = fileInfo(tgz)
-  runNpm(npmCli, engineRoot, env, 'run', 'build:cdn')
+  let signedNativeStagingDir = ''
+  let signedNativeManifest = null
+  let verifiedNativeHelperDigests
+  try {
+    const engineBuildEnv = { ...env }
+    if (signOptions) {
+      signedNativeStagingDir = mkdtempSync(join(output, '.signed-native-'))
+      console.log(`[release:win:x64] 正在对引擎原生辅助程序执行前置代码签名并生成 SHA-256`)
+      signedNativeManifest = await stageAndSignEngineNativeHelpers(engineRoot, signedNativeStagingDir, signOptions)
+      engineBuildEnv.AETHER_SIGNED_NATIVE_ASSETS_DIR = signedNativeStagingDir
+    }
+    runNpm(npmCli, engineRoot, engineBuildEnv, 'run', 'build:cdn')
+  } finally {
+    if (signedNativeStagingDir) {
+      try {
+        rmSync(signedNativeStagingDir, { recursive: true, force: true })
+      } catch (error) {
+        console.warn(`[release:win:x64] 清理临时签名目录失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
   const tgzInfo = requireNewArtifact(tgz, oldTgz)
   const runtime = join(engineRoot, 'dist-bundle', 'runtime')
   const build = readJson(join(runtime, 'build-manifest.json'))
@@ -86,6 +118,9 @@ async function buildWindowsFull(releaseMode) {
   if (!/^sha256:[a-f0-9]{64}$/.test(build.buildId ?? '') || build.version !== engine.version || build.protocolVersion !== 1 ||
       bundle.schemaVersion !== 1 || bundle.format !== 'bundle' || bundle.buildId !== build.buildId || bundle.engineVersion !== engine.version) {
     throw new Error('引擎 bundle 清单与本次构建不一致')
+  }
+  if (signOptions) {
+    verifiedNativeHelperDigests = verifySignedNativeBundleManifest(bundle, signedNativeManifest, signOptions)
   }
   const index = readJson(join(release, 'versions.json'))
   const artifact = index.versions?.find((entry) => entry.version === engine.version)?.platforms?.[platform]
@@ -98,7 +133,10 @@ async function buildWindowsFull(releaseMode) {
   console.log(`[build:win:full] 使用 ${tgz} 构建 Windows x64 安装包`)
   const oldInstaller = fileInfo(installer)
   const appEnv = { ...env, AETHER_ENGINE_TGZ: tgz, AETHER_ENGINE_SOURCE_DIR: engineRoot }
-  if (signOptions) appEnv.AETHER_WIN_RELEASE_OUTPUT = output
+  if (signOptions) {
+    appEnv.AETHER_WIN_RELEASE_OUTPUT = output
+    appEnv.AETHER_REQUIRE_SIGNED_NATIVE_HELPERS = '1'
+  }
   if (localMode) {
     const { buildConfig } = await import('./update-lab/local-feed.mjs')
     Object.assign(appEnv, await buildConfig())
@@ -118,7 +156,7 @@ async function buildWindowsFull(releaseMode) {
 
   if (signOptions) {
     await assertVendorCopies(output)
-    const manifest = await makeManifest(app, output, signOptions, build.buildId)
+    const manifest = await makeManifest(app, output, signOptions, build.buildId, verifiedNativeHelperDigests)
     if (localMode) {
       manifest.localFeed = {
         url: appEnv.AETHER_UPDATE_URL,

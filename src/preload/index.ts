@@ -4,7 +4,7 @@ import type { CodexCatalogLookup } from '../shared/model-catalog-import'
 import { isTrustedPreloadDocument, parseWorkbenchPreloadArgs } from '../shared/workbench-url'
 
 const preloadArgs = parseWorkbenchPreloadArgs(process.argv)
-import { IPC } from '../shared/ipc'
+import { IPC, type DesktopNotificationClickPayload, type DesktopNotificationInput } from '../shared/ipc'
 
 /**
  * Exclusive MessagePort bridge to the resident Electron `utilityProcess`.
@@ -122,6 +122,7 @@ import type {
   HelpKind,
   OpenWithApp,
   OpenWithAppId,
+  OpenWithOptions,
   CopyIntoWorkspaceInput,
   CopyIntoWorkspaceResult,
   EngineLogEntry,
@@ -340,8 +341,8 @@ const api = {
   office: { renderPage: (input: OfficePageRenderInput): Promise<OfficePageRenderResult> => ipcRenderer.invoke(OFFICE_RENDER_IPC, input) },
   system: {
     getOpenWithApps: (): Promise<OpenWithApp[]> => ipcRenderer.invoke(IPC.invoke.systemGetOpenWithApps),
-    openWith: (path: string, app: OpenWithAppId): Promise<void> =>
-      ipcRenderer.invoke(IPC.invoke.systemOpenWith, path, app)
+    openWith: (path: string, app: OpenWithAppId, options?: OpenWithOptions): Promise<void> =>
+      ipcRenderer.invoke(IPC.invoke.systemOpenWith, path, app, options)
   },
   conversationLinks: {
     takePending: (): Promise<ConversationLink[]> => ipcRenderer.invoke(IPC.invoke.conversationLinksTake),
@@ -898,6 +899,19 @@ const api = {
     isMaximized: (): Promise<boolean> => ipcRenderer.invoke(IPC.invoke.windowIsMaximized),
     getVisibility: (): Promise<boolean> => ipcRenderer.invoke(IPC.invoke.windowGetVisibility),
     setCompletionBadge: (count: number, appearance: 'dark' | 'light'): Promise<void> => ipcRenderer.invoke(IPC.invoke.windowSetCompletionBadge, count, appearance),
+    setRunningTaskCount: (count: number): Promise<void> => ipcRenderer.invoke(IPC.invoke.windowSetRunningTaskCount, count),
+    setIgnoreMenuShortcuts: (ignore: boolean): Promise<void> => ipcRenderer.invoke(IPC.invoke.windowSetIgnoreMenuShortcuts, ignore),
+    notifyTask: (input: DesktopNotificationInput): Promise<{ shown: boolean }> => ipcRenderer.invoke(IPC.invoke.windowNotifyTask, input),
+    startFileDrag: (filePath: string): Promise<boolean> => ipcRenderer.invoke(IPC.invoke.windowStartFileDrag, filePath),
+    onNotificationClicked: (listener: (payload: DesktopNotificationClickPayload) => void): (() => void) => {
+      const handler = (_event: unknown, payload: unknown): void => {
+        if (payload && typeof payload === 'object' && typeof (payload as DesktopNotificationClickPayload).sessionId === 'string') {
+          listener(payload as DesktopNotificationClickPayload)
+        }
+      }
+      ipcRenderer.on(IPC.event.desktopNotificationClicked, handler)
+      return () => ipcRenderer.removeListener(IPC.event.desktopNotificationClicked, handler)
+    },
     onVisibility: (listener: (visible: boolean) => void): (() => void) => {
       const handler = (_event: unknown, visible: unknown): void => { if (typeof visible === 'boolean') listener(visible) }
       ipcRenderer.on(IPC.event.windowVisibility, handler)

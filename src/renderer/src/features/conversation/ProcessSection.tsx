@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
@@ -9,15 +9,26 @@ import type { ProcessSection as Section } from './process-sections'
 import { sessionActivityState } from './inline-activity-state'
 import { SESSION_THINKING_LABEL } from './message-timeline'
 
-export function ProcessSection({ section, memoryKey, running, stage, thinking, showThinking, isLatest = false, workspacePath, revealTool, children }: {
+export function ProcessSection({
+  section, memoryKey, running, stage, thinking, showThinking, isLatest = false, workspacePath, revealTool,
+  standalone = false, open: controlledOpen, onOpenChange, fileSummary, outcome, quietRunning = false, children
+}: {
   section: Section; memoryKey: string; running: boolean; thinking: boolean; showThinking: boolean
   stage?: Stage; isLatest?: boolean; workspacePath?: string | null
-  revealTool?: { toolId: string; revision: number } | null; children: ReactNode
+  revealTool?: { toolId: string; revision: number } | null
+  standalone?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void
+  fileSummary?: ReactNode; outcome?: string; quietRunning?: boolean; children: ReactNode
 }) {
   const root = useRef<HTMLDivElement>(null)
+  const headerBar = useRef<HTMLDivElement>(null)
+  const collapseAnchor = useRef<number | null>(null)
   const id = useId()
-  const [manual, setOpen] = useCollapseMemory(`work-process-section:${memoryKey}`)
-  const open = manual ?? false
+  const [manual, setManual] = useCollapseMemory(controlledOpen === undefined ? `work-process-section:${memoryKey}` : undefined)
+  const open = controlledOpen ?? manual ?? false
+  const setOpen = useCallback((next: boolean) => {
+    if (onOpenChange) onOpenChange(next)
+    else setManual(next)
+  }, [onOpenChange, setManual])
   const collapsible = section.toolCount > 0
   // Older sections and child transcripts describe their own tools, never another run.
   const shared = isLatest ? stage : undefined
@@ -25,6 +36,7 @@ export function ProcessSection({ section, memoryKey, running, stage, thinking, s
     item.kind === 'tool' ? [item.tool] : item.kind === 'tools' || item.kind === 'collaboration' ? item.tools : []
   ).findLast(tool => ['running', 'waiting'].includes(sessionActivityState(tool))) : undefined
   const sectionRunning = running && (Boolean(activeTool) || isLatest)
+  const showRunningIndicator = sectionRunning && !(quietRunning && (!activeTool || activeTool.name === 'generate_image'))
   const runningText = shared ? stageText(shared) : activeTool ? stageText(toolFeedback(activeTool, workspacePath))
     : thinking ? SESSION_THINKING_LABEL : '处理中…'
   const visible = collapsible || showThinking && section.thinkingCount > 0
@@ -40,6 +52,7 @@ export function ProcessSection({ section, memoryKey, running, stage, thinking, s
     setOpen(true)
   }, [revealTool, section.segments, setOpen])
   useLayoutEffect(() => {
+    if (standalone) return
     const element = root.current
     const outer = element?.closest<HTMLElement>('.work-message__process-viewport')
     if (!element || !outer) return
@@ -63,22 +76,44 @@ export function ProcessSection({ section, memoryKey, running, stage, thinking, s
       outer.removeEventListener('work-process-first', first)
       outer.removeEventListener('work-process-latest', latest)
     }
-  }, [visible, setOpen])
+  }, [standalone, visible, setOpen])
+  useLayoutEffect(() => {
+    if (!standalone || open || collapseAnchor.current === null) return
+    const bar = headerBar.current, scroll = bar?.closest('.work-conversation__scroll')
+    // Restore the collapsed header without moving the reader to an unrelated turn.
+    if (bar && scroll) scroll.scrollTop += bar.getBoundingClientRect().top - collapseAnchor.current
+    collapseAnchor.current = null
+  }, [standalone, open])
   useLayoutEffect(() => {
     if (!open || !pendingJump.current) return
-    root.current?.querySelector('[data-process-scroll]')?.dispatchEvent(new Event(`work-process-${pendingJump.current}`))
+    const scroller = root.current?.querySelector<HTMLElement>('[data-process-scroll]')
+    scroller?.dispatchEvent(new Event(`work-process-${pendingJump.current}`))
+    if (standalone) scroller?.focus({ preventScroll: true })
     pendingJump.current = null
-  }, [open, jumpVersion])
+  }, [open, jumpVersion, standalone])
+  const toggleSection = (): void => {
+    if (standalone) {
+      const bar = headerBar.current
+      const scroll = bar?.closest('.work-conversation__scroll')
+      if (open && bar && scroll && bar.parentElement!.getBoundingClientRect().top < scroll.getBoundingClientRect().top) {
+        collapseAnchor.current = bar.getBoundingClientRect().top
+      }
+    }
+    setOpen(!open)
+  }
+  const triggerJump = (direction: 'first' | 'latest'): void => {
+    pendingJump.current = direction
+    setJumpVersion(value => value + 1)
+    if (!open) setOpen(true)
+  }
   if (!visible) return null
-  return <div ref={root} className="work-process-section" data-process-section={section.key}
-    data-tool-count={section.toolCount} data-file-change-count={section.fileChangeCount} data-thinking-count={section.thinkingCount}>
-    {collapsible ? <button type="button" className="work-process-section__toggle" aria-expanded={open} aria-controls={id}
-      data-running={sectionRunning ? 'true' : undefined}
-      aria-label={sectionRunning
+  const toggleButton = collapsible ? <button type="button" className="work-process-section__toggle" aria-expanded={open} aria-controls={id}
+      data-running={showRunningIndicator ? 'true' : undefined}
+      aria-label={showRunningIndicator
         ? `${open ? '收起' : '展开'}阶段过程，正在运行：${runningText}`
-        : `${open ? '收起' : '展开'}阶段过程，${section.toolCount} 次工具调用${section.fileChangeCount ? `，${section.fileChangeCount} 条文件变更` : ''}`}
-      onClick={() => setOpen(!open)}>
-      {sectionRunning ? (
+        : `${open ? '收起' : '展开'}阶段过程，${section.toolCount} 次工具调用${section.fileChangeCount ? `，${section.fileChangeCount} 条文件变更` : ''}${standalone && !open && outcome ? `，${outcome}` : ''}`}
+      onClick={toggleSection}>
+      {showRunningIndicator ? (
         <>
           {shared?.phase === 'waiting' ? <Icon name={shared.icon} size={12} /> : <Spinner size={12} variant="bars" />}
           <span className="work-process-section__running" title={runningText} aria-hidden="true">{runningText}</span>
@@ -90,9 +125,25 @@ export function ProcessSection({ section, memoryKey, running, stage, thinking, s
           <span className="work-process-section__count">工具调用 {section.toolCount}</span>
           {section.fileChangeCount ? <span className="work-process-section__count">文件变更 {section.fileChangeCount}</span> : null}
           {showThinking && section.thinkingCount ? <span className="work-process-section__count">思考 {section.thinkingCount} 段</span> : null}
+          {standalone && !open && outcome ? <span className="work-process-section__count">{outcome}</span> : null}
         </>
       )}
-    </button> : null}
+    </button> : null
+  return <div ref={root} className={`work-process-section${standalone ? ' work-process-section--standalone' : ''}`} data-process-section={section.key}
+    data-tool-count={section.toolCount} data-file-change-count={section.fileChangeCount} data-thinking-count={section.thinkingCount}>
+    {standalone && collapsible ? (
+      <div ref={headerBar} className="work-process-section__bar" data-expanded={open ? 'true' : undefined}>
+        {fileSummary}
+        {toggleButton}
+        {open ? (
+          <div className="work-message__process-navigation" role="group" aria-label="过程导航">
+            {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
+              aria-label={direction === 'first' ? '查看最早步骤' : '查看最新步骤'} title={direction === 'first' ? '查看最早步骤' : '查看最新步骤'}
+              onClick={() => triggerJump(direction)}><Icon name={direction === 'first' ? 'chevron-double-up' : 'chevron-double-down'} size={15} /></button>)}
+          </div>
+        ) : null}
+      </div>
+    ) : toggleButton}
     {collapsible ? <MotionPresence show={open} className="work-process-section__disclosure" id={id}>
       <ProcessPanel nested memoryKey={`section:${memoryKey}`} running={running}>{children}</ProcessPanel>
     </MotionPresence> : <div className="work-process-section__content">{children}</div>}

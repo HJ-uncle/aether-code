@@ -58,7 +58,25 @@ export function KeybindingsSettingsView(): JSX.Element {
     )
   }, [commands, query])
 
-  // ── 录制：window 捕获阶段拦截，避免按键同时触发派发器或其他全局监听 ──
+  // ── 录制：window 捕获阶段拦截，避免按键同时触发派发器、原生菜单或其他全局监听 ──
+  const isRecordingActive = recording !== null
+  useEffect(() => {
+    if (!isRecordingActive) return
+    const setIgnore = (ignore: boolean): void => {
+      void window.aether?.window?.setIgnoreMenuShortcuts?.(ignore).catch(() => undefined)
+    }
+    setIgnore(true)
+    const onBlur = (): void => { setIgnore(false) }
+    const onFocus = (): void => { setIgnore(true) }
+    window.addEventListener('blur', onBlur)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('focus', onFocus)
+      setIgnore(false)
+    }
+  }, [isRecordingActive])
+
   useEffect(() => {
     if (!recording) return
     const onKeyDown = (event: KeyboardEvent): void => {

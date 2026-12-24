@@ -12,7 +12,7 @@ import {
 import {
   initialModelForm,
   findModelConflict,
-  buildChatCapabilityPatch,
+  buildGatewayModelUpdate,
   buildMediaConfigFromForm,
   buildModelUpdate,
   draftModelCredentials,
@@ -65,7 +65,9 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const [existingToEdit, setExistingToEdit] = useState<EngineModel | undefined>()
   const editingModel = model ?? existingToEdit
   const isEdit = Boolean(editingModel)
-  const gatewayChat = Boolean(editingModel?.provider.startsWith('gateway:') && modelKindOf(editingModel) === 'chat')
+  const isGatewayEdit = Boolean(editingModel?.provider.startsWith('gateway:'))
+  const gatewayChat = Boolean(isGatewayEdit && editingModel && modelKindOf(editingModel) === 'chat')
+  const gatewayMedia = Boolean(isGatewayEdit && editingModel && modelKindOf(editingModel) !== 'chat')
   const copySource = editingModel ? undefined : copyFrom
   const isCopy = Boolean(copySource)
   // 复制模式的密钥沿用来源记录，凭据校验与测试都应以来源为基准。
@@ -315,6 +317,18 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const validation = useMemo((): string | null => {
     if (identityHint) return identityHint
     if (hostProblem) return hostProblem
+    if (isGatewayEdit) {
+      if (form.displayName.trim().length > 128 || /[\u0000-\u001f\u007f]/.test(form.displayName)) {
+        return '显示名称须为 0–128 个字符，不能包含控制字符。'
+      }
+      try {
+        if (gatewayChat) validateChatCapabilityForm(form)
+        else buildMediaConfigFromForm(form, editingModel)
+      } catch (error) {
+        return error instanceof Error ? error.message : gatewayChat ? '能力与参数配置无效' : '默认参数配置无效'
+      }
+      return null
+    }
     if (!form.baseUrl.trim()) return '请填写接口地址'
     try {
       const url = new URL(form.baseUrl.trim())
@@ -322,11 +336,6 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         return '接口地址必须是 http(s) 链接'
     } catch {
       return '接口地址格式不正确'
-    }
-    if (gatewayChat) {
-      try { validateChatCapabilityForm(form) }
-      catch (error) { return error instanceof Error ? error.message : '能力与参数配置无效' }
-      return null
     }
     try {
       draftModelCredentials(form, credentialModel)
@@ -339,7 +348,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       return error instanceof Error ? error.message : '连接配置无效'
     }
     return null
-  }, [form, credentialModel, editingModel, copySource, identityHint, chatModel, gatewayChat, hostProblem])
+  }, [form, credentialModel, editingModel, copySource, identityHint, chatModel, isGatewayEdit, gatewayChat, hostProblem])
 
   const runTest = async (): Promise<void> => {
     if (validation) {
@@ -430,10 +439,10 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     setError(null)
     try {
       if (usesHeaders) assertEngineSource(draftSource)
-      if (gatewayChat) {
-        const capabilities = buildChatCapabilityPatch(editingModel!, form)
-        if (Object.keys(capabilities).length) {
-          const updated = await saveModel(editingModel!, { capabilityOverrides: capabilities })
+      if (isGatewayEdit) {
+        const gatewayPatch = buildGatewayModelUpdate(editingModel!, form)
+        if (Object.keys(gatewayPatch).length) {
+          const updated = await saveModel(editingModel!, gatewayPatch)
           onSaved?.(updated)
         } else onSaved?.(editingModel!)
       } else if (isEdit) {
@@ -465,8 +474,8 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         // Refresh only for recovery; this never retries or converts POST into PUT.
         void refreshModels()
       } else {
-        setError(gatewayChat && err instanceof Error && /不支持的网关模型更新|MODEL_GATEWAY_UNSUPPORTED|not found/i.test(err.message)
-          ? '当前引擎不支持编辑网关模型的能力与参数配置。请更新配套引擎后重试。'
+        setError(isGatewayEdit && err instanceof Error && /不支持的网关模型更新|MODEL_GATEWAY_UNSUPPORTED|只有 chat 模型可以设置|not found/i.test(err.message)
+          ? '当前引擎不支持编辑此网关模型的参数配置。请更新配套引擎后重试。'
           : err instanceof Error ? err.message : String(err))
       }
     } finally {
@@ -483,7 +492,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       footer={
         <>
           <div className="model-form__secondary-actions">
-            {!gatewayChat ? <>
+            {!isGatewayEdit ? <>
             <button
               type="button"
               className="btn"
@@ -525,6 +534,27 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       }
       onClose={onClose}
     >
+      {isGatewayEdit ? (
+        <SettingsGroup title="基本信息">
+          <SettingsContent>
+            <p className="sg__note">
+              {`${editingModel?.displayName?.trim() || editingModel?.modelId} · ${editingModel?.provider.replace(/^gateway:/, '')}（仅编辑此模型自身的参数，不改变所属网关的地址和凭据）`}
+            </p>
+          </SettingsContent>
+          <SettingsRow label="显示名称" description="列表中展示的名字，留空则显示模型 ID">
+            <input
+              ref={displayNameInput}
+              className="field__input sg__input sg__input--wide"
+              value={form.displayName}
+              aria-label="显示名称"
+              disabled={saving}
+              placeholder="可选"
+              onChange={(event) => patch({ displayName: event.target.value })}
+              onKeyDown={submitOnEnter}
+            />
+          </SettingsRow>
+        </SettingsGroup>
+      ) : null}
       {gatewayChat ? (
         <ChatCapabilitiesGroup
           form={form}
@@ -532,13 +562,27 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
           reportedVision={reportedVision}
           reportedThinking={reportedThinking}
           reportedToolCalling={reportedToolCalling}
-          headerNote={`${editingModel?.displayName?.trim() || editingModel?.modelId} · ${editingModel?.provider.replace(/^gateway:/, '')}（仅编辑此模型的能力与运行参数，不改变所属网关的地址和凭据）`}
           onPatch={patch}
           onSubmit={submitOnEnter}
         />
       ) : null}
+      {gatewayMedia && imageModel ? (
+        <SettingsGroup title="出图路由">
+          <SettingsRow label="出图方式">
+            <Select className="sg__select-field" panelClassName="model-form__popover" ariaLabel="出图方式"
+              disabled={saving} value={responses ? 'responses' : 'images'} options={imageProtocolOptions}
+              onChange={value => patch({ imageHostModel: value === 'responses' ? form.imageHostModel ?? editingModel?.imageHostModel ?? '' : null })}
+            />
+          </SettingsRow>
+          {responses && <SettingsRow label="调用模型" description={<span id={hostHintId}>{hostProblem || '此网关中支持 image_generation 工具的对话模型。'}</span>}>
+            <input className="field__input sg__input sg__input--wide" aria-label="调用模型 ID" aria-describedby={hostHintId}
+              aria-invalid={Boolean(hostProblem && form.imageHostModel) || undefined} required value={form.imageHostModel ?? ''} disabled={saving}
+              placeholder="对话模型 ID" onChange={event => patch({ imageHostModel: event.target.value })} onKeyDown={submitOnEnter} />
+          </SettingsRow>}
+        </SettingsGroup>
+      ) : null}
       {gatewayChat && error ? <div role="alert" className="notice notice--error"><ErrorText message={error} /></div> : null}
-      {!gatewayChat ? <>
+      {!isGatewayEdit ? <>
       <SettingsGroup title="基本信息">
         {isCopy ? (
           <SettingsContent>
@@ -858,7 +902,9 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
           onSubmit={submitOnEnter}
         />
       )}
+      </> : null}
 
+      {!gatewayChat ? <>
       {imageModel && <SettingsGroup title="图像默认参数">
         <SettingsRow label="默认画幅" description="可输入或选择画幅；留空由模型决定。">
           <MediaPresetInput            ariaLabel="图像默认画幅"

@@ -151,6 +151,7 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   'volume-off': 'M11 5 6 9H3v6h3l5 4V5Zm5 4.5 5 5m0-5-5 5',
   video: 'M4 6h11a2 2 0 0 1 2 2v1.6l3.5-2.1A.8.8 0 0 1 21.7 8.2v7.6a.8.8 0 0 1-1.2.7L17 14.4V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z',
   music: 'M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
+  mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 1 1-6 0V6a3 3 0 0 1 3-3Zm6 8a6 6 0 0 1-12 0m6 6v4m-3 0h6',
   'grip-vertical': `${circle(9, 6, 1)}${circle(15, 6, 1)}${circle(9, 12, 1)}${circle(15, 12, 1)}${circle(9, 18, 1)}${circle(15, 18, 1)}`,
   engine: 'M6 6h12v12H6V6Zm3 3h6v6H9V9ZM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3',
   'alert-circle': `${circle(12, 12, 9)}M12 7v6m0 4h.01`,

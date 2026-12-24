@@ -1,4 +1,6 @@
+import type { EngineFileChange } from '@shared/ipc'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { mergeFileChanges } from '@renderer/core/engine/tool-file-changes'
 import type { ChatFileContext } from './shared/chat-link'
 import { isRootFollowupFor } from '@renderer/core/engine/root-followup-message'
 import { sessionMessageTimeline, type SessionMessageSegment } from './message-timeline'
@@ -54,6 +56,7 @@ export interface SessionConversationEntry {
   key: string
   message: ChatMessage
   segments?: SessionMessageSegment[]
+  fileChanges?: EngineFileChange[]
   processKey?: string
 }
 
@@ -79,6 +82,24 @@ export function sessionConversationComplete(group: SessionConversationGroup, mis
 }
 
 const entryCache = new WeakMap<SessionConversationGroup, { fileContext?: ChatFileContext; entries: SessionConversationEntry[] }>()
+const lastAssistantSegmentRanges = new WeakMap<readonly SessionMessageSegment[], { prefix: string; start: number; end: number }>()
+
+/** Replace only the final assistant row's slice after deferred body hydration,
+ * keeping earlier assistant segments, followups, key prefixes, and fileContext intact. */
+export function replaceLastAssistantSegments(
+  turnSegments: readonly SessionMessageSegment[],
+  message: ChatMessage,
+  fileContext?: ChatFileContext
+): SessionMessageSegment[] {
+  const rebuilt = sessionMessageTimeline(message, fileContext)
+  const range = lastAssistantSegmentRanges.get(turnSegments)
+  if (!range) return rebuilt
+  return [
+    ...turnSegments.slice(0, range.start),
+    ...rebuilt.map(segment => ({ ...segment, key: `${range.prefix}:${segment.key}` })),
+    ...turnSegments.slice(range.end)
+  ]
+}
 
 /** One process disclosure spans the same root's assistant segments. The final
  * segment still owns status, interactions and final results; raw rows are never
@@ -100,30 +121,53 @@ function buildConversationEntries(group: SessionConversationGroup, fileContext?:
   // preceding immutable user row keeps disclosure state stable across that split.
   let precedingUser = admission?.id ?? group.id, ordinal = 0
   const timelines = new Map<ChatMessage, SessionMessageSegment[]>()
+  const prefixes = new Map<ChatMessage, string>()
   for (const message of group.messages) {
     if (message.role === 'user' && !message.collaborationOrigin) { precedingUser = message.id; ordinal = 0 }
     if (message.role !== 'assistant') continue
     const prefix = `${precedingUser}:assistant:${ordinal++}`
+    prefixes.set(message, prefix)
     timelines.set(message, sessionMessageTimeline(message, fileContext).map(segment => ({ ...segment, key: `${prefix}:${segment.key}` })))
   }
   // History can split ordinary tool iterations into assistant rows even without
   // a supplement. Their progress and tools need one timeline to distinguish the
   // final reply. Partial archives already require matching turn identities to
   // form a group, so they can share that timeline without inventing a user row.
-  if (!lastAssistant || !hasFollowups && !hasAssistantSegments) return group.messages.filter(message => !message.collaborationOrigin).map(message => ({
-    key: message === lastAssistant ? `${group.id}:assistant` : message.id,
-    message, segments: timelines.get(message), ...(message === lastAssistant ? { processKey: group.id } : {})
-  }))
+  if (!lastAssistant || !hasFollowups && !hasAssistantSegments) return group.messages.filter(message => !message.collaborationOrigin).map(message => {
+    const segments = timelines.get(message)
+    if (message === lastAssistant && segments) {
+      lastAssistantSegmentRanges.set(segments, { prefix: prefixes.get(message)!, start: 0, end: segments.length })
+    }
+    return {
+      key: message === lastAssistant ? `${group.id}:assistant` : message.id,
+      message, segments, ...(message === lastAssistant ? { processKey: group.id } : {})
+    }
+  })
   const segments: SessionMessageSegment[] = []
+  const assistantFileChanges: Array<EngineFileChange[] | undefined> = []
+  let lastRange: { prefix: string; start: number; end: number } | undefined
   for (const message of group.messages) {
     if (message.role === 'assistant') {
+      const start = segments.length
       segments.push(...timelines.get(message)!)
+      if (message === lastAssistant) {
+        lastRange = { prefix: prefixes.get(message)!, start, end: segments.length }
+      }
+      assistantFileChanges.push(message.fileChanges)
     } else if (!message.collaborationOrigin && isRootFollowupFor(message, admission)) {
       segments.push({ kind: 'followup', key: message.id, message })
     }
   }
+  if (lastRange) lastAssistantSegmentRanges.set(segments, lastRange)
+  const fileChanges = mergeFileChanges(...assistantFileChanges)
   return [
     ...(admission ? [{ key: admission.id, message: admission }] : []),
-    { key: `${group.id}:assistant`, message: lastAssistant, segments, processKey: group.id }
+    {
+      key: `${group.id}:assistant`,
+      message: lastAssistant,
+      segments,
+      ...(fileChanges.length ? { fileChanges } : {}),
+      processKey: group.id
+    }
   ]
 }

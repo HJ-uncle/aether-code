@@ -112,6 +112,19 @@ Assert-Publisher $release.publisher
 foreach ($role in 'installer', 'application', 'uninstaller') {
   if (-not (Test-ReleaseDigest $release.sha256.$role)) { throw "Invalid SHA-256 entry: $role" }
 }
+$hasNativeHelpers = ($null -ne $release.PSObject.Properties['nativeHelpers'])
+if ($hasNativeHelpers) {
+  $nativeHelpers = $release.nativeHelpers
+  if ($nativeHelpers -isnot [pscustomobject]) {
+    throw 'Invalid nativeHelpers section in Windows release manifest.'
+  }
+  foreach ($helperRel in 'core/command-jobs/assets/command-supervisor.exe', 'core/command-jobs/assets/aether-sandbox-runner.exe', 'tools/desktop/assets/aether-desktop-cua.exe') {
+    $prop = $nativeHelpers.PSObject.Properties[$helperRel]
+    if ($null -eq $prop -or -not (Test-ReleaseDigest $prop.Value)) {
+      throw "Invalid native helper SHA-256 entry: $helperRel"
+    }
+  }
+}
 if ($Mode -eq 'Installed' -and $ExpectedInstallerSha256 -cne $release.sha256.installer) {
   throw 'The VM manifest must match the independently approved installer SHA-256.'
 }
@@ -128,7 +141,7 @@ if ($Mode -eq 'Installed') {
   $uninstaller = Join-Path $InstallDirectory "Uninstall $($release.name).exe"
   Assert-Artifact $application $release.sha256.application
   Assert-Artifact $uninstaller $release.sha256.uninstaller
-  [ordered]@{
+  $receipt = [ordered]@{
     schemaVersion = 1
     check = 'installed-authenticode'
     version = $release.version
@@ -137,7 +150,11 @@ if ($Mode -eq 'Installed') {
     sha256 = $release.sha256
     manifestSha256 = $ExpectedManifestSha256
     verifiedAtUtc = [DateTime]::UtcNow.ToString('o')
-  } | ConvertTo-Json -Depth 4
+  }
+  if ($hasNativeHelpers) {
+    $receipt['nativeHelpers'] = $release.nativeHelpers
+  }
+  $receipt | ConvertTo-Json -Depth 4
 } else {
   $application = Join-Path (Join-Path $directory 'win-unpacked') "$($release.name).exe"
   Assert-Artifact $application $release.sha256.application

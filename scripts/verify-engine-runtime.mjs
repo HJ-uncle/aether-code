@@ -392,6 +392,50 @@ if (existsSync(recalculatePath)) {
 
 check(existsSync(join(root, 'dist/terminal/workspace-shell.mjs')), 'workspace shell asset missing')
 check(stage.skillCount >= 0 && existsSync(join(root, 'SKILLs/skills.config.json')), 'bundled skills config missing')
+
+// Verify all 3 Windows native helpers: JS baked digest === sibling .sha256 === actual .exe === bundle-manifest,
+// plus execute aether-sandbox-runner.exe Protocol v2 AppContainer self-test.
+async function verifyWindowsNativeHelpers() {
+  const supervisorMod = verifyProbes?.resolveWindowsCommandSupervisor
+    ? verifyProbes
+    : await import(pathToFileURL(join(root, 'dist/core/command-jobs/windows-supervisor.js')).href)
+  const sandboxMod = verifyProbes?.resolveWindowsSandboxRunner
+    ? verifyProbes
+    : await import(pathToFileURL(join(root, 'dist/core/command-jobs/windows-sandbox-runner.js')).href)
+  const cuaMod = verifyProbes?.resolveDesktopCuaHelper
+    ? verifyProbes
+    : await import(pathToFileURL(join(root, 'dist/tools/desktop/helper-client.js')).href)
+
+  const supervisorPath = supervisorMod.resolveWindowsCommandSupervisor({ requireSupervisor: true })
+  const sandboxPath = sandboxMod.resolveWindowsSandboxRunner({ requireRunner: true })
+  const cuaPath = cuaMod.resolveDesktopCuaHelper()
+  check(Boolean(supervisorPath) && existsSync(supervisorPath), 'command-supervisor.exe failed integrity resolution')
+  check(Boolean(sandboxPath) && existsSync(sandboxPath), 'aether-sandbox-runner.exe failed integrity resolution')
+  check(Boolean(cuaPath) && existsSync(cuaPath), 'aether-desktop-cua.exe failed integrity resolution')
+
+  if (bundleManifest?.nativeAssets?.files) {
+    const expectedMap = {
+      'core/command-jobs/assets/command-supervisor.exe': supervisorMod.PACKAGED_COMMAND_SUPERVISOR_SHA256,
+      'core/command-jobs/assets/aether-sandbox-runner.exe': sandboxMod.PACKAGED_SANDBOX_RUNNER_SHA256,
+      'tools/desktop/assets/aether-desktop-cua.exe': cuaMod.PACKAGED_DESKTOP_CUA_SHA256
+    }
+    for (const [relExe, bakedHex] of Object.entries(expectedMap)) {
+      const manifestSha = bundleManifest.nativeAssets.files[relExe]?.sha256
+      check(manifestSha === `sha256:${bakedHex}`, `Baked SHA-256 mismatch with bundle-manifest for ${relExe}`)
+    }
+  }
+
+  const selfTest = await sandboxMod.runWindowsSandboxSelfTest(sandboxPath, { protocolVersion: 2 })
+  check(selfTest.ok && selfTest.protocolVersion === 2, `aether-sandbox-runner.exe v2 self-test failed: ${JSON.stringify(selfTest)}`)
+  return {
+    signed: Boolean(bundleManifest?.nativeAssets?.signed),
+    commandSupervisor: true,
+    sandboxRunner: { ok: true, protocolVersion: selfTest.protocolVersion, backend: selfTest.backend },
+    desktopCua: true
+  }
+}
+const nativeHelpers = await verifyWindowsNativeHelpers()
+
 console.log(JSON.stringify({
   verified: true,
   distFormat: isBundleLayout ? 'bundle' : 'tsc',
@@ -408,6 +452,7 @@ console.log(JSON.stringify({
   officeRecalculate: officeRecalculateVerified,
   pty: true,
   ptyRuntime,
+  nativeHelpers,
   typescript: ts.version,
   typescriptLocaleZhCn: true,
   languageServer: languageServer.stdout.trim(),

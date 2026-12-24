@@ -151,6 +151,12 @@
   color: var(--fg-muted);
 }
 
+.inline-preview__error--stack {
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+}
+
 .inline-preview__source {
   margin: 0;
   padding: 12px 14px;
@@ -183,7 +189,7 @@
 }
 
 /* 仅手动尺寸占满外框，取消后仍使用原有自动测高与休眠占位。 */
-.resizable-block[data-height]:is([data-kind='html'], [data-kind='svg']) > .inline-preview {
+.resizable-block[data-height]:is([data-kind='html'], [data-kind='svg'], [data-kind='mermaid']) > .inline-preview {
   box-sizing: border-box;
   margin: 0;
   height: 100%;

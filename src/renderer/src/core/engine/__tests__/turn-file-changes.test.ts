@@ -118,4 +118,45 @@ describe('collectTurnFileChanges and fileChange SSE aggregation', () => {
       'src/obsolete.ts'
     ])
   })
+
+  it('includes commandJob.changes fallback and filters foreign sessions when sessionId is provided', () => {
+    const msg = createAssistantMessage({
+      fileChanges: [
+        makeChange({ id: 'fc-foreign', sessionId: 'other-session', path: 'src/foreign.ts', oldContent: null, newContent: 'x' })
+      ],
+      tools: [
+        {
+          id: 'cmd-1',
+          name: 'execute_cmd',
+          args: '{}',
+          result: 'ok',
+          state: 'done',
+          commandJob: {
+            sessionId: 'sess-1',
+            changes: [
+              makeChange({ id: 'fc-cmd-1', sessionId: 'sess-1', path: 'src/generated.ts', oldContent: null, newContent: 'export const ok = true' })
+            ]
+          }
+        },
+        {
+          id: 'cmd-2',
+          name: 'execute_cmd',
+          args: '{}',
+          result: 'ok',
+          state: 'done',
+          commandJob: {
+            sessionId: 'other-session',
+            changes: [
+              makeChange({ id: 'fc-cmd-foreign', sessionId: 'other-session', path: 'src/other.ts', oldContent: null, newContent: 'no' })
+            ]
+          }
+        }
+      ]
+    })
+
+    const summary = collectTurnFileChanges({ fileChanges: msg.fileChanges, tools: msg.tools, sessionId: 'sess-1' })
+    expect(summary.totalFiles).toBe(1)
+    expect(summary.createdCount).toBe(1)
+    expect(summary.files).toEqual([{ path: 'src/generated.ts', kind: 'created', count: 1 }])
+  })
 })

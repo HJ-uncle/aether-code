@@ -4,6 +4,7 @@ import { EMPTY_MCP_EVENT_STATE } from '@renderer/core/engine/mcp-elicitation-sta
 import { AttachmentUploadQueue, type PendingUpload } from './attachment-upload-queue'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useApp } from '@renderer/core/app-context'
+import { toast } from '@renderer/core/toast'
 import { parseGeneratedSessionTitle, sessionTaskTitle, SESSION_TITLE_SYSTEM_PROMPT, sessionTitlePrompt } from './task-title'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
 import { consumedSessionResourcePatch, sessionResourceSelection } from '../workspace/resource-selection'
@@ -131,6 +132,7 @@ import {
   isWorkspaceMention,
   useSessionDraftHasWorkspaceMention,
   removeSessionTask,
+  setSessionTaskUnread,
   updateSessionDraft,
   updateSessionMediaTurnDraft,
   updateSessionState,
@@ -145,6 +147,7 @@ import {
   type SessionTask,
   type SessionTaskLabelColor
 } from './state'
+import { selectAutoArchiveCandidateIds } from './auto-archive'
 
 const EMPTY_COMMAND_JOBS: CommandJobSnapshot[] = []
 const EMPTY_TODOS: EngineTodo[] = []
@@ -649,6 +652,9 @@ export function useSessionController(options?: SessionControllerOptions) {
     }))
   }
   const [loaded, setLoaded] = useState<{ source: string; epoch: number; id: string } | null>(null)
+  // Only explicit session navigation may retain the previous transcript. New
+  // draft tasks should open blank rather than briefly showing another session.
+  const [preserveConversationOnSwitch, setPreserveConversationOnSwitch] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const uploads = useMemo(() => new AttachmentUploadQueue(!isRemoteEngine()), [source, epoch])
   const independentStorage = useMemo(() => {
@@ -1429,7 +1435,12 @@ export function useSessionController(options?: SessionControllerOptions) {
     }
   }, [activeId, source, epoch, engineReady, resumeStream, hydrateCachedView, reconcileCachedView, isHistoryReady, historyAttempt])
 
-  const restored = loaded?.source === source && loaded.epoch === epoch && loaded.id === activeId
+  // A cache hydrate can happen synchronously from selectTask, before the
+  // history effect has had a chance to update its local loaded marker. Treat
+  // the chat owner as authoritative in that narrow window so the cached view
+  // is rendered in the same batch as the new task selection.
+  const restored = (loaded?.source === source && loaded.epoch === epoch && loaded.id === activeId) ||
+    Boolean(activeId && isHistoryReady(activeId))
   useEffect(() => {
     if (!activeId || !restored || !chat.forkOrigin || epoch !== getEngineSource()) return
     const current = getSessionState(source).tasks.find(item => item.id === activeId)
@@ -1881,6 +1892,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         if (hasNonResourceContent({ text: draft, mentions }) || draftAttachments(task.attachments, task.sources, mentions).length)
           pendingStart.current = { source, epoch, id, text: draft, mentions, mediaTurnOverrides, mediaTurnDraft, directMedia }
       }
+      setPreserveConversationOnSwitch(false)
       updateSessionState(source, (previous) => ({
         ...previous,
         tasks: [task, ...previous.tasks],
@@ -2058,6 +2070,7 @@ export function useSessionController(options?: SessionControllerOptions) {
           /* Local UI preferences are advisory; the engine fork already succeeded. */
         }
         setError(null)
+        setPreserveConversationOnSwitch(true)
         updateSessionState(
           source,
           previous => ({
@@ -2081,14 +2094,27 @@ export function useSessionController(options?: SessionControllerOptions) {
     (id: string): void => {
       flushSessionDrafts(source)
       const currentState = getSessionState(source)
-      if (!currentState.tasks.some((task) => task.id === id)) return
+      const nextTask = currentState.tasks.find((task) => task.id === id)
+      if (!nextTask) return
       const alreadyActive = currentState.activeTaskId === id
+      setPreserveConversationOnSwitch(!alreadyActive)
+      // Warm a previously visited session before publishing the sidebar
+      // selection. hydrateCachedView is synchronous, so cached conversations
+      // can swap in the same React batch instead of rendering an empty frame
+      // between the old and the new session.
+      if (!alreadyActive && engineReady) {
+        hydrateCachedView(id, {
+          activity: nextTask.activity,
+          status: nextTask.status,
+          archived: nextTask.archived
+        })
+      }
       setError(null)
       updateSessionState(source, previous => {
         const task = previous.tasks.find(item => item.id === id)
         return { ...previous, activeTaskId: id,
-          ...(task?.status === 'done' && task.completionUnread ? {
-            tasks: previous.tasks.map(item => item.id === id ? { ...item, completionUnread: undefined } : item)
+          ...(!alreadyActive && task?.completionUnread ? {
+            tasks: previous.tasks.map(item => item.id === id ? { ...item, completionUnread: undefined, manualUnread: undefined } : item)
           } : {}) }
       })
       if (alreadyActive && (!isHistoryReady(id) || Boolean(chat.historyError))) {
@@ -2096,7 +2122,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       }
       setDraftFocusRequest(previous => ({ source, taskId: id, token: (previous?.token ?? 0) + 1 }))
     },
-    [source, isHistoryReady, chat.historyError, triggerForceHistory]
+    [engineReady, flushSessionDrafts, hydrateCachedView, source, isHistoryReady, chat.historyError, triggerForceHistory]
   )
 
   const renameTask = useCallback(
@@ -2113,6 +2139,10 @@ export function useSessionController(options?: SessionControllerOptions) {
     updateTask(id, { pinned: pinned || undefined })
   }, [updateTask])
 
+  const setTaskUnread = useCallback((id: string, unread: boolean): void => {
+    setSessionTaskUnread(source, id, unread)
+  }, [source])
+
   const setTaskLabelColor = useCallback((id: string, color: SessionTaskLabelColor | undefined): void => {
     if (color !== undefined && !SESSION_TASK_LABEL_COLORS.includes(color)) return
     updateTask(id, { labelColor: color })
@@ -2122,15 +2152,48 @@ export function useSessionController(options?: SessionControllerOptions) {
     (id: string, archived = true): void => {
       const task = getSessionState(source).tasks.find((item) => item.id === id)
       if (!task) return
+      const previousPinned = task.pinned
+      const previousUpdatedAt = task.updatedAt
       sessionViewCache.setArchived(epoch, source, id, archived)
       updateSessionState(source, (previous) => ({
         ...previous,
         tasks: previous.tasks.map((item) =>
           item.id === id
-            ? { ...item, archived, archivedAt: archived ? Date.now() : undefined, updatedAt: Date.now() }
+            ? {
+                ...item,
+                archived,
+                archivedAt: archived ? Date.now() : undefined,
+                pinned: previousPinned,
+                updatedAt: previousUpdatedAt
+              }
             : item
         )
       }))
+      if (archived) {
+        toast.info(`已归档「${task.title}」`, {
+          durationMs: 6000,
+          action: {
+            label: '撤销',
+            onClick: () => {
+              sessionViewCache.setArchived(epoch, source, id, false)
+              updateSessionState(source, (previous) => ({
+                ...previous,
+                tasks: previous.tasks.map((item) =>
+                  item.id === id
+                    ? {
+                        ...item,
+                        archived: false,
+                        archivedAt: undefined,
+                        pinned: previousPinned,
+                        updatedAt: previousUpdatedAt
+                      }
+                    : item
+                )
+              }))
+            }
+          }
+        })
+      }
     },
     [epoch, source]
   )
@@ -2217,6 +2280,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       const task = currentState.tasks.find((item) => item.id === id)
       if (!task) return
       const alreadyActive = currentState.activeTaskId === id
+      setPreserveConversationOnSwitch(!alreadyActive)
       sessionViewCache.setArchived(epoch, source, id, false)
       updateSessionState(source, (previous) => ({
         ...previous,
@@ -2242,6 +2306,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     [epoch, source, isHistoryReady, chat.historyError, triggerForceHistory]
   )
   const showHome = useCallback((): void => {
+    setPreserveConversationOnSwitch(false)
     flushSessionDrafts(source)
     detachView({ sessionId: activeId ?? undefined, saveSnapshot: true })
     setError(null)
@@ -3737,6 +3802,63 @@ export function useSessionController(options?: SessionControllerOptions) {
     setDraft(`${prefix}${mentionToken(mention)}：\n`, [...latest.mentions, mention])
   }, [source, activeId, epoch, setDraft])
 
+  const autoArchiveScannedRef = useRef<string>('')
+  useEffect(() => {
+    const thresholdDays = settings.autoArchiveInactiveDays ?? 0
+    if (!engineReady || thresholdDays <= 0) return
+    const scanKey = `${epoch}\0${source}\0${thresholdDays}`
+    if (autoArchiveScannedRef.current === scanKey) return
+    autoArchiveScannedRef.current = scanKey
+    const snapshot = getSessionState(source)
+    const candidateIds = selectAutoArchiveCandidateIds(snapshot.tasks, snapshot.activeTaskId, thresholdDays)
+    if (!candidateIds.length) return
+    const candidateSet = new Set(candidateIds)
+    const previousMeta = new Map(
+      snapshot.tasks
+        .filter((item) => candidateSet.has(item.id))
+        .map((item) => [item.id, { pinned: item.pinned, updatedAt: item.updatedAt }])
+    )
+    const archivedAt = Date.now()
+    for (const id of candidateIds) sessionViewCache.setArchived(epoch, source, id, true)
+    updateSessionState(source, (previous) => ({
+      ...previous,
+      tasks: previous.tasks.map((item) => {
+        const saved = previousMeta.get(item.id)
+        if (!saved || item.archived) return item
+        return {
+          ...item,
+          archived: true,
+          archivedAt,
+          pinned: saved.pinned,
+          updatedAt: saved.updatedAt
+        }
+      })
+    }))
+    toast.info(`已自动归档 ${candidateIds.length} 条超过 ${thresholdDays} 天未活跃的会话`, {
+      durationMs: 8000,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          for (const id of candidateIds) sessionViewCache.setArchived(epoch, source, id, false)
+          updateSessionState(source, (previous) => ({
+            ...previous,
+            tasks: previous.tasks.map((item) => {
+              const saved = previousMeta.get(item.id)
+              if (!saved) return item
+              return {
+                ...item,
+                archived: false,
+                archivedAt: undefined,
+                pinned: saved.pinned,
+                updatedAt: saved.updatedAt
+              }
+            })
+          }))
+        }
+      }
+    })
+  }, [engineReady, epoch, source, settings.autoArchiveInactiveDays])
+
   const archivedTasks = useMemo(() => state.tasks.filter((task) => task.archived === true), [state.tasks])
   const workspaceHistory = useMemo(
     () => sessionWorkspaceChoices(source, state.tasks, activeWorkspacePath),
@@ -3886,6 +4008,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     ready: engineReady,
     modelReady: !activeId || sessionModelReady,
     loading: Boolean(activeId && engineReady && !restored && !previewReady),
+    preserveConversationOnSwitch,
     historyReady: !activeId || (restored && isHistoryReady(activeId)),
     historyRecovery: activeId && chat.connection.scope?.source === epoch && chat.connection.scope.sessionId === activeId
       ? chat.connection : null,
@@ -3934,6 +4057,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     stopTask,
     renameTask,
     setTaskPinned,
+    setTaskUnread,
     setTaskLabelColor,
     archiveTask,
     deleteTask,
