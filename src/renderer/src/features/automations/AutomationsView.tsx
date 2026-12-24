@@ -119,8 +119,8 @@ export function AutomationsView(props: {
         <ActionMenu label={`自动化 ${job.name} 更多操作`} disabled={Boolean(busy)} items={[
           { id: 'edit', label: '编辑计划', icon: 'pencil', onSelect: () => open(job) },
           ...(capabilities?.runHistory ? [{ id: 'runs', label: '运行记录', icon: 'output' as const, onSelect: () => open(job, 'runs') }] : []),
-          { id: 'enabled', label: job.enabled ? '暂停未来触发' : '恢复计划', icon: job.enabled ? 'stop' : 'play', disabled: !job.enabled && capabilities?.executionSupported === false, onSelect: () => mutate(job) },
-          { id: 'delete', label: '删除计划', icon: 'trash', danger: true, onSelect: () => setRemoving(job) }
+          { id: 'enabled', label: job.enabled ? '暂停未来触发' : '恢复计划', icon: job.enabled ? 'stop' : 'play', separatorBefore: true, disabled: !job.enabled && capabilities?.executionSupported === false, onSelect: () => mutate(job) },
+          { id: 'delete', label: '删除计划', icon: 'trash', danger: true, separatorBefore: true, onSelect: () => setRemoving(job) }
         ]} />
       </article>)}</div> : <div className="automation-empty"><Icon name="clock-outline" size={28} /><h3>{jobs.length ? '没有匹配的自动化' : '还没有自动化'}</h3><p>{jobs.length ? '换一个名称或关键词试试。' : capabilities?.targets.includes('standalone') ? '写下重复任务，选择时间即可开始，无需先打开项目。' : '从已有聊天创建定时计划。'}</p></div>}
     </>}

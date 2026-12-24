@@ -28,7 +28,7 @@ import { presentClientIssue } from '@renderer/core/errors/client-issue'
 import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { directoryListingFeedback, isInvalidArgumentFailure, sessionToolFeedback } from '../tool-feedback'
 import type { ReadActivityFileSummary, ReadActivityLineRange } from '../activity-presentation'
-import { quietToolIcon } from './quiet-tool-icon'
+import { ToolIcon } from './tool-icon'
 import { FileGlyph } from '../../explorer/FileGlyph'
 import './command-receipt.css'
 
@@ -272,7 +272,7 @@ export const CompactToolRow = memo(function CompactToolRow({
         onClick={() => setMemory(!open)}
       >
         {quiet ? <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
-          <Icon size={13} name={state === 'waiting' ? 'clock-outline' : state === 'cancelled' ? 'stop' : state === 'unknown' ? 'info' : quietToolIcon(tool.name)} />
+          {state === 'waiting' ? <Icon size={13} name="clock-outline" /> : state === 'cancelled' ? <Icon size={13} name="stop" /> : state === 'unknown' ? <Icon size={13} name="info" /> : <ToolIcon name={tool.name} size={13} />}
         </span> : <span className={`logline__dot logline__dot--${dot}`} title={statusLabel} aria-hidden="true" />}
         <span className={`logline__name${!quiet && state === 'error' && !skipped && !partialSuccess ? ' logline__name--error' : ''}`}>{label}</span>
         {!quiet ? <span className="pending-card__hint">{statusLabel}{tool.durationMs !== undefined ? ` · ${tool.durationMs} ms` : ''}</span> : null}

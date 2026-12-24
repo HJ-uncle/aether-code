@@ -23,6 +23,30 @@ function snapshot(items: FinalResult['items']): ChatRecoverySnapshot {
     projection: [{ content: 'Delivered' }, { finalResult: published }] }
 }
 
+test('initial-display recovery index restores older run state without loading older bodies', () => {
+  const older: RootRun = { ...run, runId: 'older-run', turnId: 'older-turn', userMessageId: 'older-user',
+    assistantMessageId: 'older-answer', seq: 0, status: 'failed', error: 'older failure', updatedAt: 2 }
+  const input = snapshot([])
+  input.history = [
+    { id: older.userMessageId, role: 'user', content: 'Older request', conversationId: older.turnId },
+    { id: older.assistantMessageId, role: 'assistant', content: '', conversationId: older.turnId },
+    ...input.history,
+  ]
+  input.runs = [run]
+  input.executionRecovery = { schemaVersion: 1, runs: [older, run] }
+
+  const restored = restoreChatSnapshot(input)
+  expect(restored.messages.find(message => message.id === older.assistantMessageId)).toMatchObject({
+    runId: older.runId,
+    status: 'error',
+    error: 'older failure',
+  })
+  expect(restored.messages.find(message => message.id === run.assistantMessageId)).toMatchObject({
+    runId: run.runId,
+    status: 'done',
+  })
+})
+
 test('cold recovery retains only current non-reverted result cards without rewriting the checkpoint', () => {
   const input = snapshot([published.items[1]])
   const before = structuredClone(input.projection)

@@ -4,7 +4,7 @@
     <li>如何查看当前生效的配置来源，以及修改配置文件后的生效方式</li>
     <li>六级配置合并顺序与托管 <code>settings.json</code> 的字段锁定规则</li>
     <li><code>aether.json</code> 全字段与桌面设置对照、项目信任模式及 <code>env</code> 白名单</li>
-    <li><code>osmMode</code> 四档真实差异与 <code>cli-lite</code> / <code>full</code> 运行档案切换</li>
+    <li><code>osmMode</code> 双档真实差异与 <code>cli-lite</code> / <code>full</code> 运行档案切换</li>
   </ul>
 </div>
 
@@ -182,8 +182,8 @@
     </tr>
     <tr>
       <td><code>osmMode</code></td>
-      <td><code>balanced</code>（默认）<br><code>off</code> | <code>max</code><br><code>methodology</code></td>
-      <td>无桌面开关，通过 <code>aether.json</code> 或 <code>OSM_MODE</code> 配置，重启引擎生效。项目允许；托管默认；控制可用工具集、预算倍率与方法论目录。</td>
+      <td><code>balanced</code>（默认）<br><code>off</code></td>
+      <td>无桌面开关，通过 <code>aether.json</code> 或 <code>OSM_MODE</code> 配置，重启引擎生效。项目允许；托管默认；控制可用工具集与预算倍率。原 <code>methodology</code> / <code>max</code> 档位与 <code>os-*</code> 方法论技能已下线，遗留值回退 <code>balanced</code>。</td>
     </tr>
     <tr>
       <td><code>skillsPath</code></td>
@@ -329,9 +329,9 @@
   </tbody>
 </table>
 
-<h2 id="osm-mode">能力与方法论档位（osmMode）</h2>
-<p><code>osmMode</code> 调节代理的工具范围、历史与输出预算倍率以及工程方法论引导。桌面设置暂无图形开关，可在 <code>~/.aether/aether.json</code>（或项目 <code>.ae/aether.json</code>）中写入 <code>osmMode</code>，或设置环境变量 <code>OSM_MODE</code>，重启引擎生效。</p>
-<p><strong>选型建议</strong>：日常使用保持默认 <code>balanced</code> 即可；只需精简核心工具直出时选 <code>off</code>；只有需要完整工程方法论引导、并在大型任务中追求最大上下文压缩时，再切到 <code>methodology</code> 或 <code>max</code>。</p>
+<h2 id="osm-mode">能力档位（osmMode）</h2>
+<p><code>osmMode</code> 调节代理的工具范围以及历史与输出预算倍率。桌面设置暂无图形开关，可在 <code>~/.aether/aether.json</code>（或项目 <code>.ae/aether.json</code>）中写入 <code>osmMode</code>，或设置环境变量 <code>OSM_MODE</code>，重启引擎生效。</p>
+<p><strong>选型建议</strong>：日常使用保持默认 <code>balanced</code> 即可；只需精简核心工具直出时选 <code>off</code>。原 <code>methodology</code> / <code>max</code> 方法论档位及 7 项 <code>os-*</code> 技能包已下线，不再注入方法论提示词、不再覆写压缩阈值，也不再自动创建 <code>.ae/openspec/</code> 目录。</p>
 
 <table>
   <thead>
@@ -339,7 +339,7 @@
       <th>档位</th>
       <th>可用工具范围</th>
       <th>历史与输出倍率</th>
-      <th>压缩阈值与方法论目录</th>
+      <th>压缩阈值</th>
     </tr>
   </thead>
   <tbody>
@@ -347,25 +347,13 @@
       <td class="nowrap"><code>off</code></td>
       <td>收敛为 21 项核心基础工具</td>
       <td class="nowrap">×1（历史 20K / 输出 4K）</td>
-      <td>沿用默认压缩比 <code>0.92</code>；不注入方法论，不建 <code>.ae/openspec/</code></td>
+      <td>沿用默认压缩比 <code>0.92</code></td>
     </tr>
     <tr>
       <td class="nowrap"><code>balanced</code><span class="cell-sub">默认</span></td>
-      <td>全部授权工具（与 <code>methodology</code> / <code>max</code> 相同）</td>
-      <td class="nowrap">×2（历史 40K / 输出 8K）</td>
-      <td>沿用默认压缩比 <code>0.92</code>；不注入方法论，不建 <code>.ae/openspec/</code></td>
-    </tr>
-    <tr>
-      <td class="nowrap"><code>methodology</code></td>
       <td>全部授权工具</td>
       <td class="nowrap">×2（历史 40K / 输出 8K）</td>
-      <td>沿用默认压缩比 <code>0.92</code>；注入工程方法论与 7 项 <code>os-*</code> 技能，自动准备 <code>.ae/openspec/</code></td>
-    </tr>
-    <tr>
-      <td class="nowrap"><code>max</code></td>
-      <td>全部授权工具</td>
-      <td class="nowrap">×4（历史 80K / 输出 16K）</td>
-      <td>遗留 <code>tokenBudget</code> 倍率 ×5；循环内压缩阈值（<code class="code-wrap">COMPRESS_THRESHOLD_RATIO</code>）覆写为 <strong><code>0.7</code></strong>（不影响回合后 <code class="code-wrap">AUTO_COMPACT_THRESHOLD_RATIO</code>），保留方法论与 <code>.ae/openspec/</code></td>
+      <td>沿用默认压缩比 <code>0.92</code></td>
     </tr>
   </tbody>
 </table>

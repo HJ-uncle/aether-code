@@ -79,6 +79,8 @@ export const IPC = {
     mediaInstallFfmpeg: 'media:install-ffmpeg',
     mediaCancelFfmpegInstall: 'media:cancel-ffmpeg-install',
     mediaPickFfmpegDirectory: 'media:pick-ffmpeg-directory',
+    mediaClearFfmpeg: 'media:clear-ffmpeg',
+    localToolchainsInspect: 'local-toolchains:inspect',
     engineCancelAttachmentUpload: 'engine:cancel-attachment-upload',
     engineStreamStart: 'engine:stream:start',
     engineStreamAbort: 'engine:stream:abort',
@@ -91,6 +93,8 @@ export const IPC = {
     settingsUpdate: 'settings:update',
     graphicsGetSnapshot: 'graphics:get-snapshot',
     graphicsResetRecovery: 'graphics:reset-recovery',
+    cacheGetStats: 'cache:get-stats',
+    cacheClear: 'cache:clear',
     settingsRemoteTokenStatus: 'settings:remote-token-status',
     settingsRemoteAuthStatus: 'settings:remote-auth-status',
     settingsSetRemoteToken: 'settings:set-remote-token',
@@ -844,7 +848,7 @@ export interface FfmpegInstallResult {
   ffmpegPath?: string
   ffprobePath?: string
   ffmpegVersion?: string
-  videoEncoder?: 'libx264' | 'h264_mf'
+  videoEncoder?: 'libx264' | 'h264_mf' | 'h264_videotoolbox'
   message: string
 }
 
@@ -854,8 +858,44 @@ export interface FfmpegPickDirectoryResult {
   ffmpegPath?: string
   ffprobePath?: string
   ffmpegVersion?: string
-  videoEncoder?: 'libx264' | 'h264_mf'
+  videoEncoder?: 'libx264' | 'h264_mf' | 'h264_videotoolbox'
   message: string
+}
+
+export interface FfmpegClearResult {
+  cleared: boolean
+  message: string
+}
+
+export type LocalToolchainId = 'node' | 'python' | 'git' | 'ripgrep' | 'ffmpeg'
+
+export type LocalToolchainSource =
+  | 'env'
+  | 'system'
+  | 'configured'
+  | 'managed'
+  | 'bundled'
+  | 'missing'
+
+export interface LocalToolchainStatus {
+  id: LocalToolchainId
+  name: string
+  available: boolean
+  source: LocalToolchainSource
+  version?: string
+  path?: string
+  detail?: string
+  hasManagedConfig?: boolean
+}
+
+export interface LocalToolchainsSnapshot {
+  platform: string
+  arch: string
+  checkedAt: number
+  tools: LocalToolchainStatus[]
+  managedFfmpegRoot: string
+  /** Whether one-click managed FFmpeg download is available on this platform/environment. */
+  ffmpegOneClickSupported: boolean
 }
 
 /** Multipart upload to an engine route (skill/knowledge imports). */
@@ -1163,6 +1203,19 @@ export interface CopyIntoWorkspaceResult {
   /** 相对工作区根的路径 —— 引擎的 attachments[].name 用的就是这个 */
   relativePath: string
   size: number
+}
+
+export interface ClientCacheStats {
+  thumbnailFiles: number
+  thumbnailBytes: number
+  httpCacheBytes: number
+}
+
+export interface ClientCacheClearResult {
+  removedThumbnailFiles: number
+  freedThumbnailBytes: number
+  freedHttpCacheBytes: number
+  after: ClientCacheStats
 }
 
 // ==================== 版本控制契约 ====================

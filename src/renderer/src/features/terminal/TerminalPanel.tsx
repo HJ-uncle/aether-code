@@ -154,7 +154,7 @@ function ScopedSessionTerminalPanel({ sessionId, cwd, jobs, active, reveal, onCl
     </div>
     <div className="work-terminal-panel__jobs" id={`${panelId}-jobs`} role="tabpanel" aria-labelledby={`${panelId}-jobs-tab`} hidden={view !== 'jobs'}>
       {available.length ? <PreviewSplit className="work-terminal-panel__split" storageKey="aether:work-terminal-jobs-list"
-        label="后台运行列表" dividerLabel="调整后台运行列表与日志宽度" defaultRatio={28}
+        label="后台运行列表" dividerLabel="调整后台运行列表与日志宽度" defaultRatio={28} listPosition="end"
         list={<nav className="work-terminal-panel__list" aria-label="后台运行列表">
         {services.running.length ? <><h4>运行中</h4>{services.running.map(row)}</> : null}
         {services.history.length ? <><h4>历史记录</h4>{services.history.map(row)}</> : null}

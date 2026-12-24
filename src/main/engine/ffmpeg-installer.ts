@@ -12,13 +12,16 @@ import { execFile } from 'node:child_process'
 import { createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync, chmodSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { engineGlobalDir } from './runtime'
+import { ffmpegExeName, managedFfmpegRoot } from './ffmpeg-paths'
 import { logger } from './logger'
 import type {
+  FfmpegClearResult,
   FfmpegInstallProgress,
   FfmpegInstallResult,
   FfmpegPickDirectoryResult
 } from '../../shared/ipc'
+
+export { managedFfmpegRoot }
 
 const execFileAsync = promisify(execFile)
 
@@ -41,11 +44,7 @@ let activeInstall: {
 } | null = null
 
 function exeName(base: 'ffmpeg' | 'ffprobe'): string {
-  return process.platform === 'win32' ? `${base}.exe` : base
-}
-
-export function managedFfmpegRoot(): string {
-  return join(engineGlobalDir(), 'tools', 'ffmpeg')
+  return ffmpegExeName(base)
 }
 
 function isAllowedDownloadUrl(raw: string): boolean {
@@ -61,6 +60,18 @@ function isAllowedDownloadUrl(raw: string): boolean {
   }
 }
 
+export function canOneClickInstallFfmpeg(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+  downloadUrlOverride: string | undefined = process.env.AETHER_FFMPEG_DOWNLOAD_URL
+): boolean {
+  const override = downloadUrlOverride?.trim()
+  if (override) {
+    return isAllowedDownloadUrl(override)
+  }
+  return (platform === 'win32' && arch === 'x64') || (platform === 'linux' && arch === 'x64')
+}
+
 function resolveDownloadSources(): string[] {
   const override = process.env.AETHER_FFMPEG_DOWNLOAD_URL?.trim()
   if (override) {
@@ -74,6 +85,9 @@ function resolveDownloadSources(): string[] {
   }
   if (process.platform === 'linux' && process.arch === 'x64') {
     return [...LINUX_X64_SOURCES]
+  }
+  if (process.platform === 'darwin') {
+    throw new Error('当前 macOS 平台暂不内置 FFmpeg 一键下载，推荐使用 Homebrew（brew install ffmpeg）全局安装，或手动安装后点击「选择已有目录」。')
   }
   throw new Error(`暂不支持当前平台（${process.platform}-${process.arch}）的一键下载，请安装 FFmpeg 后点击「选择已有目录」。`)
 }
@@ -91,7 +105,7 @@ interface VerifiedFfmpegPair {
   ffmpegPath: string
   ffprobePath: string
   ffmpegVersion: string
-  videoEncoder: 'libx264' | 'h264_mf'
+  videoEncoder: 'libx264' | 'h264_mf' | 'h264_videotoolbox'
 }
 
 export async function verifyFfmpegPair(ffmpegPath: string, ffprobePath: string): Promise<VerifiedFfmpegPair> {
@@ -107,12 +121,13 @@ export async function verifyFfmpegPair(ffmpegPath: string, ffprobePath: string):
 
   const hasLibx264 = /\blibx264\b/.test(encodersRes.stdout)
   const hasH264Mf = /\bh264_mf\b/.test(encodersRes.stdout)
-  const videoEncoder = hasLibx264 ? 'libx264' : hasH264Mf ? 'h264_mf' : null
-  const hasAac = /\baac\b/.test(encodersRes.stdout)
+  const hasH264Vt = /\bh264_videotoolbox\b/.test(encodersRes.stdout)
+  const videoEncoder = hasLibx264 ? 'libx264' : hasH264Mf ? 'h264_mf' : hasH264Vt ? 'h264_videotoolbox' : null
+  const hasAac = /\b(?:aac|aac_at)\b/.test(encodersRes.stdout)
   const hasMp4 = /\bmp4\b/.test(muxersRes.stdout)
 
   const reasons: string[] = []
-  if (!videoEncoder) reasons.push('缺少 H.264 编码器（libx264 / h264_mf）')
+  if (!videoEncoder) reasons.push('缺少 H.264 编码器（libx264 / h264_mf / h264_videotoolbox）')
   if (!hasAac) reasons.push('缺少 AAC 音频编码器')
   if (!hasMp4) reasons.push('缺少 MP4 封装器')
   if (reasons.length) {
@@ -493,5 +508,38 @@ export async function pickFfmpegDirectory(ownerWindow: BrowserWindow | null): Pr
       configured: false,
       message: err instanceof Error ? err.message : '所选目录中的 FFmpeg 无法通过能力核验。'
     }
+  }
+}
+
+export function clearManagedFfmpeg(globalDir?: string): FfmpegClearResult {
+  if (activeInstall) {
+    return {
+      cleared: false,
+      message: 'FFmpeg 正在安装中，请先取消安装后再移除。'
+    }
+  }
+  const root = managedFfmpegRoot(globalDir)
+  const cfgPath = join(root, 'config.json')
+  const binDir = join(root, 'bin')
+  let removedAny = false
+
+  if (existsSync(cfgPath)) {
+    rmSync(cfgPath, { force: true, maxRetries: 4, retryDelay: 80 })
+    removedAny = true
+  }
+  if (existsSync(binDir)) {
+    rmSync(binDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 80 })
+    removedAny = true
+  }
+  if (!removedAny) {
+    return {
+      cleared: false,
+      message: '当前没有可移除的 Aether 托管或自定义 FFmpeg 配置。'
+    }
+  }
+  logger.info(`[ffmpeg-installer] cleared managed FFmpeg artifacts under ${root}`)
+  return {
+    cleared: true,
+    message: '已移除 Aether 托管与自定义 FFmpeg 配置（不影响系统全局安装的版本）。'
   }
 }

@@ -2,7 +2,7 @@ import type { RootRun } from '@shared/root-run'
 import type { EngineHistoryRow } from './chat-history'
 import { replayMessages } from './chat-history'
 import { isHistoryDisplayRow } from './history-page'
-import { applyRootRuns } from './root-run-state'
+import { applyRootRuns, mergeRootRun, normalizeRootRun } from './root-run-state'
 import { applyHistoryFinalResult } from './final-result'
 import { isRootFollowupFor, normalizeRootFollowupMessage } from './root-followup-message'
 import { peerDeliveryOrigin } from './peer-delivery-origin'
@@ -28,6 +28,10 @@ export interface DisplayHistoryPage {
   mutationRevision: string
   backend: 'jsonl' | 'sqlite'
   completeness: DisplayHistoryCompleteness
+  /** Lightweight pages may stop before the requested turn count at a byte boundary. */
+  pageTruncated?: boolean
+  /** Root-run metadata for the materialized page; legacy engines may omit it. */
+  rootRuns?: RootRun[]
 }
 export interface DisplayHistoryCache {
   sessionId: string
@@ -36,6 +40,50 @@ export interface DisplayHistoryCache {
   /** A changed mutation epoch must not revive an unloaded, stale snapshot body. */
   invalidatedTurnIds: ReadonlySet<string>
 }
+
+export type DisplayHistoryErrorCode =
+  | 'display.response_invalid'
+  | 'display.loaded_ids_mismatch'
+  | 'display.anchor_not_found'
+  | 'display.user_turn_count_mismatch'
+  | 'display.revision_changed'
+  | 'display.turns_omitted_invalid'
+  | 'display.duplicate_message_id'
+  | 'display.leading_non_user_row'
+  | 'display.root_run_invalid'
+  | 'display.missing_body'
+  | 'display.request_failed'
+
+export interface DisplayHistoryErrorContext {
+  anchorMessageId?: string
+  limit?: number
+  httpCode?: number
+  expectedCount?: number
+  actualCount?: number
+  expectedRevision?: string
+  actualRevision?: string
+}
+
+/** A safe, machine-readable failure from the display-history protocol. */
+export class DisplayHistoryError extends Error {
+  readonly code: DisplayHistoryErrorCode
+  readonly context: DisplayHistoryErrorContext
+
+  constructor(code: DisplayHistoryErrorCode, message: string, context: DisplayHistoryErrorContext = {}) {
+    super(`${message}（${code}）`)
+    this.name = 'DisplayHistoryError'
+    this.code = code
+    this.context = context
+  }
+}
+
+/**
+ * The navigation catalog is cheap and intentionally retained for the whole
+ * session. Turn bodies are not: after a user has browsed thousands of turns,
+ * retaining every reconstructed message tree makes the renderer grow without
+ * bound even though only a small window is mounted.
+ */
+export const DISPLAY_BODY_CACHE_LIMIT = 96
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -54,53 +102,114 @@ function rowIdentity(row: EngineHistoryRow): DisplayAdmission {
 }
 
 /** Index and whole-turn bodies must describe the same response, never raw row pages. */
-export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limit = 2): DisplayHistoryPage {
-  const invalid = (): never => { throw new Error('完整对话记录格式不正确，请重新加载') }
-  if (!record(raw) || raw.schemaVersion !== 1 || !Array.isArray(raw.turns) || !Array.isArray(raw.messages) ||
+export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limit = 2, inherited?: DisplayHistoryPage): DisplayHistoryPage {
+  const invalid = (
+    code: DisplayHistoryErrorCode = 'display.response_invalid',
+    message = '完整对话记录格式不正确，请重新加载',
+    context: DisplayHistoryErrorContext = {}
+  ): never => {
+    throw new DisplayHistoryError(code, message, {
+      ...(anchorMessageId ? { anchorMessageId } : {}),
+      limit,
+      ...context
+    })
+  }
+  if (!record(raw) || raw.schemaVersion !== 1 || !Array.isArray(raw.messages) ||
     !Array.isArray(raw.loadedTurnIds) || !identity(raw.revision) || !identity(raw.mutationRevision) ||
     !['jsonl', 'sqlite'].includes(String(raw.backend)) || !['complete', 'sqlite_compacted'].includes(String(raw.completeness)) ||
     raw.grouping !== undefined && raw.grouping !== 'root' ||
     !Number.isSafeInteger(limit) || limit < 1 || limit > 10) return invalid()
-  const turns: DisplayHistoryTurn[] = [], ids = new Set<string>()
-  for (const value of raw.turns) {
-    if (!record(value) || !identity(value.userMessageId) || ids.has(value.userMessageId) || typeof value.preview !== 'string' ||
+  const hasTurns = Array.isArray(raw.turns)
+  if (!hasTurns) {
+    if (raw.turns !== undefined || raw.turnsOmitted !== true || !inherited ||
+      raw.revision !== inherited.revision || raw.mutationRevision !== inherited.mutationRevision || raw.grouping !== inherited.grouping ||
+      raw.backend !== inherited.backend || raw.completeness !== inherited.completeness) {
+      return invalid('display.turns_omitted_invalid', '历史目录版本不一致，请重新加载', {
+        expectedRevision: inherited?.revision,
+        actualRevision: typeof raw.revision === 'string' ? raw.revision : undefined
+      })
+    }
+  }
+  let rootRuns: RootRun[] | undefined
+  if (raw.rootRuns !== undefined) {
+    if (!Array.isArray(raw.rootRuns)) return invalid('display.root_run_invalid', '历史运行记录格式不正确，请重新加载')
+    let normalized: Array<RootRun | undefined>
+    try {
+      normalized = raw.rootRuns.map(normalizeRootRun)
+    } catch {
+      return invalid('display.root_run_invalid', '历史运行记录格式不正确，请重新加载')
+    }
+    if (normalized.some(run => !run)) return invalid('display.root_run_invalid', '历史运行记录格式不正确，请重新加载')
+    rootRuns = normalized as RootRun[]
+  }
+  const turns: DisplayHistoryTurn[] = hasTurns ? [] : inherited!.turns
+  const ids = hasTurns ? new Set<string>() : undefined
+  if (hasTurns) for (const value of raw.turns as unknown[]) {
+    if (!record(value) || !identity(value.userMessageId) || ids?.has(value.userMessageId) || typeof value.preview !== 'string' ||
       value.conversationId !== undefined && !identity(value.conversationId) ||
       value.createdAt !== undefined && (typeof value.createdAt !== 'number' || !Number.isFinite(value.createdAt) || !Number.isFinite(new Date(value.createdAt).getTime()))) return invalid()
     const origin: DisplayHistoryTurnOrigin | undefined =
       value.origin === 'human' || value.origin === 'peer' || value.origin === 'system'
         ? value.origin
         : undefined
-    ids.add(value.userMessageId)
+    ids?.add(value.userMessageId)
     turns.push({ userMessageId: value.userMessageId, preview: value.preview,
       ...(typeof value.conversationId === 'string' ? { conversationId: value.conversationId } : {}),
       ...(typeof value.createdAt === 'number' ? { createdAt: value.createdAt } : {}),
       ...(origin ? { origin } : {}) })
   }
   const start = anchorMessageId ? turns.findIndex(turn => turn.userMessageId === anchorMessageId) : Math.max(0, turns.length - limit)
-  if (start < 0) return invalid()
+  if (start < 0) return invalid('display.anchor_not_found', '请求的历史锚点不存在，请刷新会话')
   const expected = turns.slice(start, start + limit).map(turn => turn.userMessageId)
-  if (raw.loadedTurnIds.length !== expected.length || raw.loadedTurnIds.some((id, index) => id !== expected[index])) return invalid()
+  const pageTruncated = raw.pageTruncated === true
+  const loadedTurnIds = raw.loadedTurnIds as unknown[]
+  const idsMatchPrefix = loadedTurnIds.every((id, index) => id === expected[index])
+  // An initial byte-bounded page may retain the newest suffix of the normal
+  // tail window. Anchored pages must keep their anchor at the front, so only
+  // the no-anchor request accepts a suffix.
+  const idsMatchSuffix = !anchorMessageId && pageTruncated && loadedTurnIds.length > 0 &&
+    loadedTurnIds.every((id, index) => id === expected[expected.length - loadedTurnIds.length + index])
+  const validLength = pageTruncated
+    ? loadedTurnIds.length > 0 && loadedTurnIds.length <= expected.length
+    : loadedTurnIds.length === expected.length
+  if (!(idsMatchPrefix || idsMatchSuffix) || !validLength) {
+    return invalid('display.loaded_ids_mismatch', '完整对话记录格式不正确：历史分页返回的回合不完整，请重试', {
+      expectedCount: expected.length,
+      actualCount: raw.loadedTurnIds.length
+    })
+  }
   const rowIds = new Set<string>(), userIds: string[] = []
   let admission: DisplayAdmission | undefined
   for (const row of raw.messages) {
-    if (!isHistoryDisplayRow(row) || rowIds.has(row.id!)) return invalid()
+    if (!isHistoryDisplayRow(row)) return invalid()
+    if (rowIds.has(row.id!)) return invalid('display.duplicate_message_id', '历史消息存在重复标识，请重新加载')
     rowIds.add(row.id!)
     if (row.role === 'user') {
       const current = rowIdentity(row)
       // Only an opted-in response may include extra user rows in one body.
       // Peer handoffs and root supplements belong to the original admission.
-      if (raw.grouping !== 'root' || ids.has(row.id!) || !isRootFollowupFor(current, admission) && !current.collaborationOrigin) {
+      const isIndexedUser = ids ? ids.has(row.id!) : turns.some(turn => turn.userMessageId === row.id)
+      if (raw.grouping !== 'root' || isIndexedUser || !isRootFollowupFor(current, admission) && !current.collaborationOrigin) {
         userIds.push(row.id!)
         admission = current
       }
     }
     // A leading assistant/tool is precisely the split-turn failure this protocol removes.
-    if (!userIds.length || row.role === 'system' && row.metadata?.isCompactSummary) return invalid()
+    if (!userIds.length) return invalid('display.leading_non_user_row', '历史回合缺少用户消息，请重试')
+    if (row.role === 'system' && row.metadata?.isCompactSummary) return invalid()
   }
-  if (userIds.length !== expected.length || userIds.some((id, index) => id !== expected[index])) return invalid()
-  return { schemaVersion: 1, ...(raw.grouping === 'root' ? { grouping: 'root' as const } : {}), turns, messages: raw.messages as EngineHistoryRow[], loadedTurnIds: expected,
+  const admittedTurnIds = pageTruncated ? raw.loadedTurnIds as string[] : expected
+  if (userIds.length !== admittedTurnIds.length || userIds.some((id, index) => id !== admittedTurnIds[index])) {
+    return invalid('display.user_turn_count_mismatch', '完整对话记录格式不正确：历史分页返回的回合数量不一致，请重试', {
+      expectedCount: admittedTurnIds.length,
+      actualCount: userIds.length
+    })
+  }
+  return { schemaVersion: 1, ...(raw.grouping === 'root' ? { grouping: 'root' as const } : {}), turns, messages: raw.messages as EngineHistoryRow[], loadedTurnIds: admittedTurnIds,
     revision: raw.revision, mutationRevision: raw.mutationRevision,
-    backend: raw.backend as DisplayHistoryPage['backend'], completeness: raw.completeness as DisplayHistoryCompleteness }
+    backend: raw.backend as DisplayHistoryPage['backend'], completeness: raw.completeness as DisplayHistoryCompleteness,
+    ...(pageTruncated ? { pageTruncated: true } : {}),
+    ...(rootRuns ? { rootRuns } : {}) }
 }
 
 // References are local to this snapshot, never to an earlier cached revision.
@@ -123,15 +232,46 @@ export function initialDisplayCache(sessionId: string, raw: unknown, history: En
   }
 }
 
+export function removeDisplayHistoryTurns(cache: DisplayHistoryCache, removedKeys: ReadonlySet<string>): DisplayHistoryCache {
+  const turns = cache.page.turns.filter(turn => !removedKeys.has(turn.userMessageId) &&
+    (!turn.conversationId || !removedKeys.has(turn.conversationId)))
+  const messages = cache.page.messages.filter(row => {
+    const turnId = row.conversationId ?? row.metadata?.turnId
+    return (!row.id || !removedKeys.has(row.id)) && (!turnId || !removedKeys.has(turnId))
+  })
+  const loadedTurnIds = cache.page.loadedTurnIds.filter(id => !removedKeys.has(id))
+  const bodies = new Map(cache.bodies)
+  const invalidatedTurnIds = new Set(cache.invalidatedTurnIds)
+  for (const key of removedKeys) {
+    bodies.delete(key)
+    invalidatedTurnIds.delete(key)
+  }
+  const rootRuns = cache.page.rootRuns?.filter(run => !removedKeys.has(run.runId) &&
+    !removedKeys.has(run.turnId) && !removedKeys.has(run.userMessageId))
+  return {
+    ...cache,
+    page: { ...cache.page, turns, messages, loadedTurnIds, ...(rootRuns ? { rootRuns } : {}) },
+    bodies,
+    invalidatedTurnIds
+  }
+}
 export function cacheDisplayHistory(sessionId: string, page: DisplayHistoryPage, previous?: DisplayHistoryCache | null): DisplayHistoryCache {
   const prior = previous?.sessionId === sessionId ? previous : undefined
   // A split body cached from an older engine is not a complete root body.
   const changed = Boolean(prior && (prior.page.mutationRevision !== page.mutationRevision || prior.page.grouping !== page.grouping))
-  const known = new Set(page.turns.map(turn => turn.userMessageId))
+  const sameCatalog = Boolean(prior && prior.page.turns === page.turns && !changed)
+  const known = sameCatalog ? undefined : new Set(page.turns.map(turn => turn.userMessageId))
+  const rootRunsById = new Map<string, RootRun>()
+  if (!changed) for (const run of prior?.page.rootRuns ?? []) rootRunsById.set(run.runId, run)
+  for (const run of page.rootRuns ?? []) {
+    const previousRun = rootRunsById.get(run.runId)
+    rootRunsById.set(run.runId, previousRun ? mergeRootRun(previousRun, run) : run)
+  }
+  const mergedPage = rootRunsById.size ? { ...page, rootRuns: [...rootRunsById.values()] } : page
   const bodies = new Map(changed ? [] : prior?.bodies)
   const invalidated = new Set(prior?.invalidatedTurnIds)
   if (changed) for (const turn of prior!.page.turns) invalidated.add(turn.userMessageId)
-  for (const id of bodies.keys()) if (!known.has(id)) { bodies.delete(id); invalidated.add(id) }
+  if (known) for (const id of bodies.keys()) if (!known.has(id)) { bodies.delete(id); invalidated.add(id) }
   let rows: EngineHistoryRow[] = [], userId: string | undefined
   const loaded = new Set(page.loadedTurnIds)
   const save = (): void => {
@@ -146,7 +286,46 @@ export function cacheDisplayHistory(sessionId: string, page: DisplayHistoryPage,
     rows.push(row)
   }
   save()
-  return { sessionId, page, bodies, invalidatedTurnIds: invalidated }
+  // A page that was just read is the most likely page to remain visible. Move
+  // its bodies to the newest end of the insertion-ordered map so a later
+  // bounded cache can evict genuinely old pages first.
+  for (const id of page.loadedTurnIds) {
+    const body = bodies.get(id)
+    if (!body) continue
+    bodies.delete(id)
+    bodies.set(id, body)
+  }
+  return { sessionId, page: mergedPage, bodies, invalidatedTurnIds: invalidated }
+}
+
+/**
+ * Bound the materialized body and run maps; the complete turn catalog and its
+ * stable revisions remain intact. `keepIds` is used for the current page, live
+ * tail, and any explicit operation target so eviction never blanks the active
+ * interaction.
+ *
+ * Root-run metadata is part of the display page, so bounding only `bodies`
+ * would still retain one progressively larger run object for every page the
+ * user visited. That is especially costly on long sessions because the body
+ * cache can already be under its limit while `cache.page.rootRuns` keeps
+ * growing. Keep runs that describe a retained body or an explicitly protected
+ * turn, and drop the rest together with the evicted body window.
+ */
+export function boundDisplayHistoryBodies(cache: DisplayHistoryCache, keepIds: Iterable<string> = [], limit = DISPLAY_BODY_CACHE_LIMIT): DisplayHistoryCache {
+  const requested = [...keepIds].filter(Boolean)
+  const keep = new Set(requested.slice(-Math.max(0, limit)))
+  const bodies = new Map(cache.bodies)
+  for (const id of bodies.keys()) {
+    if (bodies.size <= limit) break
+    if (keep.has(id)) continue
+    bodies.delete(id)
+  }
+  const rootRuns = cache.page.rootRuns?.filter(run =>
+    keep.has(run.runId) || keep.has(run.turnId) || keep.has(run.userMessageId) ||
+    bodies.has(run.userMessageId))
+  const rootRunsChanged = rootRuns && rootRuns.length !== cache.page.rootRuns?.length
+  if (bodies.size === cache.bodies.size && !rootRunsChanged) return cache
+  return { ...cache, page: rootRunsChanged ? { ...cache.page, rootRuns } : cache.page, bodies }
 }
 
 function preserveToolEvidence(preferred: ToolActivity, fallback?: ToolActivity, live = false): ToolActivity {
@@ -243,6 +422,13 @@ function projectDisplayTurn(id: string, stored: ChatMessage[], present: ChatMess
 /** A display read cannot replace a live turn or write back into its reducer state. */
 export function mergeDisplayHistory(cache: DisplayHistoryCache | null, current: ChatMessage[], liveTurnIds: ReadonlySet<string>, runs: RootRun[] = []): ChatMessage[] {
   if (!cache) return current
+  const displayRuns = new Map<string, RootRun>()
+  for (const run of cache.page.rootRuns ?? []) displayRuns.set(run.runId, run)
+  for (const run of runs) {
+    const previous = displayRuns.get(run.runId)
+    displayRuns.set(run.runId, previous ? mergeRootRun(previous, run) : run)
+  }
+  const allRuns = [...displayRuns.values()]
   const order = cache.page.turns.map(turn => turn.userMessageId)
   const byConversation = new Map(cache.page.turns.filter(turn => turn.conversationId).map(turn => [turn.conversationId!, turn.userMessageId]))
   const known = new Set(order), grouped = new Map<string, ChatMessage[]>(), unowned: ChatMessage[] = []
@@ -253,7 +439,7 @@ export function mergeDisplayHistory(cache: DisplayHistoryCache | null, current: 
   const liveRoots = new Set<string>()
   // A complete transcript may contain thousands of turns. Index the run
   // ledger once instead of scanning it again for every cached body.
-  for (const run of runs) {
+  for (const run of allRuns) {
     const owned = runsByUser.get(run.userMessageId) ?? []
     owned.push(run)
     runsByUser.set(run.userMessageId, owned)
@@ -266,7 +452,7 @@ export function mergeDisplayHistory(cache: DisplayHistoryCache | null, current: 
   if (groupedRoots) {
     for (const body of cache.bodies.values()) if (body[0]) remember(body[0])
     for (const message of current) remember(message)
-    for (const run of runs) remember({ id: run.userMessageId, role: 'user', runId: run.runId, conversationId: run.turnId })
+    for (const run of allRuns) remember({ id: run.userMessageId, role: 'user', runId: run.runId, conversationId: run.turnId })
   }
   let userId: string | undefined, admission: DisplayAdmission | undefined
   for (const message of current) {

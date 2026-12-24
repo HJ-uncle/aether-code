@@ -16,7 +16,7 @@ import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { parseToolResult } from './tool-result'
 import { isCommandTool } from '@shared/command-receipt'
 import { toolDisplayName, toolParamSummary, toolPathArg } from './tool-names'
-import { quietToolIcon } from './quiet-tool-icon'
+import { ToolIcon } from './tool-icon'
 import { loadSubagentToolWindow, subagentHistoryScope, subagentDetailOffsetTrail, SubagentHistorySupersededError,
   SUBAGENT_DETAIL_CHUNK_BYTES, SUBAGENT_TOOL_PAGE_SIZE, type SubagentToolWindow } from './subagent-tool-history'
 import { IssueNotice } from '@renderer/ui/IssueNotice'
@@ -118,7 +118,7 @@ export function SubagentToolRow({ call, run, latestSeq, open: controlledOpen, on
   const status = feedback?.label ?? (call.status === 'succeeded' ? '成功' : call.status === 'failed' ? '失败' : call.status === 'cancelled' ? '已取消' : '执行中')
   return <div className="subagent-card__call subagent-card__call--work">
     <button type="button" className="subagent-card__call-toggle" aria-expanded={open} aria-label={`${toolDisplayName(call.name)}${summary ? ` · ${summary}` : ''} · ${status}${readRange ? ` · ${readRange.label}` : ''}`} disabled={!hasDetail} onClick={onToggle ?? (() => setOpen(!open))}>
-      <span className="subagent-card__call-icon" aria-hidden="true">{call.status === 'running' ? <Spinner size={14} /> : <Icon name={quietToolIcon(call.name)} size={16} />}</span>
+      <span className="subagent-card__call-icon" aria-hidden="true">{call.status === 'running' ? <Spinner size={14} /> : <ToolIcon name={call.name} size={16} />}</span>
       <span className="subagent-card__call-name">{toolDisplayName(call.name)}</span>
       {summary && !looksLikeStructuredResult(summary) ? <span className="subagent-card__call-args" title={path || summary}>{summary}</span> : null}
       {call.status !== 'succeeded' ? <span className="subagent-card__call-summary">{status}</span> : null}

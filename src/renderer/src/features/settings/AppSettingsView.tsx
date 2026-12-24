@@ -20,6 +20,7 @@ import { SkillsSettingsView } from './SkillsSettingsView'
 import { KnowledgeSettingsView } from './KnowledgeSettingsView'
 import { McpSettingsView } from './McpSettingsView'
 import { MemorySettingsView } from './MemorySettingsView'
+import { RuntimeEnvironmentSettingsView } from './RuntimeEnvironmentSettingsView'
 import { EditorSettingsView } from './EditorSettingsView'
 import { TerminalSettingsView } from './TerminalSettingsView'
 import { GitSettingsView } from './GitSettingsView'
@@ -216,6 +217,14 @@ const SECTIONS: Section[] = [
     group: '高级',
     description: '管理全局记忆和指定会话的记忆条目。',
     component: MemorySettingsView
+  },
+  {
+    id: 'environment',
+    label: '运行环境',
+    icon: 'code',
+    group: '高级',
+    description: '查看本机 Node、Python、Git、ripgrep 与 FFmpeg 状态，管理托管 FFmpeg。',
+    component: RuntimeEnvironmentSettingsView
   }
 ]
 

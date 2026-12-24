@@ -138,15 +138,19 @@ import type {
   NextStepCacheItem,
   NextStepCacheReadResult,
   NextStepCacheTarget,
+  FfmpegClearResult,
   FfmpegInstallProgress,
   FfmpegInstallResult,
   FfmpegPickDirectoryResult,
+  LocalToolchainsSnapshot,
   EngineWorkspaceAttachmentInput,
   EngineWorkspaceImageThumbnailInput,
   EngineResultImageInput,
   ImageThumbnailResult,
   ResultImageThumbnailResult,
   WorkspaceImageThumbnailResult,
+  ClientCacheStats,
+  ClientCacheClearResult,
   RemoteAttachmentInput,
   RemoteAttachmentResult,
   EngineRequestResult,
@@ -450,6 +454,10 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.mediaCancelFfmpegInstall),
     pickFfmpegDirectory: (): Promise<FfmpegPickDirectoryResult> =>
       ipcRenderer.invoke(IPC.invoke.mediaPickFfmpegDirectory),
+    clearFfmpeg: (): Promise<FfmpegClearResult> =>
+      ipcRenderer.invoke(IPC.invoke.mediaClearFfmpeg),
+    inspectLocalToolchains: (): Promise<LocalToolchainsSnapshot> =>
+      ipcRenderer.invoke(IPC.invoke.localToolchainsInspect),
     onFfmpegInstallProgress: (listener: (progress: FfmpegInstallProgress) => void): (() => void) => {
       const handler = (_e: unknown, progress: FfmpegInstallProgress): void => listener(progress)
       ipcRenderer.on(IPC.event.mediaFfmpegInstallProgress, handler)
@@ -537,6 +545,11 @@ const api = {
       ipcRenderer.on(IPC.event.graphicsChanged, handler)
       return () => ipcRenderer.removeListener(IPC.event.graphicsChanged, handler)
     }
+  },
+
+  cache: {
+    getStats: (): Promise<ClientCacheStats> => ipcRenderer.invoke(IPC.invoke.cacheGetStats),
+    clear: (): Promise<ClientCacheClearResult> => ipcRenderer.invoke(IPC.invoke.cacheClear)
   },
 
   settings: {

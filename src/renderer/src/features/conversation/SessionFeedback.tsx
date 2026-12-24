@@ -1,98 +1,11 @@
 import type { JSX } from 'react'
 import { useSecondClock } from '@renderer/core/shared-second-clock'
-import { toolDisplayName } from '@renderer/core/engine/tool-labels'
-import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
-import { isSupersededRunningTool } from '@renderer/core/engine/chat-timeline'
+import { useSessionRunFeedback } from './SessionRunFeedback'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
-import { sessionDependencyProgress } from '../sessions/dependency-progress'
 import { formatSessionElapsed } from './elapsed'
-import { sessionToolTarget } from './message-timeline'
-import { sessionSubagentName } from '../collaboration/subagents'
-import { sessionWaitingStatus } from './waiting-status'
 import { type SessionController, reportError } from '../sessions/session-presentation'
-
-/** Only real engine events change the phase; elapsed time never invents progress. */
-function useSessionRunFeedback(controller: SessionController) {
-  const waiting = controller.pending.length > 0
-  const recovering = !controller.ready || Boolean(controller.historyRecovery &&
-    (controller.historyRecovery.phase === 'blocked' || controller.historyRecovery.failures > 0 &&
-      ['connecting', 'retrying'].includes(controller.historyRecovery.phase)))
-  const message = controller.messages.findLast((item) => item.role === 'assistant')
-  const terminal = !controller.launching && message?.run && !['running', 'waiting'].includes(message.run.status)
-  const active = !recovering && !terminal && (controller.pendingInitialStart || controller.launching || controller.streaming || controller.stopping || waiting)
-  const current = message && (controller.stopping || ['streaming', 'waiting'].includes(message.status)) ? message : null
-  const startedAt = current?.run?.startedAt ?? current?.startedAt ?? current?.createdAt
-    ?? (controller.launching ? controller.activeTask?.createdAt : undefined)
-  const compacting = current?.run?.compaction?.phase === 'running'
-  const dependency = !controller.stopping && !controller.launching && !waiting && !compacting ? sessionDependencyProgress(current?.run) : undefined
-  const running = current && !dependency
-    ? [...current.tools].reverse().find((tool) =>
-        tool.state === 'running' && isVisibleToolActivity(tool) && !isSupersededRunningTool(current, tool)
-      )
-    : null
-  const subagentName = running && (running.name === 'subagent' || running.subagent || running.subagentRef)
-    ? sessionSubagentName(running) : undefined
-  const thinking = current?.items?.at(-1)?.kind === 'thinking' || Boolean(current && !current.items?.length && current.thinking && !current.content && !running)
-  const phase = controller.stopping
-    ? 'stopping'
-    : controller.launching
-    ? 'preparing'
-    : waiting
-      ? 'waiting'
-      : compacting
-        ? 'compacting'
-        : current?.capacityRetry
-          ? 'retrying'
-        : dependency
-          ? 'waiting_children'
-        : running
-          ? 'tool'
-          : thinking
-            ? 'thinking'
-            : current?.content
-              ? 'generating'
-              : 'processing'
-  const pendingAsk = controller.pending.filter(item => item.kind === 'ask').length
-  const pendingSourceWait = controller.pending.filter(item => item.kind === 'permission' && Boolean(item.sourceChange?.wait)).length
-  const pendingPermission = controller.pending.filter(item => item.kind === 'permission' && !item.sourceChange?.wait).length
-  const waitingStatus = waiting ? sessionWaitingStatus(pendingAsk, pendingPermission, pendingSourceWait) : null
-  const isSourceWaitOnly = waiting && pendingSourceWait > 0 && pendingAsk === 0 && pendingPermission === 0
-  const label = controller.stopping
-    ? '正在停止任务…'
-    : controller.launching
-    ? '正在准备任务…'
-    : waitingStatus
-      ? waitingStatus.label
-      : compacting
-        ? '正在自动压缩上下文…'
-        : current?.capacityRetry
-          ? `模型服务繁忙，正在重试（${current.capacityRetry}/3）`
-        : dependency
-          ? dependency.label
-        : running
-          ? `${subagentName ?? toolDisplayName(running.name)}…`
-          : thinking
-            ? '正在思考…'
-            : current?.content
-              ? '正在生成回复…'
-              : '等待 Agent 响应…'
-
-  const now = useSecondClock(active)
-
-  const seconds = Math.max(0, Math.floor((now - (startedAt ?? now)) / 1000))
-  const elapsed = formatSessionElapsed(seconds * 1000)
-  const sweep = active && !waiting && !controller.stopping
-    ? (running || dependency ? 'activity' : 'status')
-    : undefined
-  // The default assistant has no agentId; a running child's name is already in the status.
-  const namePrefix = phase === 'tool' && subagentName
-    ? undefined
-    : subagentName || (controller.agentId && controller.agentIdentity.name)
-  const waitingIcon = waitingStatus?.icon ?? 'chat'
-  return { active, waiting, waitingIcon, isSourceWaitOnly, phase, label, namePrefix, elapsed, seconds, running, dependency, sweep }
-}
 
 function canShowRootStop(controller: SessionController): boolean {
   const terminal = controller.currentRun && !['running', 'waiting'].includes(controller.currentRun.status)
@@ -125,34 +38,39 @@ export function SessionRootStop({ controller, compact = false }: { controller: S
 export function SessionRunStatus({
   controller,
   docked = false,
+  visible = true,
   pendingPanel,
   pendingControls,
   cancellation = true,
   hasPending = false,
-  pendingCollapsed = false,
-  pendingCount = 0
+  pendingCollapsed = false
 }: {
   controller: SessionController
   docked?: boolean
+  visible?: boolean
   pendingPanel?: JSX.Element | null
   pendingControls?: JSX.Element | null
   cancellation?: boolean
   hasPending?: boolean
   pendingCollapsed?: boolean
-  pendingCount?: number
 }): JSX.Element | null {
-  const live = useSessionRunFeedback(controller)
+  const live = useSessionRunFeedback()
   const dockedPending = docked && hasPending
-  const showTray = live.active || dockedPending
+  const showTray = (live.active && visible) || dockedPending
+  const now = useSecondClock(live.active && showTray)
   const presence = useMotionPresence(showTray)
   const feedback = useMotionValue(showTray ? live : null)
-  const activeFeedback = feedback ?? live
-  const runningTool = activeFeedback.running
-  const target = runningTool ? sessionToolTarget(runningTool, controller.workspacePath) : ''
-  const fullTarget = runningTool ? sessionToolTarget(runningTool, undefined, true) : ''
   if (!presence.present || !feedback) return null
 
-  const { waiting, waitingIcon, isSourceWaitOnly, elapsed, phase, label, namePrefix, dependency, sweep } = feedback
+  const { waiting, waitingIcon, isSourceWaitOnly, startedAt, stage } = feedback
+  const { phase, label } = stage
+  const seconds = Math.max(0, Math.floor((now - (startedAt ?? now)) / 1000))
+  const elapsed = formatSessionElapsed(seconds * 1000)
+  const runningTool = stage.phase === 'tool' ? stage : undefined
+  const dependency = stage.phase === 'waiting_children' ? stage : undefined
+  const namePrefix = !runningTool?.subagent && controller.agentId && controller.agentIdentity.name
+  const sweep = feedback.active && !waiting && phase !== 'stopping'
+    ? (runningTool || dependency ? 'activity' : 'status') : undefined
   const detail = phase === 'stopping'
     ? '正在停止当前任务，已生成的内容会保留。'
     : phase === 'preparing'
@@ -176,8 +94,8 @@ export function SessionRunStatus({
               : phase === 'generating'
                 ? '回复正在生成，可以随时停止。'
                 : phase === 'tool'
-                  ? target || '正在执行操作。'
-                  : feedback.seconds >= 15
+                  ? stage.detail
+                  : seconds >= 15
                     ? '暂未收到回复内容，可以继续等待或停止任务。'
                     : '任务已发送，正在等待首个响应。'
 
@@ -218,12 +136,12 @@ export function SessionRunStatus({
           aria-label={stageAriaLabel}
           title={stageTitle}
         >
-          {dockedPending && pendingCount > 1 ? `待处理 ${pendingCount} 项` : label}
+          {label}
         </span>
         {runningTool || dependency ? (
           <>
             <span className="work-run-status__sep" aria-hidden="true">·</span>
-            <span className="work-run-status__detail" title={runningTool ? fullTarget : dependency!.detail}>{detail}</span>
+            <span className="work-run-status__detail" title={runningTool ? runningTool.fullTarget : dependency!.detail}>{detail}</span>
           </>
         ) : null}
       </div>

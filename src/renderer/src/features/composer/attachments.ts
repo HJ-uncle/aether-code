@@ -20,7 +20,8 @@ export function mergeSessionAttachments(...groups: readonly (readonly ChatAttach
       ...(!first.sourceImage && file.sourceImage ? { sourceImage: file.sourceImage } : {}),
       ...(!first.sourceAttachment && file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
       ...(!first.material && file.material && first.attachmentId && first.attachmentId === file.attachmentId ? { material: file.material } : {}),
-      ...(!first.remoteUploadId && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : {})
+      ...(!first.remoteUploadId && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : {}),
+      ...(!first.sha256 && file.sha256 ? { sha256: file.sha256 } : {})
     }
     if (Object.keys(metadata).length) files.set(key, { ...first, ...metadata })
   }

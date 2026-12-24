@@ -8,6 +8,7 @@ import { toast } from '@renderer/core/toast'
 import { classifyChatLink, type ChatFileContext } from './chat-link'
 import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
 import { ChatImage } from './ChatImage'
+import { classifyChatImage } from './chat-image-source'
 import { openBrowser } from '@renderer/features/browser/browser-store'
 import { ResizableBlock } from '../../../ui/ResizableBlock'
 import { detectInlinePreviewKind, type InlinePreviewKind } from './inline-code-preview-utils'
@@ -85,10 +86,13 @@ function ChatLink({ token, prefix, source, reveal }: { token: Tokens.Link; prefi
     return <span title={`远端路径（尚未映射）：${href}`}>{label}</span>
   }
   if (target.kind === 'file') {
+    const isPlainPathLabel = token.tokens.length === 1 && (token.tokens[0].type === 'text' || token.tokens[0].type === 'codespan')
+      && normalizedLinkPath(token.text) === normalizedLinkPath(href)
+    const displayLabel = isPlainPathLabel ? revealText(inlineFileLabel(token.text), prefix, source, reveal) : label
     return <a href={href} title={`在编辑器中打开 ${href}`} onClick={(event) => {
       event.preventDefault()
       void openFileFromChat(href, context, 'preview').catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
-    }}>{label}</a>
+    }}>{isPlainPathLabel && token.tokens[0].type === 'codespan' ? <code className="md-inline-code">{displayLabel}</code> : displayLabel}</a>
   }
   if (/^https?:/i.test(href)) return <ChatWebLink href={href} title={token.title ?? undefined}>{label}</ChatWebLink>
   return <a href={href} title={token.title ?? undefined} target="_blank" rel="noreferrer noopener">{label}</a>
@@ -131,11 +135,26 @@ function ChatWebLink({ href, title, children }: { href: string; title?: string; 
   </>
 }
 
+function inlineFileLabel(text: string): string {
+  const trimmed = text.trim()
+  const lineMatch = /:(\d+(?::\d+)?)$/.exec(trimmed)
+  const body = (lineMatch ? trimmed.slice(0, lineMatch.index) : trimmed).replace(/\\/g, '/').replace(/\/+$/, '')
+  const slash = body.lastIndexOf('/')
+  if (slash < 0) return text
+  const name = body.slice(slash + 1)
+  return name ? `${name}${lineMatch?.[0] ?? ''}` : text
+}
+
+function normalizedLinkPath(value: string): string {
+  return value.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+}
+
 function InlineCode({ text, prefix, source, reveal }: { text: string; prefix: string; source?: SourceRange; reveal: StreamReveal }): JSX.Element {
   const context = useContext(FileContext)
   const insideLink = useContext(InsideLink)
   const path = insideLink ? undefined : context?.resolveInlineFile?.(text)
-  const code = <code className="md-inline-code">{revealText(text, prefix, source, reveal)}</code>
+  const display = path ? inlineFileLabel(text) : text
+  const code = <code className="md-inline-code">{revealText(display, prefix, source, reveal)}</code>
   if (!path) return code
   return <a className="md-file-reference" href={path} data-work-file-path={path} title={`打开文件 ${path}`} onClick={event => {
     event.preventDefault()
@@ -144,13 +163,47 @@ function InlineCode({ text, prefix, source, reveal }: { text: string; prefix: st
 }
 
 function ReplyImage({ token }: { token: Tokens.Image }): JSX.Element | null {
+  const { engine } = useApp()
+  const readOnly = useContext(ReadOnly)
   const context = useContext(FileContext)
   const renderImages = useContext(RenderImages)
-  // Explicit delivery surfaces render their saved image assets separately;
-  // reopening a Markdown path here could show a later version or a process image.
   if (!renderImages) return null
-  return <ChatImage key={`${context?.sessionId ?? ''}:${context?.workspaceRoot ?? ''}`}
-    href={token.href} alt={token.text} title={token.title} context={context} />
+  const href = token.href ?? ''
+  const target = classifyChatImage(href, context?.sessionId, engine.snapshot.baseUrl)
+  if (target.kind === 'data') {
+    return <ChatImage key={`${context?.sessionId ?? ''}:${context?.workspaceRoot ?? ''}`}
+      href={href} alt={token.text} title={token.title} context={context} />
+  }
+  if (target.kind === 'file') {
+    const displayName = inlineFileLabel(target.path) || token.text.trim() || token.title?.trim() || '查看图片'
+    if (readOnly) {
+      return <span className="md-image-link" title={target.path}>
+        <Icon name="image" size={14} className="md-image-link__icon" />
+        <span className="md-image-link__name">{displayName}</span>
+      </span>
+    }
+    return <a
+      className="md-image-link"
+      href={target.path}
+      data-work-file-path={target.path}
+      title={`预览图片 ${target.path}`}
+      onClick={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        void openFileFromChat(target.path, context, 'preview').catch(error =>
+          toast.error(`打开图片失败：${error instanceof Error ? error.message : String(error)}`)
+        )
+      }}
+    >
+      <Icon name="image" size={14} className="md-image-link__icon" />
+      <span className="md-image-link__name">{displayName}</span>
+    </a>
+  }
+  const fallbackLabel = token.text.trim() || token.title?.trim() || '图片'
+  return <span className="md-image-link md-image-link--unavailable" title={target.message}>
+    <Icon name="image" size={14} className="md-image-link__icon" />
+    <span className="md-image-link__name">{fallbackLabel}</span>
+  </span>
 }
 
 function renderInline(tokens: Token[] | undefined, keyPrefix: string, parent: SourceRange | undefined, reveal: StreamReveal): React.ReactNode {

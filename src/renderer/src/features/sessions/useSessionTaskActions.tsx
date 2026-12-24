@@ -1,6 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ContextMenuItem } from '@renderer/ui/ContextMenu'
-import { Dialog } from '@renderer/ui/Dialog'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { Icon } from '@renderer/ui/icons'
 import { toast } from '@renderer/core/toast'
@@ -42,7 +41,6 @@ export function useSessionTaskActions(task: SessionTask, controller: SessionTask
   onOpenTask?: (id: string, reveal?: MessageRevealTarget) => void
 } = {}): { items: ContextMenuItem[]; dialogs: ReactNode; busy: Action | null } {
   const [renaming, setRenaming] = useState(false)
-  const [labeling, setLabeling] = useState(false)
   const [busy, setBusy] = useState<Action | null>(null)
   const busyRef = useRef(false)
   const liveRef = useRef({ controller, onRename: options.onRename, onOpenTask: options.onOpenTask })
@@ -116,7 +114,28 @@ export function useSessionTaskActions(task: SessionTask, controller: SessionTask
       { id: 'rename', label: '重命名任务', separatorBefore: active && showStop !== false,
         onSelect: () => { if (liveRef.current.onRename) liveRef.current.onRename(); else setRenaming(true) } },
       { id: 'pin', label: task.pinned ? '取消置顶' : '置顶', onSelect: () => liveRef.current.controller.setTaskPinned(task.id, !task.pinned) },
-      { id: 'label', label: '颜色标记', onSelect: () => setLabeling(true) },
+      {
+        id: 'label',
+        label: '颜色标记',
+        submenuLayout: 'swatches',
+        onSelect: () => {},
+        children: [
+          {
+            id: 'label-clear',
+            label: '清除标记',
+            icon: <Icon name="close" size={12} />,
+            disabled: !task.labelColor,
+            onSelect: () => liveRef.current.controller.setTaskLabelColor(task.id, undefined)
+          },
+          ...SESSION_TASK_COLORS.map(item => ({
+            id: `label-${item.color}`,
+            label: task.labelColor === item.color ? `${item.label}（当前）` : item.label,
+            swatch: `var(--task-label-${item.color})`,
+            checked: task.labelColor === item.color,
+            onSelect: () => liveRef.current.controller.setTaskLabelColor(task.id, item.color)
+          }))
+        ]
+      },
       ...forkItems,
       ...(extraItems ?? []),
       { id: 'add-to-conversation', label: busy === 'reference' ? '正在添加…' : '添加到对话', separatorBefore: true,
@@ -134,16 +153,6 @@ export function useSessionTaskActions(task: SessionTask, controller: SessionTask
   const dialogs = <>
     {renaming && <PromptDialog title="重命名任务" label="任务名称" initialValue={task.title}
       onConfirm={title => controller.renameTask(task.id, title)} onClose={() => setRenaming(false)} />}
-    {labeling && <Dialog title="颜色标记" width={320} onClose={() => setLabeling(false)}>
-      <div className="work-task-label-options" role="group" aria-label="任务颜色标记">
-        {SESSION_TASK_COLORS.map(item => <button key={item.color} type="button" data-label-color={item.color}
-          aria-pressed={task.labelColor === item.color} onClick={() => { controller.setTaskLabelColor(task.id, item.color); setLabeling(false) }}>
-          <i className="work-task-label-dot" aria-hidden="true" /><span>{item.label}</span>
-          {task.labelColor === item.color ? <Icon name="check" size={14} /> : null}
-        </button>)}
-        <button type="button" onClick={() => { controller.setTaskLabelColor(task.id, undefined); setLabeling(false) }}>清除标记</button>
-      </div>
-    </Dialog>}
   </>
   return { items, dialogs, busy }
 }

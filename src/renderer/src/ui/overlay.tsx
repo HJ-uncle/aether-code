@@ -1,4 +1,5 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { DOCUMENT_POINTER_DOWN_EVENT } from '../core/editor/document-menu-events'
 
 export interface OverlayOptions {
   open: boolean
@@ -214,6 +215,13 @@ function outsideMouseDown(event: MouseEvent): void {
   dismissOutside(event.target instanceof Node ? event.target : null, event)
 }
 
+function outsideFramePointerDown(event: Event): void {
+  const frame = event.target
+  if (!(frame instanceof HTMLIFrameElement) || frame.dataset.documentSelectionFrame !== 'true'
+    || frame.getAttribute('sandbox') !== 'allow-same-origin') return
+  dismissOutside(frame, event, true)
+}
+
 function focusin(event: FocusEvent): void {
   if (focusRedirecting) return
   const modal = topModal()
@@ -229,6 +237,7 @@ function observe(): void {
   document.addEventListener('keydown', tabKeydown)
   document.addEventListener('pointerdown', outsidePointerDown, true)
   document.addEventListener('mousedown', outsideMouseDown, true)
+  document.addEventListener(DOCUMENT_POINTER_DOWN_EVENT, outsideFramePointerDown, true)
   document.addEventListener('focusin', focusin, true)
   observer = new MutationObserver(syncIsolation)
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert', 'hidden', 'data-motion-state'] })
@@ -279,6 +288,7 @@ function remove(id: string): void {
     document.removeEventListener('keydown', tabKeydown)
     document.removeEventListener('pointerdown', outsidePointerDown, true)
     document.removeEventListener('mousedown', outsideMouseDown, true)
+    document.removeEventListener(DOCUMENT_POINTER_DOWN_EVENT, outsideFramePointerDown, true)
     document.removeEventListener('focusin', focusin, true)
     clearPointerDownHandled()
     observer?.disconnect()

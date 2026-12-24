@@ -14,6 +14,81 @@ export interface RendererRecoveryOptions {
   gpuCooldownMs?: number
 }
 
+export interface UnresponsiveRendererTarget {
+  isDestroyed(): boolean
+  webContents: {
+    isDestroyed(): boolean
+    forcefullyCrashRenderer(): void
+    reload(): void
+  }
+}
+
+/**
+ * A navigation request alone cannot recover a renderer whose event loop is
+ * wedged. Terminate that renderer first; the caller reloads after the
+ * render-process-gone event has been delivered.
+ */
+export function forceCrashUnresponsiveRenderer(
+  target: UnresponsiveRendererTarget,
+  onError?: (error: unknown) => void
+): boolean {
+  if (target.isDestroyed() || target.webContents.isDestroyed()) return false
+  try {
+    target.webContents.forcefullyCrashRenderer()
+    return true
+  } catch (error) {
+    onError?.(error)
+    return false
+  }
+}
+
+export function reloadRendererAfterCrash(
+  target: UnresponsiveRendererTarget,
+  onError?: (error: unknown) => void
+): boolean {
+  if (target.isDestroyed() || target.webContents.isDestroyed()) return false
+  try {
+    target.webContents.reload()
+    return true
+  } catch (error) {
+    onError?.(error)
+    return false
+  }
+}
+
+type UnresponsiveRecoveryDialogOptions = {
+  type: 'warning'
+  title: string
+  message: string
+  detail: string
+  buttons: string[]
+  defaultId: number
+  cancelId: number
+  noLink: boolean
+}
+
+/**
+ * Keep the unresponsive prompt independent from the hung BrowserWindow. The
+ * native dialog must be able to receive a click even while its former owner is
+ * not processing renderer input.
+ */
+export async function showUnresponsiveRecoveryDialog(
+  showMessageBox: (options: UnresponsiveRecoveryDialogOptions) => Promise<{ response: number }>,
+  onReload: () => void
+): Promise<void> {
+  const { response } = await showMessageBox({
+    type: 'warning',
+    title: 'Aether 页面暂时无响应',
+    message: '界面长时间未响应，可能正在处理高分辨率大图或繁重渲染。',
+    detail: '可以选择继续等待，或立即重新加载界面恢复操作（后台任务会继续运行）。',
+    buttons: ['继续等待', '重新加载界面'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  })
+  if (response === 1) onReload()
+}
+
 /**
  * Decides whether a crashed renderer should auto-reload or escalate to a native
  * recovery dialog so a frameless window never stays permanently blank/black.

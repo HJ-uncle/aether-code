@@ -74,7 +74,7 @@ test('出图模型委托与参考图编辑：离线参考区分输入框提交�
     await expect(media).toContainText('附加操作在悬停或键盘聚焦时显示')
     await expect(media).toContainText('「成果」列表不会默认打开排在第一位的媒体，点文件名即可预览')
     await expect(media).toContainText('关闭预览会停止播放，移除画布卡片不会删除')
-    await expect(media).toContainText('插件不能读取画布媒体详情、控制画布播放或运行短片工作流')
+    await expect(media).toContainText('插件不能读取画布媒体详情或控制画布播放')
   } finally { await page.close() }
 })
 
@@ -237,7 +237,7 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href^="ext-tools-cli.html"]').first()).toBeVisible()
     await input.fill('聊天网页链接')
     await expect(dialog.locator('a[href="dev-workspace.html#browser-features"]')).toBeVisible()
-    await input.fill('短片工作流')
+    await input.fill('图片标注')
     await expect(dialog.locator('a[href^="review-and-studio.html"]').first()).toBeVisible()
     await input.fill('参考快照')
     await expect(dialog.locator('a[href^="multimedia.html"]').first()).toBeVisible()

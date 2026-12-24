@@ -336,7 +336,7 @@
 
 .git-branchbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   min-height: var(--control-h-lg);
   gap: 0;
   padding: 0;
@@ -362,7 +362,7 @@
   min-height: var(--control-h-lg);
   gap: var(--space-2);
   padding: 0 var(--space-3);
-  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  border-radius: var(--radius-lg);
   background: transparent;
 }
 
@@ -380,25 +380,12 @@
   background: var(--bg-hover);
 }
 
-.git-branchbar__menu-btn {
-  width: var(--control-h-lg);
-  height: var(--control-h-lg);
-  border-left: 1px solid var(--border);
-  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
-}
-
-.git-branchbar__menu-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.git-branchbar__trigger:disabled,
-.git-branchbar__menu-btn:disabled {
+.git-branchbar__trigger:disabled {
   color: var(--fg-faint);
   cursor: default;
 }
 
-.git-branchbar__trigger:focus-visible,
-.git-branchbar__menu-btn:focus-visible {
+.git-branchbar__trigger:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

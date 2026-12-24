@@ -11,7 +11,7 @@
 import { shell, dialog, type BrowserWindow, type OpenDialogOptions } from 'electron'
 import fsp, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants, existsSync, realpathSync, statSync } from 'node:fs'
 import { createGitignoreMatcher, markGitignored } from './gitignore-matcher'
 import { ATTACHMENTS_DIRECTORY } from '../../shared/attachments'
@@ -521,13 +521,30 @@ export async function copyIntoWorkspace(
   const safeName = sanitizeFileName(input.fileName)
   const ext = path.extname(safeName)
   const stem = path.basename(safeName, ext)
+  const buffer = Buffer.from(input.data)
+  const digest = createHash('sha256').update(buffer).digest('hex')
 
+  // 内容去重：同名/序号副本若大小与 SHA-256 完全一致，直接复用已有原件，避免浪费磁盘空间。
   let target = path.join(dir, safeName)
   for (let i = 1; existsSync(target); i += 1) {
+    try {
+      const existingStat = await fsp.stat(target)
+      if (existingStat.isFile() && existingStat.size === buffer.length) {
+        const existingBytes = await fsp.readFile(target)
+        if (createHash('sha256').update(existingBytes).digest('hex') === digest) {
+          return {
+            path: target,
+            relativePath: path.relative(safeRoot, target).split(path.sep).join('/'),
+            size: buffer.length
+          }
+        }
+      }
+    } catch {
+      // 文件不可读或刚被移走时继续顺延序号，保证本次写入可用。
+    }
     target = path.join(dir, `${stem}-${i}${ext}`)
   }
 
-  const buffer = Buffer.from(input.data)
   await fsp.writeFile(target, buffer)
   await warmLocalImageThumbnail(target, buffer)
 

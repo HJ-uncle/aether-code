@@ -1,6 +1,12 @@
 /** Main-process renderer crash & GPU recovery policy (pure-function test). */
-import { test, expect } from 'vitest'
-import { describeRendererGoneReason, RendererRecoveryTracker } from '../renderer-recovery'
+import { test, expect, vi } from 'vitest'
+import {
+  describeRendererGoneReason,
+  forceCrashUnresponsiveRenderer,
+  reloadRendererAfterCrash,
+  showUnresponsiveRecoveryDialog,
+  RendererRecoveryTracker
+} from '../renderer-recovery'
 
 test('RendererRecoveryTracker 在时间窗口内限制自动重载次数并升级到原生弹窗', () => {
   const tracker = new RendererRecoveryTracker({ maxAutoReloads: 2, windowMs: 60_000 })
@@ -48,4 +54,44 @@ test('describeRendererGoneReason 返回清晰的中文原因说明', () => {
   expect(describeRendererGoneReason('launch-failed')).toContain('启动失败')
   expect(describeRendererGoneReason('integrity-failure')).toContain('完整性校验失败')
   expect(describeRendererGoneReason('custom-code')).toContain('custom-code')
+})
+
+test('unresponsive recovery crashes first and reloads only after renderer-gone', () => {
+  const forcefullyCrashRenderer = vi.fn()
+  const reload = vi.fn()
+  const target = {
+    isDestroyed: () => false,
+    webContents: {
+      isDestroyed: () => false,
+      forcefullyCrashRenderer,
+      reload
+    }
+  }
+
+  expect(forceCrashUnresponsiveRenderer(target)).toBe(true)
+  expect(forcefullyCrashRenderer).toHaveBeenCalledOnce()
+  expect(reload).not.toHaveBeenCalled()
+
+  expect(reloadRendererAfterCrash(target)).toBe(true)
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+test('unresponsive recovery dialog handles reload and continue-wait choices', async () => {
+  const showMessageBox = vi.fn().mockResolvedValue({ response: 1 })
+  const reload = vi.fn()
+
+  await showUnresponsiveRecoveryDialog(showMessageBox, reload)
+
+  expect(showMessageBox).toHaveBeenCalledOnce()
+  expect(showMessageBox.mock.calls[0]).toHaveLength(1)
+  expect(showMessageBox.mock.calls[0][0]).toMatchObject({
+    title: 'Aether 页面暂时无响应',
+    buttons: ['继续等待', '重新加载界面']
+  })
+  expect(reload).toHaveBeenCalledOnce()
+
+  showMessageBox.mockResolvedValueOnce({ response: 0 })
+  reload.mockClear()
+  await showUnresponsiveRecoveryDialog(showMessageBox, reload)
+  expect(reload).not.toHaveBeenCalled()
 })

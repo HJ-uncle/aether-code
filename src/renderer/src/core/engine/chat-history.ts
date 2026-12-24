@@ -75,6 +75,8 @@ export interface EngineHistoryRow {
   role?: string
   content?: unknown
   deferredBody?: { sessionId: string; messageId: string; bytes: number }
+  deferredContent?: { sessionId: string; messageIds: string[]; bytes: number }
+  deferredReasoning?: { sessionId: string; messageId: string; bytes: number }
   reasoningContent?: unknown
   usage?: unknown
   createdAt?: number
@@ -89,6 +91,15 @@ export interface EngineHistoryRow {
   error?: unknown
   metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; guardianApproval?: unknown; guardian_approval?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string; interruptedToolArguments?: unknown; notExecuted?: boolean; interrupted?: boolean }
   isSidechain?: boolean
+}
+
+function deferredContentFor(row: EngineHistoryRow, sessionId: string): { sessionId: string; messageIds: string[]; bytes: number } | undefined {
+  const value = row.deferredContent
+  if (!value || value.sessionId !== sessionId || !Array.isArray(value.messageIds) ||
+    value.messageIds.some(id => typeof id !== 'string' || !id) ||
+    !Number.isSafeInteger(value.bytes) || value.bytes <= 0) return undefined
+  if (!row.id || !value.messageIds.includes(row.id)) return undefined
+  return { sessionId, messageIds: [...value.messageIds], bytes: value.bytes }
 }
 
 /** Internal completion notes are model evidence, not a new answer from the
@@ -242,6 +253,7 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
       const selection = storedImageEditBase(row.metadata?.imageEditBase)
       const matches = selection && attachments?.filter(file => file.attachmentId === selection.attachmentId)
       const imageEditBase = selection && (matches?.length !== 1 || !isImageReferenceMime(matches[0].type)) ? null : selection
+      const deferredContent = sessionId ? deferredContentFor(row, sessionId) : undefined
       result.push({
         id: row.id || newId(),
         role: 'user',
@@ -250,7 +262,8 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
         rootFollowup: normalizeRootFollowupMessage(row),
         ...(row.metadata?.steer && typeof row.metadata.clientMessageId === 'string' ? { clientMessageId: row.metadata.clientMessageId } : {}),
         planStepId: collaborationOrigin?.planStepId ?? planStepId(row.metadata?.planStepId) ?? planStepId(row.planStepId),
-        content: collaborationOrigin?.body ?? extractText(row.content),
+        content: deferredContent ? '' : collaborationOrigin?.body ?? extractText(row.content),
+        ...(deferredContent ? { deferredContent } : {}),
         ...(collaborationOrigin ? { collaborationOrigin } : childSenderId ? { childSenderId } : {}),
         ...(imageEditBase !== undefined ? { imageEditBase } : {}),
         ...(attachments !== undefined ? { attachments, attachmentUnavailable: attachments.length === 0 && (!Array.isArray(suppliedAttachments) || suppliedAttachments.length > 0) } : {}),
@@ -362,11 +375,30 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
       }
       result.push(message)
     }
+    const deferredContent = sessionId ? deferredContentFor(row, sessionId) : undefined
+    if (deferredContent) {
+      const previous = message.deferredContent
+      const messageIds = previous?.messageIds.includes(deferredContent.messageIds[0])
+        ? previous.messageIds
+        : [...(previous?.messageIds ?? []), ...deferredContent.messageIds]
+      message.deferredContent = { sessionId: deferredContent.sessionId, messageIds,
+        bytes: (previous?.bytes ?? 0) + deferredContent.bytes }
+    }
     const finalResult = normalizeFinalResult(row.metadata?.finalResult)
     if (finalResult && finalResult.runId === rowRunId && finalResult.turnId === turnId && finalResult.assistantMessageId === row.id) {
       message.finalResult = finalResult
     }
     if (row.modelId) message.modelId = row.modelId
+    const deferredReasoning = row.deferredReasoning
+    if (deferredReasoning && typeof deferredReasoning.sessionId === 'string' && deferredReasoning.sessionId === sessionId &&
+      typeof deferredReasoning.messageId === 'string' && deferredReasoning.messageId === row.id &&
+      Number.isSafeInteger(deferredReasoning.bytes) && deferredReasoning.bytes > 0) {
+      const messageIds = message.deferredReasoning?.messageIds.includes(deferredReasoning.messageId)
+        ? message.deferredReasoning.messageIds
+        : [...(message.deferredReasoning?.messageIds ?? []), deferredReasoning.messageId]
+      message.deferredReasoning = { sessionId, messageIds,
+        bytes: (message.deferredReasoning?.bytes ?? 0) + deferredReasoning.bytes }
+    }
     if (row.usage) {
       const precedingUsage = message.usage && typeof message.usage === 'object'
         ? message.usage as Record<string, unknown> : {}
@@ -416,7 +448,7 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
     const rowThinking = typeof row.reasoningContent === 'string' ? row.reasoningContent : ''
     // 纯空白思考没有意义（一轮工具列表自检会产生 20+ 条碎 thinking 空段，回放时渲染成一列孤立箭头）
     if (rowThinking.trim()) rowItems.push({ kind: 'thinking', text: rowThinking })
-    const rowContent = extractText(row.content)
+    const rowContent = deferredContent ? '' : extractText(row.content)
     if (rowContent) {
       // Provider length continuations are one uninterrupted response, including inside code/JSON.
       message.content += (message.content && !continueOutput ? '\n\n' : '') + rowContent

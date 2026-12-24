@@ -572,7 +572,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
               active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={openWorkspacePath}
               onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'artifact', ...args)} />
           ) : id === 'workspace' ? (
-            <PreviewSplit className="work-files-workspace" storageKey="aether:work-files-tree" label="工作区目录" dividerLabel="调整工作区文件与预览宽度" defaultRatio={32} list={
+            <PreviewSplit className="work-files-workspace" storageKey="aether:work-files-tree" label="工作区目录" dividerLabel="调整工作区文件与预览宽度" defaultRatio={32} listPosition="end" list={
               <div className="work-files-workspace__tree">
                 <WorkspacePanel
                   sessionId={controller.activeTask?.id}
@@ -809,7 +809,7 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
       <h3>
         任务附件 <span>{sources.length}</span>
       </h3>
-      <PreviewSplit className="work-sources__split" storageKey="aether:work-sources-list" label="附件列表" defaultRatio={32} list={
+      <PreviewSplit className="work-sources__split" storageKey="aether:work-sources-list" label="附件列表" defaultRatio={32} listPosition="end" list={
         <ul className="work-sources__list" role="listbox" aria-label="附件文件">
           {sources.map((source) => (
             <SourceRow

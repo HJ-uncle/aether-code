@@ -261,6 +261,7 @@ export function MessageNavRail({
           id: 'retry',
           label: '重新发送',
           hint: '删除此后的对话并重发',
+          separatorBefore: true,
           disabled,
           onSelect: () => onRetry(turn.message)
         }] : []),
@@ -268,29 +269,38 @@ export function MessageNavRail({
           id: 'revert',
           label: '回退到此处',
           hint: '撤销后续修改并回填原文',
+          separatorBefore: !onRetry,
           disabled,
           onSelect: () => onRevert(turn.message)
         }] : []),
         {
           id: 'mark',
           label: marked ? '更改标记' : '添加标记',
+          separatorBefore: true,
+          submenuLayout: 'swatches',
           onSelect: () => {},
           children: [
+            {
+              id: 'mark-clear',
+              label: '清除标记',
+              icon: <Icon name="close" size={12} />,
+              disabled: !marked,
+              onSelect: () => setMark(turn.id, null)
+            },
             ...MARK_COLORS.map(({ color, name }) => ({
               id: `mark-${color}`,
               label: marked === color ? `${name}（当前）` : name,
               swatch: color,
+              checked: marked === color,
               onSelect: () => setMark(turn.id, color)
-            })),
-            ...(marked
-              ? [{ id: 'mark-clear', label: '清除标记', onSelect: () => setMark(turn.id, null) }]
-              : [])
+            }))
           ]
         },
         ...(onDelete ? [{
           id: 'delete',
           label: '删除本轮',
           danger: true,
+          separatorBefore: true,
           disabled,
           onSelect: () => onDelete(turn.message)
         }] : [])

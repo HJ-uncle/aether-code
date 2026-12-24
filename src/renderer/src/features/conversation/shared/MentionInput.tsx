@@ -59,6 +59,7 @@ import {
 } from './attachment-editor-transfer'
 import { createMentionEditHistory, sameAuthoredDraft } from './mention-edit-history'
 import { createMentionDragPreview, mentionDropTarget } from './mention-drag-feedback'
+import { clearSelectionOverlay, selectionCapsuleRects, syncSelectionOverlay } from './mention-selection'
 import { pastedTextLabel } from '@shared/pasted-text-label'
 import './attachment-references.css'
 import './attachment-mention-input.css'
@@ -250,6 +251,46 @@ function paintAttachmentThumbnail(chip: HTMLElement, src: string | null): void {
   else chip.prepend(thumbnail)
 }
 
+function isChipSoftWrapped(chip: HTMLElement): boolean {
+  const box = chip.parentElement
+  if (!box) return false
+  const chipRect = chip.getBoundingClientRect()
+  if (chipRect.width <= 0 || chipRect.height <= 0) return false
+  let prev: Node | null = chip.previousSibling
+  while (prev) {
+    if (prev.nodeType === Node.TEXT_NODE) {
+      const text = prev.textContent ?? ''
+      if (text.length === 0) { prev = prev.previousSibling; continue }
+      const trimmed = text.replace(/[ \t]+$/, '')
+      const index = trimmed.length > 0 ? trimmed.length - 1 : text.length - 1
+      const range = document.createRange()
+      range.setStart(prev, index)
+      range.setEnd(prev, index + 1)
+      const rect = range.getBoundingClientRect()
+      if (rect.height <= 0) return false
+      return chipRect.top - rect.top > 4
+    }
+    if (prev instanceof HTMLElement) {
+      if (prev.tagName === 'BR' || prev.tagName === 'DIV' || prev.tagName === 'P') return false
+      const rect = prev.getBoundingClientRect()
+      if (rect.height <= 0) { prev = prev.previousSibling; continue }
+      return chipRect.top - rect.top > 4
+    }
+    prev = prev.previousSibling
+  }
+  return false
+}
+
+function chipAtPointer(box: HTMLElement, x: number, y: number): HTMLElement | null {
+  for (const chip of box.querySelectorAll<HTMLElement>('[data-mention-key]')) {
+    const rect = chip.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0 && x >= rect.left && x <= rect.right && y >= rect.top - 2 && y <= rect.bottom + 2) {
+      return chip
+    }
+  }
+  return null
+}
+
 function collapseChipSelection(box: HTMLElement, chip: HTMLElement): void {
   const selection = window.getSelection()
   if (!selection?.rangeCount || selection.isCollapsed) return
@@ -276,6 +317,7 @@ function serializeNodes(nodes: NodeListOf<ChildNode>, registered: ReadonlyMap<st
       return
     }
     const mention = node.dataset.mentionKey ? registered.get(node.dataset.mentionKey) : undefined
+    if (node.dataset.mentionCaretZero) return
     if (mention) {
       mentions.push({ ...mention, textOffset: text.length })
       text += mentionToken(mention)
@@ -335,6 +377,8 @@ interface MentionInputProps {
   /** Keep the generic selector opt-in so keep-alive surfaces cannot collide with Code selectors. */
   includeMentionClass?: boolean
   attachmentReferences?: readonly AttachmentReference[]
+  /** Same-session receipts still retained for undo/paste after an inline chip is cut. */
+  clipboardAttachmentReferences?: readonly AttachmentReference[]
   attachmentRoot?: string | null
   attachmentSessionId?: string
   onChange: (text: string, mentions: Mention[]) => void
@@ -361,7 +405,7 @@ interface MentionInputProps {
 
 export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
   function MentionInput(
-    { value, mentions, disabled, placeholder, ariaLabel, className, baseClassName, includeMentionClass = true, attachmentReferences = [], attachmentRoot = null, attachmentSessionId, onChange, onSubmit, onPasteFiles, onPasteText, onPasteClipboard, onOpenMention, onMoveAttachmentToInline, onAttachmentChipDragChange, onMentionQuery, onSlashQuery },
+    { value, mentions, disabled, placeholder, ariaLabel, className, baseClassName, includeMentionClass = true, attachmentReferences = [], clipboardAttachmentReferences, attachmentRoot = null, attachmentSessionId, onChange, onSubmit, onPasteFiles, onPasteText, onPasteClipboard, onOpenMention, onMoveAttachmentToInline, onAttachmentChipDragChange, onMentionQuery, onSlashQuery },
     ref
   ): JSX.Element {
     const boxRef = useRef<HTMLDivElement>(null)
@@ -382,6 +426,8 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     const pendingInsertionsRef = useRef(new Set<() => void>())
     const attachmentReferencesRef = useRef(attachmentReferences)
     attachmentReferencesRef.current = attachmentReferences
+    const clipboardAttachmentReferencesRef = useRef(clipboardAttachmentReferences)
+    clipboardAttachmentReferencesRef.current = clipboardAttachmentReferences
     const onMoveAttachmentToInlineRef = useRef(onMoveAttachmentToInline)
     onMoveAttachmentToInlineRef.current = onMoveAttachmentToInline
     const onAttachmentChipDragChangeRef = useRef(onAttachmentChipDragChange)
@@ -403,12 +449,16 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     const domDraftScopeRef = useRef(draftScope)
     const appliedPropsRef = useRef<{ scope: string; text: string; mentions: Mention[] } | null>(null)
     const pointerRef = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+    const dragSelectRef = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null)
     const localTextDragRef = useRef(false)
     const suppressClickUntilRef = useRef(0)
     const pointerChipRef = useRef<HTMLElement | null>(null)
+    const hasSelectedChipsRef = useRef(false)
+    const selectionRectsRef = useRef<HTMLSpanElement[]>([])
     const dragPreviewRef = useRef<HTMLElement | null>(null)
     const dropCaretRef = useRef<HTMLElement | null>(null)
     const dropPointRef = useRef<{ x: number; y: number } | null>(null)
+    const caretPinRef = useRef<{ wrap: HTMLSpanElement; chip: HTMLElement; zw: Text } | null>(null)
     const [chipMenu, setChipMenu] = useState<{ chip: HTMLElement; key: string; scope: string; x: number; y: number } | null>(null)
     const editHistoryRef = useRef(createMentionEditHistory())
     const restoringHistoryRef = useRef(false)
@@ -416,6 +466,130 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     useEffect(() => {
       editHistoryRef.current.reset()
     }, [draftScope])
+
+    const clearSelectionRects = useCallback((): void => {
+      clearSelectionOverlay(selectionRectsRef.current)
+      boxRef.current?.classList.remove('has-custom-selection')
+    }, [])
+
+    const clearSelectedChips = useCallback((): void => {
+      clearSelectionRects()
+      if (!hasSelectedChipsRef.current) return
+      hasSelectedChipsRef.current = false
+      boxRef.current?.querySelectorAll<HTMLElement>('.mention-chip.is-selected').forEach(chip => {
+        chip.classList.remove('is-selected')
+      })
+    }, [clearSelectionRects])
+
+    const snapDragSelectionToChip = useCallback((): void => {
+      const box = boxRef.current
+      const drag = dragSelectRef.current
+      if (!box || !drag || disabledRef.current || composingRef.current || document.activeElement !== box) return
+      if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 2) return
+      const chip = chipAtPointer(box, drag.x, drag.y)
+      if (!chip || !chip.parentNode) return
+      const selection = window.getSelection()
+      if (!selection || selection.rangeCount === 0 || !selection.anchorNode || !box.contains(selection.anchorNode)) return
+      const range = selection.getRangeAt(0)
+      if (!selection.isCollapsed && range.intersectsNode(chip)) return
+      const chipRange = document.createRange()
+      chipRange.selectNode(chip)
+      const position = chipRange.comparePoint(selection.anchorNode, selection.anchorOffset)
+      if (position === 0) return
+      const index = Array.prototype.indexOf.call(chip.parentNode.childNodes, chip)
+      if (index < 0) return
+      const focusOffset = position > 0 ? index : index + 1
+      if (selection.focusNode === chip.parentNode && selection.focusOffset === focusOffset) return
+      selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, chip.parentNode, focusOffset)
+    }, [])
+
+    const unwrapCaretPin = useCallback((place: 'before' | 'after' | 'keep' = 'keep'): HTMLElement | null => {
+      const pin = caretPinRef.current
+      if (!pin) return null
+      caretPinRef.current = null
+      const { wrap, chip } = pin
+      if (!wrap.isConnected || !wrap.parentNode) return null
+      wrap.before(chip)
+      wrap.remove()
+      if (place !== 'keep') {
+        const selection = window.getSelection()
+        if (selection) {
+          const range = document.createRange()
+          if (place === 'before') {
+            let prev: Node | null = chip.previousSibling
+            while (prev && prev.nodeType === Node.TEXT_NODE && (prev.textContent ?? '').length === 0) prev = prev.previousSibling
+            if (prev && prev.nodeType === Node.TEXT_NODE) range.setStart(prev, (prev.textContent ?? '').length)
+            else range.setStartBefore(chip)
+          } else {
+            const next = chip.nextSibling
+            if (next && next.nodeType === Node.TEXT_NODE) range.setStart(next, 0)
+            else range.setStartAfter(chip)
+          }
+          range.collapse(true)
+          selection.removeAllRanges()
+          selection.addRange(range)
+        }
+      }
+      return chip
+    }, [])
+
+    const mountCaretPin = useCallback((chip: HTMLElement): void => {
+      const box = boxRef.current
+      if (!box || !chip.isConnected || !chip.parentNode) return
+      unwrapCaretPin('keep')
+      const wrap = document.createElement('span')
+      wrap.className = 'mention-caret-pin'
+      wrap.dataset.mentionCaretPin = 'true'
+      const slot = document.createElement('span')
+      slot.className = 'mention-caret-pin__slot'
+      slot.dataset.mentionCaretZero = 'true'
+      const zw = document.createTextNode('\uFEFF')
+      slot.appendChild(zw)
+      chip.before(wrap)
+      wrap.append(slot, chip)
+      caretPinRef.current = { wrap, chip, zw }
+      const selection = window.getSelection()
+      if (selection) {
+        const range = document.createRange()
+        range.setStart(zw, 1)
+        range.collapse(true)
+        selection.removeAllRanges()
+        selection.addRange(range)
+      }
+    }, [unwrapCaretPin])
+
+    const syncSelectedChips = useCallback((): void => {
+      const box = boxRef.current
+      if (!box || disabledRef.current || document.activeElement !== box) { clearSelectedChips(); return }
+      const pin = caretPinRef.current
+      if (pin) {
+        const current = window.getSelection()
+        const insidePin = Boolean(
+          pin.wrap.isConnected && current && current.rangeCount > 0 && current.isCollapsed &&
+          (current.anchorNode === pin.zw || pin.wrap.contains(current.anchorNode))
+        )
+        if (!insidePin) unwrapCaretPin('keep')
+      }
+      snapDragSelectionToChip()
+      const selection = window.getSelection()
+      if (!selection || selection.rangeCount === 0 || selection.isCollapsed) { clearSelectedChips(); return }
+      const range = selection.getRangeAt(0)
+      if (!box.contains(range.commonAncestorContainer)) { clearSelectedChips(); return }
+      const rects = selectionCapsuleRects(range, box)
+      if (rects.length) {
+        box.classList.add('has-custom-selection')
+        syncSelectionOverlay(selectionRectsRef.current, rects)
+      } else {
+        clearSelectionRects()
+      }
+      let selected = false
+      box.querySelectorAll<HTMLElement>('[data-mention-key]').forEach(chip => {
+        const hit = range.intersectsNode(chip)
+        chip.classList.toggle('is-selected', hit)
+        if (hit) selected = true
+      })
+      hasSelectedChipsRef.current = selected
+    }, [clearSelectedChips, clearSelectionRects, snapDragSelectionToChip, unwrapCaretPin])
 
     const releasePointerChip = useCallback((): void => {
       pointerChipRef.current?.classList.remove('is-pointer-drag')
@@ -574,6 +748,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
       domDraftScopeRef.current = draftScopeRef.current
       if (resetHistory && !restoringHistoryRef.current && !sameAuthoredDraft(acceptedDraftRef.current, { text, mentions })) editHistoryRef.current.reset()
       mentionsRef.current.clear()
+      hasSelectedChipsRef.current = false
       box.replaceChildren()
       let cursor = 0
       let normalized = false
@@ -1176,6 +1351,45 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     // Native input also queues selectionchange. Keep its recorded caret, but
     // moving away ends the session even if the destination is another query.
     useEffect(() => {
+      const refreshOverlay = (): void => { if (selectionRectsRef.current.length) syncSelectedChips() }
+      const onPointerMove = (event: PointerEvent): void => {
+        const drag = dragSelectRef.current
+        if (!drag) return
+        if (!(event.buttons & 1)) { dragSelectRef.current = null; return }
+        drag.x = event.clientX
+        drag.y = event.clientY
+        snapDragSelectionToChip()
+      }
+      const onPointerEnd = (): void => {
+        if (!dragSelectRef.current) return
+        snapDragSelectionToChip()
+        dragSelectRef.current = null
+      }
+      document.addEventListener('selectionchange', syncSelectedChips)
+      document.addEventListener('pointermove', onPointerMove)
+      document.addEventListener('pointerup', onPointerEnd)
+      document.addEventListener('pointercancel', onPointerEnd)
+      document.addEventListener('scroll', refreshOverlay, true)
+      window.addEventListener('resize', refreshOverlay)
+      window.addEventListener('focus', syncSelectedChips)
+      window.addEventListener('blur', clearSelectedChips)
+      return () => {
+        dragSelectRef.current = null
+        clearSelectedChips()
+        document.removeEventListener('selectionchange', syncSelectedChips)
+        document.removeEventListener('pointermove', onPointerMove)
+        document.removeEventListener('pointerup', onPointerEnd)
+        document.removeEventListener('pointercancel', onPointerEnd)
+        document.removeEventListener('scroll', refreshOverlay, true)
+        window.removeEventListener('resize', refreshOverlay)
+        window.removeEventListener('focus', syncSelectedChips)
+        window.removeEventListener('blur', clearSelectedChips)
+      }
+    }, [syncSelectedChips, clearSelectedChips, snapDragSelectionToChip])
+
+    useEffect(() => { clearSelectedChips() }, [draftScope, disabled, clearSelectedChips])
+
+    useEffect(() => {
       if (!onMentionQuery && !onSlashQuery) return
       const handler = () => {
         const current = completionRef.current
@@ -1355,13 +1569,14 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
       const openLabel = menuMention.source === 'agent' ? '查看 Agent' : menuMention.source === 'dir' ? '打开文件夹'
         : menuMention.source === 'conversation' ? '打开会话' : menuMention.source === 'browser' ? '打开网页'
         : isImage ? '预览图片' : menuMention.source === 'file' || menuMention.source === 'code' ? '打开文件' : '查看引用'
-      if (onOpenMention && menuMention.source !== 'toolkit' && !isResourceSource(menuMention.source)) menuItems.push({ id: 'open', label: openLabel, icon: <Icon name="open-in-new" size={16} />,
-        onSelect: act(mention => onOpenMention(mention)) })
+      const hasOpen = Boolean(onOpenMention && menuMention.source !== 'toolkit' && !isResourceSource(menuMention.source))
+      if (hasOpen) menuItems.push({ id: 'open', label: openLabel, icon: <Icon name="open-in-new" size={16} />,
+        onSelect: act(mention => onOpenMention!(mention)) })
       if (menuMention.path && menuMention.source !== 'agent' && menuMention.source !== 'toolkit' && !isResourceSource(menuMention.source) &&
         (menuMention.source !== 'browser' || /^https?:\/\//i.test(menuMention.path))) menuItems.push({ id: 'copy-path',
-        label: ['conversation', 'browser'].includes(menuMention.source) ? '复制链接' : '复制路径', icon: <Icon name="copy" size={16} />,
+        label: ['conversation', 'browser'].includes(menuMention.source) ? '复制链接' : '复制路径', icon: <Icon name="copy" size={16} />, separatorBefore: hasOpen,
         onSelect: act(mention => copy(mention.path!)) })
-      else menuItems.push({ id: 'copy-name', label: '复制名称', icon: <Icon name="copy" size={16} />,
+      else menuItems.push({ id: 'copy-name', label: '复制名称', icon: <Icon name="copy" size={16} />, separatorBefore: hasOpen,
         onSelect: act(mention => copy(mention.displayText)) })
       if (menuMention.content !== undefined) menuItems.push({ id: 'copy-content', label: '复制内容', icon: <Icon name="copy" size={16} />,
         onSelect: act(mention => copy(mention.content ?? '')) })
@@ -1375,7 +1590,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           const selection = window.getSelection()
           selection?.removeAllRanges(); selection?.addRange(range)
         }) })
-      menuItems.push({ id: 'remove', label: '移除引用', hint: 'Delete', disabled, icon: <Icon name="close" size={16} />,
+      menuItems.push({ id: 'remove', label: '移除引用', hint: 'Delete', separatorBefore: true, disabled, icon: <Icon name="close" size={16} />,
         onSelect: act((_mention, chip) => { if (!disabledRef.current) removeChip(chip) }) })
     }
 
@@ -1388,7 +1603,11 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         aria-multiline="true"
         contentEditable={disabled ? 'false' : 'true'}
         data-placeholder={placeholder ?? ''}
+        onBeforeInput={() => {
+          if (caretPinRef.current) unwrapCaretPin('before')
+        }}
         onInput={(event) => {
+          if (caretPinRef.current) unwrapCaretPin('keep')
           const input = event.nativeEvent as InputEvent
           const inputType = input.inputType
           if (inputType === 'historyUndo' || inputType === 'historyRedo') {
@@ -1401,6 +1620,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           }
         }}
         onCompositionStart={() => {
+          if (caretPinRef.current) unwrapCaretPin('before')
           composingRef.current = true
           onMentionQuery?.(null); onSlashQuery?.(null)
         }}
@@ -1410,9 +1630,10 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           emitChange()
           syncCompletionQueries(event.data)
         }}
-        onCopy={(event) => copyConversationSelection(event)}
-        onCut={(event) => copyConversationSelection(event, true)}
+        onCopy={(event) => { unwrapCaretPin('keep'); copyConversationSelection(event) }}
+        onCut={(event) => { unwrapCaretPin('keep'); copyConversationSelection(event, true) }}
         onPaste={(event) => {
+          if (caretPinRef.current) unwrapCaretPin('before')
           if (disabled) { event.preventDefault(); return }
           const clipboardToken = event.clipboardData.getData(ATTACHMENT_CLIPBOARD_TYPE)
           const clipboard = clipboardToken
@@ -1422,6 +1643,9 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
             event.preventDefault()
             if (clipboard.scope === draftScopeRef.current) {
               const draft = rebindAttachmentClipboard(clipboard.draft, attachmentReferencesRef.current)
+                ?? (clipboardAttachmentReferencesRef.current
+                  ? rebindAttachmentClipboard(clipboard.draft, clipboardAttachmentReferencesRef.current)
+                  : null)
               if (draft) pasteAttachmentDraft(draft)
               else toast.info('复制的引用已不在当前会话中，请重新添加。')
               return
@@ -1473,6 +1697,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           pasteAttachmentDraft({ text, mentions: [] })
         }}
         onPointerDown={(event) => {
+          unwrapCaretPin('keep')
           closeCompletion()
           releasePointerChip()
           suppressClickUntilRef.current = 0
@@ -1481,9 +1706,14 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
             mentionsRef.current.has(chip.dataset.mentionKey ?? '')
             ? { x: event.clientX, y: event.clientY, moved: false } : null
           if (pointerRef.current && chip) {
+            dragSelectRef.current = null
             pointerChipRef.current = chip
             chip.classList.add('is-pointer-drag')
             collapseChipSelection(event.currentTarget, chip)
+          } else if (event.button === 0 && !disabled && !composingRef.current) {
+            dragSelectRef.current = { startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY }
+          } else {
+            dragSelectRef.current = null
           }
         }}
         onPointerMove={(event) => {
@@ -1491,6 +1721,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           if (event.buttons && pointer && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) >= 5) pointer.moved = true
         }}
         onDragStart={(event) => {
+          unwrapCaretPin('keep')
           const chip = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-mention-key]') : null
           if (!chip || !event.currentTarget.contains(chip)) { localTextDragRef.current = true; return }
           localTextDragRef.current = false
@@ -1627,7 +1858,43 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
             return
           }
           if (disabled) return
+          if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            if (event.key === 'ArrowLeft') {
+              if (caretPinRef.current) {
+                event.preventDefault()
+                unwrapCaretPin('before')
+                return
+              }
+              const chip = chipAdjacentToCaret('before')
+              if (chip && isChipSoftWrapped(chip)) {
+                event.preventDefault()
+                mountCaretPin(chip)
+                return
+              }
+            } else if (event.key === 'ArrowRight') {
+              if (caretPinRef.current) {
+                event.preventDefault()
+                unwrapCaretPin('after')
+                return
+              }
+              const chip = chipAdjacentToCaret('after')
+              if (chip && isChipSoftWrapped(chip)) {
+                event.preventDefault()
+                mountCaretPin(chip)
+                return
+              }
+            } else if (caretPinRef.current) {
+              if (event.key === 'Home') {
+                event.preventDefault()
+                return
+              }
+              if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'End') {
+                unwrapCaretPin('before')
+              }
+            }
+          }
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (caretPinRef.current) unwrapCaretPin('before')
             event.preventDefault()
             onSubmit()
             return
@@ -1635,6 +1902,14 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           // 引用 chip 的整枚删除（见 chipAdjacentToCaret 的说明）。
           // 组合输入中不接管，避免打断输入法候选。
           if (event.key === 'Backspace' || event.key === 'Delete') {
+            if (caretPinRef.current) {
+              const pinned = unwrapCaretPin(event.key === 'Backspace' ? 'before' : 'keep')
+              if (event.key === 'Delete' && pinned) {
+                event.preventDefault()
+                removeChip(pinned)
+              }
+              return
+            }
             const chip = focusedChip ?? chipAdjacentToCaret(event.key === 'Backspace' ? 'before' : 'after')
             if (chip) {
               event.preventDefault()
@@ -1642,7 +1917,10 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
             }
           }
         }}
+        onFocus={syncSelectedChips}
         onBlur={(event) => {
+          unwrapCaretPin('keep')
+          clearSelectedChips()
           if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.completion-popover'))) closeCompletion()
         }}
         suppressContentEditableWarning

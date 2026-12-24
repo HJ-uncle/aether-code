@@ -111,10 +111,10 @@ export const pages = [
     id: 'review-and-studio',
     section: 'learn',
     file: 'review-and-studio.html',
-    title: '变更评审、回滚与短片工作流',
-    summary: '运行中插话与持久化排队、文件与对话联合回滚、全屏图片标注以及 AI 画布短片导出。',
+    title: '变更评审、回滚与图片标注',
+    summary: '运行中插话与持久化排队、文件与对话联合回滚、变更评审树以及全屏图片标注。',
     group: '创作与协作',
-    label: '回滚、标注与短片'
+    label: '回滚、评审与标注'
   },
 
   // 2. 模型

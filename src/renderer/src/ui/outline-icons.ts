@@ -5,6 +5,7 @@ export const OUTLINE_ICON_STROKE = 1.5
 const circle = (x: number, y: number, r: number): string => `M${x + r} ${y}a${r} ${r} 0 1 1-${r * 2} 0a${r} ${r} 0 1 1 ${r * 2} 0Z`
 const frame = 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z'
 const file = 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6'
+const stickyNote = 'M6 3h12a3 3 0 0 1 3 3v8.5L14.5 21H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3ZM14.5 21v-4a2.5 2.5 0 0 1 2.5-2.5h4'
 const folder = 'M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z'
 const cube = 'm12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10L3 8m9 5 9-5m-9 5v8M7.5 5.5l9 5'
 const user = `${circle(12, 7, 4)}M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2`
@@ -67,6 +68,7 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   trash,
   plus: 'M12 5v14M5 12h14',
   model: `${circle(12, 12, 3)}M7 3h10v4h4v10h-4v4H7v-4H3V7h4V3Z`,
+  'usage-meter': `M4 20a10 10 0 1 1 16 0M12 4v2M2 14h2m16 0h2M13 13l4-4${circle(12, 14, 1.5)}`,
   explorer: folder,
   shield: 'M12 3 4 6v6c0 4 3 7 8 10 5-3 8-6 8-10V6l-8-3Zm-3 9 2 2 4-4',
   'lock-open': 'M8 11V7a4 4 0 0 1 7.8-1.2M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Zm5 4v2',
@@ -95,6 +97,8 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   maximize: 'M5 5h14v14H5V5Z',
   restore: 'M8 5V3h13v13h-2M3 8h13v13H3V8Z',
   locate: `${circle(12, 12, 7)}${circle(12, 12, 2)}M12 2v3m0 14v3M2 12h3m14 0h3`,
+  'sticky-note': `${stickyNote}M7.5 8.5h9m-9 4h5`,
+  'sticky-note-plus': `${stickyNote}M11.25 7.5V15M7.5 11.25H15`,
   'file-plus-outline': `${file}M12 12v6m-3-3h6`,
   'file-remove-outline': `${file}M9 12l6 6m-6 0 6-6`,
   'file-edit-outline': `${file}M8 16l5-5 3 3-5 5H8v-3Z`,
@@ -109,7 +113,8 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   'cloud-download-outline': `${cloud}M12 11v10m-4-4 4 4 4-4`,
   'dots-horizontal': `${circle(5, 12, .75)}${circle(12, 12, .75)}${circle(19, 12, .75)}`,
   'dots-vertical': `${circle(12, 5, .75)}${circle(12, 12, .75)}${circle(12, 19, .75)}`,
-  sparkles: 'm9 4 2.2 5.8L17 12l-5.8 2.2L9 20l-2.2-5.8L1 12l5.8-2.2L9 4ZM19 2v6m-3-3h6m-3 11v6m-3-3h6',
+  // 参照原版小尺寸图标：左侧大四角星，右侧上下各一颗小四角星。
+  sparkles: 'M8 4.5c.4 4.4 2.6 6.9 7 7.5-4.4.6-6.6 3.1-7 7.5-.4-4.4-2.6-6.9-7-7.5 4.4-.6 6.6-3.1 7-7.5ZM18 4c.18 1.65 1.1 2.55 2.75 2.75-1.65.2-2.57 1.1-2.75 2.75-.18-1.65-1.1-2.55-2.75-2.75C16.9 6.55 17.82 5.65 18 4ZM18 15c.18 1.65 1.1 2.55 2.75 2.75-1.65.2-2.57 1.1-2.75 2.75-.18-1.65-1.1-2.55-2.75-2.75 1.65-.2 2.57-1.1 2.75-2.75Z',
   'filter-remove': 'M3 3h18l-7 8v3M10 19l-2-1v-7L3 3M16 16l6 6m-6 0 6-6',
   magnify: search,
   'check-all': 'm2 12 4 4L16 6m-5 10 3 3L22 9',

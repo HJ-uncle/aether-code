@@ -189,6 +189,9 @@ function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size,
     },
     [isImage, offset]
   )
+  const sepIndex = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  const dirPart = sepIndex >= 0 ? path.slice(0, sepIndex + 1) : ''
+  const filePart = sepIndex >= 0 ? path.slice(sepIndex + 1) : path
 
   return (
     <div className="preview">
@@ -273,7 +276,8 @@ function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size,
           </span>
         ) : null}
         <span className="preview__path" title={path}>
-          {path}
+          {dirPart ? <span className="preview__path-dir">{dirPart}</span> : null}
+          <span className="preview__path-name">{filePart}</span>
         </span>
       </footer>
       {menu}

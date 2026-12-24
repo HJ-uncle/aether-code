@@ -1,5 +1,11 @@
 import type { EngineRequestResult } from '@shared/ipc'
-import { cacheDisplayHistory, checkDisplayHistory, type DisplayHistoryCache, type DisplayHistoryPage } from './display-history'
+import {
+  cacheDisplayHistory,
+  checkDisplayHistory,
+  DisplayHistoryError,
+  type DisplayHistoryCache,
+  type DisplayHistoryPage
+} from './display-history'
 
 export class DisplayHistoryUnsupportedError extends Error {
   constructor() {
@@ -18,7 +24,7 @@ interface CompleteDisplayHistoryOptions {
   /** Validated pages can be published immediately without weakening the
    * complete transaction's mutation checks for callers that need every body. */
   onPage?: (cache: DisplayHistoryCache) => void
-  request: (anchorMessageId: string | undefined, limit: number) => Promise<EngineRequestResult<unknown>>
+  request: (anchorMessageId: string | undefined, limit: number, index?: DisplayHistoryPage) => Promise<EngineRequestResult<unknown>>
   current: () => boolean
 }
 
@@ -77,6 +83,59 @@ function pickMissingAnchors(
 }
 
 const HISTORY_CONCURRENCY = 3
+const DISPLAY_RETRY_DELAY_MS = 80
+
+function retryableDisplayCode(code: number): boolean {
+  if ([404, 40400, 405, 501, 50101].includes(code)) return false
+  return code === 408 || code === 409 || code === 40900 || code === 429 ||
+    code >= 500 && code < 600 || code >= 50000
+}
+
+function retryableDisplayError(cause: unknown): boolean {
+  const message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
+  return /(?:failed to fetch|network|econnreset|econnrefused|etimedout|timeout|timed out|暂时不可用|网络中断)/i.test(message)
+}
+
+function displayRequestError(anchorMessageId: string | undefined, limit: number, cause?: unknown): DisplayHistoryError {
+  const httpCode = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'number'
+    ? cause.code : undefined
+  return new DisplayHistoryError('display.request_failed', '暂时无法读取历史记录，请重试', {
+    ...(anchorMessageId ? { anchorMessageId } : {}),
+    limit,
+    ...(httpCode === undefined ? {} : { httpCode })
+  })
+}
+
+function cancelledDisplayRequest(): EngineRequestResult<unknown> {
+  return { ok: false, code: 499, message: 'display read cancelled', data: null }
+}
+
+async function waitForDisplayRetry(current: () => boolean): Promise<boolean> {
+  if (!current()) return false
+  await new Promise<void>(resolve => setTimeout(resolve, DISPLAY_RETRY_DELAY_MS))
+  return current()
+}
+
+async function requestDisplayPageWithRetry(
+  request: CompleteDisplayHistoryOptions['request'],
+  anchor: string | undefined,
+  limit: number,
+  index: DisplayHistoryPage | undefined,
+  current: () => boolean
+): Promise<EngineRequestResult<unknown>> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!current()) return cancelledDisplayRequest()
+    try {
+      const result = await request(anchor, limit, index)
+      if (result.ok || attempt === 1 || !retryableDisplayCode(result.code)) return result
+      if (!await waitForDisplayRetry(current)) return cancelledDisplayRequest()
+    } catch (cause) {
+      if (attempt === 1 || !retryableDisplayError(cause)) throw displayRequestError(anchor, limit, cause)
+      if (!await waitForDisplayRetry(current)) return cancelledDisplayRequest()
+    }
+  }
+  throw displayRequestError(anchor, limit)
+}
 
 /** Build a complete opening transcript without publishing intermediate pages.
  * Appends may extend the index during the read; a later tail refresh owns those
@@ -100,9 +159,14 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
     const requested = new Set<string>()
     while (true) {
       if (!current()) return null
+      // Every page carries the same navigation catalog while the history
+      // revision is stable. Let the engine omit that catalog after the first
+      // read; the validator below will only inherit it for the exact epoch we
+      // already accepted.
+      const knownIndex = cache?.page
       const results = batch.length === 1
-        ? [await request(batch[0], limit)]
-        : await Promise.all(batch.map(anchor => request(anchor, limit)))
+        ? [await requestDisplayPageWithRetry(request, batch[0], limit, knownIndex, current)]
+        : await Promise.all(batch.map(anchor => requestDisplayPageWithRetry(request, anchor, limit, knownIndex, current)))
       if (!current()) return null
       let restart = false
       for (let index = 0; index < batch.length; index++) {
@@ -115,13 +179,22 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
             break
           }
           if ([404, 405, 501, 50101].includes(result.code)) throw new DisplayHistoryUnsupportedError()
-          throw new Error(result.message || '加载完整对话失败，请重试')
+          throw new DisplayHistoryError('display.request_failed', '暂时无法读取历史记录，请重试', {
+            ...(anchor ? { anchorMessageId: anchor } : {}),
+            limit,
+            httpCode: result.code
+          })
         }
-        const page = checkDisplayHistory(result.data, anchor, limit)
+        const page = checkDisplayHistory(result.data, anchor, limit, knownIndex)
         const changed = epoch ? !sameEpoch(epoch, page) : Boolean(anchor && cache && !sameEpoch(cache.page, page))
         if (!changed && wanted) {
           const indexed = new Set(page.turns.map(turn => turn.userMessageId))
-          if ([...wanted].some(id => !indexed.has(id))) throw new Error('历史记录在加载期间发生变化，请重新加载')
+          if ([...wanted].some(id => !indexed.has(id))) {
+            throw new DisplayHistoryError('display.revision_changed', '历史记录在加载期间发生变化，请重新加载', {
+              expectedRevision: epoch?.revision ?? cache?.page.revision,
+              actualRevision: page.revision
+            })
+          }
         }
         cache = cacheDisplayHistory(sessionId, page, cache)
         if (changed) {
@@ -133,7 +206,12 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
         const expected = wanted ?? new Set(page.turns.map(turn => turn.userMessageId))
         wanted ??= expected
         if (anchor) {
-          if (!cache.bodies.has(anchor)) throw new Error('完整对话记录缺少正文，请重新加载')
+          if (!cache.bodies.has(anchor)) {
+            throw new DisplayHistoryError('display.missing_body', '完整对话记录缺少正文，请重新加载', {
+              anchorMessageId: anchor,
+              limit
+            })
+          }
           requested.add(anchor)
         }
       }
@@ -145,9 +223,11 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
       if (!complete || nextAnchors.length === 0) {
         return { cache: cache!, missingAnchor: missingAnchor || Boolean(userMessageId && !cache!.bodies.has(userMessageId)) }
       }
-      if (nextAnchors.some(anchor => requested.has(anchor))) throw new Error('完整对话记录加载没有进展，请重新加载')
+      if (nextAnchors.some(anchor => requested.has(anchor))) {
+        throw new DisplayHistoryError('display.missing_body', '完整对话记录加载没有进展，请重新加载')
+      }
       batch = nextAnchors
     }
   }
-  throw new Error('历史记录在加载期间有更新，请重新加载')
+  throw new DisplayHistoryError('display.revision_changed', '历史记录在加载期间有更新，请重新加载')
 }

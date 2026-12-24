@@ -289,7 +289,7 @@ test('在引擎设置页使用 Monaco JSON 高亮编辑器读写用户级与项�
   await page.getByTestId('aether-config-save').click()
   await expect(page.locator('.notice--error[role="alert"]')).toContainText('env.OPENAI_API_KEY')
 
-  await replaceMonacoJson(page, editorInput, '{"osmMode":"methodology","projectDocMaxBytes":65536}')
+  await replaceMonacoJson(page, editorInput, '{"osmMode":"off","projectDocMaxBytes":65536}')
   await page.getByTestId('aether-config-save').click()
   const savedNotice = page.getByRole('status').filter({ hasText: /aether\.json 已保存/ })
   await expect(savedNotice).toBeVisible()

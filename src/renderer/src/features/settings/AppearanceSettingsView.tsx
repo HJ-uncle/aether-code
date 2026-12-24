@@ -1,8 +1,10 @@
-import { useLayoutEffect, useRef, useState, type JSX } from 'react'
-import type { AccentColor, Appearance } from '@shared/ipc'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import type { AccentColor, Appearance, ClientCacheStats } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
+import { formatSize } from '@renderer/core/editor/preview'
 import { beginAccentPreview, type AccentPreviewSession } from '@renderer/core/useTheme'
 import { useGraphicsSnapshot } from '@renderer/core/useVisualEffects'
+import { clearFinalResultMemoryCache, getFinalResultMemoryCacheStats } from '@renderer/features/artifacts/useFinalResultAsset'
 import type { GraphicsMode, VisualEffects } from '@shared/graphics'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
@@ -64,6 +66,12 @@ export function AppearanceSettingsView(): JSX.Element {
   const [appearanceError, setAppearanceError] = useState('')
   const [resettingRecovery, setResettingRecovery] = useState(false)
   const [recoveryNotice, setRecoveryNotice] = useState('')
+  const [cacheStats, setCacheStats] = useState<ClientCacheStats | null>(null)
+  const [memStats, setMemStats] = useState(() => getFinalResultMemoryCacheStats())
+  const [cacheLoading, setCacheLoading] = useState(true)
+  const [clearingCache, setClearingCache] = useState(false)
+  const [cacheNotice, setCacheNotice] = useState('')
+  const [cacheError, setCacheError] = useState('')
   const [previewSelected, setPreviewSelected] = useState(false)
   const [previewEnabled, setPreviewEnabled] = useState(true)
   const [previewStatus, setPreviewStatus] = useState('可试用按钮与开关')
@@ -73,6 +81,43 @@ export function AppearanceSettingsView(): JSX.Element {
   const previewRef = useRef<AccentPreviewSession | null>(null)
   const confirmingRef = useRef(false)
   const selectedAccent = pickerOpen ? 'custom' : settings.accent
+
+  useEffect(() => {
+    let active = true
+    setCacheLoading(true)
+    setMemStats(getFinalResultMemoryCacheStats())
+    void window.aether.cache.getStats().then(stats => {
+      if (active) { setCacheStats(stats); setCacheError('') }
+    }).catch(error => {
+      if (active) setCacheError(error instanceof Error ? error.message : String(error))
+    }).finally(() => {
+      if (active) setCacheLoading(false)
+    })
+    return () => { active = false }
+  }, [])
+
+  const clearCache = async (): Promise<void> => {
+    if (clearingCache) return
+    setClearingCache(true)
+    setCacheError('')
+    setCacheNotice('')
+    try {
+      const mem = clearFinalResultMemoryCache()
+      const result = await window.aether.cache.clear()
+      setCacheStats(result.after)
+      setMemStats(getFinalResultMemoryCacheStats())
+      const freedDisk = result.freedThumbnailBytes + result.freedHttpCacheBytes
+      const parts: string[] = []
+      if (result.removedThumbnailFiles > 0) parts.push(`缩略图 ${result.removedThumbnailFiles} 个`)
+      if (mem.clearedThumbnails + mem.clearedOriginals > 0) parts.push(`内存缓存 ${mem.clearedThumbnails + mem.clearedOriginals} 项`)
+      const detail = parts.length ? `（${parts.join('、')}）` : ''
+      setCacheNotice(`已清理本机缓存${detail}，释放 ${formatSize(freedDisk)}。原图、附件、对话与设置不受影响。`)
+    } catch (error) {
+      setCacheError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setClearingCache(false)
+    }
+  }
 
   const resetRecovery = async (): Promise<void> => {
     if (resettingRecovery) return
@@ -355,6 +400,65 @@ export function AppearanceSettingsView(): JSX.Element {
             </div>
           </dl>
         </SettingsDisclosure>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="存储与缓存"
+        ariaLabel="存储与缓存"
+        footer="仅清理可重新生成的本机缓存，不影响原图、附件、对话记录、画布与设置。引擎内部独立缓存不在此次清理范围内。"
+      >
+        <SettingsRow
+          label="图片缩略图缓存"
+          description={
+            cacheLoading
+              ? '正在统计本机缩略图缓存…'
+              : cacheStats
+                ? cacheStats.thumbnailFiles > 0
+                  ? `${cacheStats.thumbnailFiles.toLocaleString()} 个文件 · ${formatSize(cacheStats.thumbnailBytes)}`
+                  : '暂无磁盘缓存'
+                : '暂时无法读取'
+          }
+          ariaLabel="图片缩略图缓存"
+        >
+          <button
+            type="button"
+            className="btn btn--sm"
+            aria-label="清理缓存"
+            disabled={clearingCache || cacheLoading}
+            onClick={() => void clearCache()}
+          >
+            {clearingCache ? '清理中…' : '清理缓存'}
+          </button>
+        </SettingsRow>
+        <SettingsRow
+          label="界面与渲染缓存"
+          description={
+            cacheLoading
+              ? '正在统计渲染缓存…'
+              : `浏览器缓存 ${formatSize(cacheStats?.httpCacheBytes ?? 0)} · 内存 ${memStats.thumbnailCount + memStats.originalCount} 项`
+          }
+          ariaLabel="界面与渲染缓存"
+        />
+        {cacheNotice ? (
+          <SettingsContent>
+            <InlineNotice
+              className="sg__row-desc appearance-recovery-notice"
+              tone="success"
+              onDismiss={() => setCacheNotice('')}
+            >
+              {cacheNotice}
+            </InlineNotice>
+          </SettingsContent>
+        ) : null}
+        {cacheError ? (
+          <InlineNotice
+            className="settings-view__error"
+            tone="error"
+            onDismiss={() => setCacheError('')}
+          >
+            {cacheError}
+          </InlineNotice>
+        ) : null}
       </SettingsGroup>
 
       <SettingsGroup title="控件预览" ariaLabel="控件预览" footer="仅供体验，不影响已保存的设置。">

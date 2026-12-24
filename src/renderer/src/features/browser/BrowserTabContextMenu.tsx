@@ -94,6 +94,7 @@ export function BrowserTabContextMenu({
     {
       id: 'reload',
       label: '重新加载',
+      separatorBefore: true,
       hint: 'Ctrl+R',
       onSelect: onReload
     },
@@ -103,8 +104,7 @@ export function BrowserTabContextMenu({
       disabled: !tab.loading,
       onSelect: onStop
     },
-    { id: 'copy-address', label: tab.localFile ? '复制文件路径' : '复制网页地址', onSelect: onCopyAddress },
-    { id: 'devtools', label: '开发者工具', disabled: !!tab.pluginPage || !!tab.localFile && tab.localFile.kind !== 'html', onSelect: onDevtools },
+    { id: 'copy-address', label: tab.localFile ? '复制文件路径' : '复制网页地址', separatorBefore: true, onSelect: onCopyAddress },
     {
       id: 'add-to-chat',
       label: '添加到当前会话',
@@ -112,7 +112,8 @@ export function BrowserTabContextMenu({
       disabled: !!tab.pluginPage || !!tab.localFile || addToChatDisabled,
       onSelect: onAddToChat
     },
-    { id: 'close', label: '关闭标签页', hint: 'Ctrl+W', onSelect: onCloseTab },
+    { id: 'devtools', label: '开发者工具', separatorBefore: true, disabled: !!tab.pluginPage || !!tab.localFile && tab.localFile.kind !== 'html', onSelect: onDevtools },
+    { id: 'close', label: '关闭标签页', separatorBefore: true, hint: 'Ctrl+W', onSelect: onCloseTab },
     {
       id: 'close-others',
       label: '关闭其他标签页',

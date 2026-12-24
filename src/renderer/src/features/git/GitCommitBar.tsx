@@ -300,6 +300,7 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
           {
             id: 'commitPush',
             label: '提交并推送',
+            separatorBefore: true,
             disabled: opBusy || !hasChanges,
             onSelect: () => {
               void (async () => {
@@ -326,6 +327,7 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
           {
             id: 'amend',
             label: '修补上一次提交（amend）',
+            separatorBefore: true,
             disabled: opBusy,
             onSelect: () => void runSimple(() => commitAmend(), '已修补上一次提交')
           },

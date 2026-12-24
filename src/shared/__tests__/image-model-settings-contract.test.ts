@@ -41,7 +41,10 @@ test('手动改成出图模型不提交对话预算或能力，无法从名字�
   expect(buildModelUpdate(saved, imageForm)).toEqual({ modelKind: 'image' })
   const known = { ...saved, modelId: imageIds[0] }
   expect(isImageModel(initialModelForm(known))).toBe(true)
-  expect(buildModelUpdate(known, { ...initialModelForm(known), modelKind: 'chat' })).toEqual({ modelKind: 'chat' })
+  expect(buildModelUpdate(known, { ...initialModelForm(known), modelKind: 'chat' })).toEqual({
+    modelKind: 'chat',
+    capabilityOverrides: { vision: true, thinking: true, toolCalling: true }
+  })
   expect(buildModelUpdate({ ...saved, modelKind: 'image' }, { ...imageForm, displayName: 'Updated name' })).toEqual({ displayName: 'Updated name' })
 })
 

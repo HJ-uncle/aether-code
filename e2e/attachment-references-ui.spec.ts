@@ -36,8 +36,7 @@ const historicalImage = { name: '.ae/attachments/reference-material.png', displa
 const titles = new Map([[sessionId, '附件引用验证']])
 const resourceSkills = Array.from({ length: 3 }, (_, index) => ({ id: `resource-skill-${index + 1}`, name: `资料核对 ${index + 1}`, description: `核对第 ${index + 1} 类资料并保留完整来源。`, enabled: true }))
 const officeSkill = { id: 'aether-office', name: 'aether-office', description: '办公文档指南', enabled: true }
-const methodologySkills = ['os-using-superpowers', 'os-brainstorming', 'os-writing-plans', 'os-tdd', 'os-systematic-debugging', 'os-subagent-driven-dev', 'os-verification-before-completion']
-  .map(name => ({ id: name, name, description: '方法论模式技能', enabled: true }))
+const disabledSkill = { id: 'disabled-example', name: 'disabled-example', description: '已停用技能', enabled: false }
 let modeFilteredSkills = false
 const skillRequests: Array<{ available: string | null; sessionId: string | null; workspaceRoot: string | null; bindingEpoch: string | null; toolProfile: string | string[] | undefined }> = []
 const resourceMcp = Array.from({ length: 3 }, (_, index) => ({ id: `resource-mcp-${index + 1}`, name: `文档服务 ${index + 1}`, description: `读取第 ${index + 1} 类项目文档与参考信息。`, enabled: true }))
@@ -316,7 +315,7 @@ const server = createServer((request, response) => { void (async () => {
     // The fixture distinguishes the management catalogue from the engine's
     // current-mode catalogue so the menu cannot pass by filtering test labels.
     const list = modeFilteredSkills
-      ? url.searchParams.get('available') === '1' ? [officeSkill] : [officeSkill, ...methodologySkills]
+      ? url.searchParams.get('available') === '1' ? [officeSkill] : [officeSkill, disabledSkill]
       : resourceSkills
     response.end(envelope({ list })); return
   }
@@ -794,10 +793,12 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       expect((await savedDraft('work')).imageEditBase).toEqual(selection)
 
       await surface('work').getByRole('button', { name: `移除附件 ${newerName}`, exact: true }).click()
-      await expect(surface('work').getByRole('button', { name: '生成图片', exact: true })).toBeDisabled()
-      expect((await savedDraft('work')).imageEditBase).toBeNull()
-      await surface('work').getByRole('button', { name: '解除底图', exact: true }).click()
-      await surface('work').getByRole('button', { name: '生成图片', exact: true }).click()
+      await expect(surface('work').getByRole('button', { name: '解除底图', exact: true })).toHaveCount(0)
+      await expect(surface('work').locator('.work-attachments')).toHaveCount(0)
+      await expect.poll(async () => (await savedDraft('work')).imageEditBase).toBeUndefined()
+      const generate = surface('work').getByRole('button', { name: '生成图片', exact: true })
+      await expect(generate).toBeEnabled()
+      await generate.click()
       await expect(surface('work')).toContainText('REFERENCES_SENT_OK')
       expect(chats.slice(sentBefore)).toHaveLength(1)
       expect(chats[sentBefore]).not.toHaveProperty('imageEditBase')
@@ -870,6 +871,11 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       expect(chats.slice(sentBefore).map(chat => chat.message)).toEqual(['MCP_RECEIPT_REFRESH_PROBE'])
 
       await cancelQueued.click()
+      await expect(queue).toHaveCount(1)
+      await queue.getByRole('button', { name: '保留', exact: true }).click()
+      await expect(cancelQueued).toBeVisible()
+      await cancelQueued.click()
+      await queue.getByRole('button', { name: '确认取消这条待发消息', exact: true }).click()
       await expect(queue).toHaveCount(0)
     } finally {
       release()
@@ -1225,9 +1231,9 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       await input.fill('/skill')
       await expect(picker.getByRole('option').locator('strong')).toHaveText([officeSkill.name])
       await expect.poll(() => skillRequests.some(request => request.available === '1' && request.sessionId === sessionId && request.workspaceRoot === workspaceRoot && request.bindingEpoch === 'refs-binding' && request.toolProfile === 'general')).toBe(true)
-      for (const skill of methodologySkills) await expect(picker.getByRole('option').filter({ hasText: skill.name })).toHaveCount(0)
+      await expect(picker.getByRole('option').filter({ hasText: disabledSkill.name })).toHaveCount(0)
 
-      await input.fill('/os-')
+      await input.fill('/disabled-')
       await expect(picker.getByRole('option')).toHaveCount(0)
       await expect(picker).toContainText('没有匹配资源')
       await input.fill('/aether-office')

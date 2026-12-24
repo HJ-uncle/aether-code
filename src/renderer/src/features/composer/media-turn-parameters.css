@@ -42,6 +42,7 @@
   align-items: center;
   height: 28px;
   min-width: 0;
+  max-width: 100%;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: var(--bg-hover);
@@ -172,6 +173,10 @@
   background: var(--bg-hover);
 }
 
+.media-turn-parameters__more-toggle[data-invalid='true'] {
+  color: var(--danger-fg);
+}
+
 .media-turn-parameters__more-badge {
   display: inline-flex;
   align-items: center;
@@ -244,8 +249,15 @@
   gap: 6px;
 }
 
-.media-turn-parameters__more-fields .media-preset-field {
+.media-turn-parameters__more-fields .media-turn-parameters__control {
+  display: flex;
   width: 100%;
+}
+
+.media-turn-parameters__more-fields .media-preset-field {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
 }
 
 .media-turn-parameters__more-close:focus-visible,
@@ -267,6 +279,9 @@
 }
 
 .media-turn-parameters__notice {
+  flex-basis: 100%;
+  min-width: 0;
+  white-space: normal;
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
@@ -286,7 +301,8 @@
 }
 
 .media-turn-parameters--inline {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  min-width: 0;
   padding: 0;
   gap: 4px;
 }
@@ -296,8 +312,17 @@
 }
 
 .media-turn-parameters--inline .media-turn-parameters__fields {
+  flex-wrap: nowrap;
   gap: 6px;
   align-items: center;
+  overflow: hidden;
+}
+
+/* 保持每个内联参数和「更多」按钮的真实自然宽度，禁止被 flex 压扁；
+ * 放不下的参数由 MediaTurnParameters 精确收进「更多」弹层。 */
+.media-turn-parameters--inline .media-turn-parameters__field,
+.media-turn-parameters--inline .media-turn-parameters__more {
+  flex: none;
 }
 
 .media-turn-parameters--inline .media-turn-parameters__control {

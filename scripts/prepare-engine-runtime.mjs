@@ -346,7 +346,7 @@ const trackedSkills = artifactPath
       .filter(entry => entry.isFile())
       .map(entry => relative(join(engineRoot, 'SKILLs'), join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
   : run('git', ['-C', engineRoot, 'ls-files', '-z', '--', '.aether/skills']).split('\0').filter(Boolean)
-if (!trackedSkills.some(file => file.endsWith('SKILL.md'))) fail('No bundled skills found')
+if (!trackedSkills.some(file => file.endsWith('skills.config.json'))) fail('No bundled skills config found')
 
 const lockSha256 = sha256(artifactPath || lockPath)
 const pruneRuleHash = getEnginePruneRulesHash()

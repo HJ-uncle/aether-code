@@ -158,8 +158,8 @@
 }
 .work-agent-manager__editor-scroll--basics {
   overflow: auto;
-  scrollbar-gutter: stable;
-  padding: 2px 4px 6px 2px;
+  margin-right: -14px;
+  padding: 2px 14px 6px 2px;
 }
 .work-agent-manager__editor-scroll--catalogue { overflow: hidden; }
 .work-agent-manager__basics { display: grid; gap: 20px; }

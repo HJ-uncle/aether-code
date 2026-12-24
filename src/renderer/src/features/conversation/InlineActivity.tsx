@@ -13,7 +13,7 @@ import { sessionToolTarget } from './message-timeline'
 import { sessionActivityGroups } from './activity-groups'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
-import { quietToolIcon } from './shared/quiet-tool-icon'
+import { ToolIcon } from './shared/tool-icon'
 import { presentDirectoryListing, recoveredInvalidArgumentToolIds } from './tool-feedback'
 import './inline-activity.css'
 
@@ -118,7 +118,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpe
           setManual(!open)
         }}
       >
-        <Icon name={state === 'running' ? quietToolIcon(tool.name) : state === 'done' ? 'check' : state === 'error' || state === 'interrupted' ? 'alert-circle' : 'circle-dot'} size={14} />
+        {state === 'running' ? <ToolIcon name={tool.name} size={14} /> : <Icon name={state === 'done' ? 'check' : state === 'error' || state === 'interrupted' ? 'alert-circle' : 'circle-dot'} size={14} />}
         <span className="work-process__label">{label}</span>
         {target ? <span className="work-process__target">{target}</span> : null}
         <Icon name="chevron-right" size={12} className="work-inline-activity__chevron" />
@@ -150,7 +150,7 @@ function SessionActivityGroup({ tools, fileContext, revealTool, children }: {
     <button type="button" className="work-activity-group__toggle" aria-expanded={open} aria-controls={id}
       aria-label={`${open ? '收起' : '展开'} ${label} · ${target} · ${tools.length} 次`}
       onClick={() => setOpen(!open)}>
-      <Icon name={quietToolIcon(first.name)} size={14} />
+      <ToolIcon name={first.name} size={14} />
       <span className="work-activity-group__label">{label}</span>
       <span className="work-activity-group__target" title={sessionToolTarget(first, undefined, true)}>{target}</span>
       <span className="work-activity-group__count">{tools.length} 次</span>

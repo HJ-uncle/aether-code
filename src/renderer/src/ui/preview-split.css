@@ -33,12 +33,13 @@
 }
 .preview-split__controls {
   position: relative;
+  z-index: 4;
   display: var(--preview-split-controls-display, flex);
   flex: 0 0 auto;
 }
 .preview-split__controls > .work-panel-divider {
   display: var(--preview-split-bar-display);
-  margin-inline: 0;
+  margin-inline: -4px;
 }
 .preview-split__controls > .work-panel-divider::before {
   display: none;
@@ -55,22 +56,30 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg-surface);
   color: var(--fg-muted);
   cursor: pointer;
 }
 .preview-split__toggle:hover {
-  color: var(--fg-primary);
-  background: var(--bg-hover);
+  color: var(--fg);
+  background: var(--bg-elevated);
   border-color: var(--border-strong);
+  box-shadow: var(--shadow-control);
 }
 .preview-split[data-list-open='false'] > .preview-split__controls > .preview-split__toggle {
   left: 0;
   transform: translateY(-50%);
   border-left: 0;
   border-radius: 0 999px 999px 0;
+}
+.preview-split[data-list-position='end'][data-list-open='false'] > .preview-split__controls > .preview-split__toggle {
+  left: auto;
+  right: 0;
+  border-left: 1px solid var(--border);
+  border-right: 0;
+  border-radius: 999px 0 0 999px;
 }
 .preview-split__toggle:focus-visible,
 .preview-split__controls > .work-panel-divider:focus-visible {
@@ -83,13 +92,19 @@
     min-block-size: 24px;
     border-block-end: 1px solid var(--border);
   }
+  .preview-split[data-list-position='end'] > .preview-split__controls {
+    border-block-end: 0;
+    border-block-start: 1px solid var(--border);
+  }
   .preview-split > .preview-split__controls > .preview-split__toggle,
-  .preview-split[data-list-open='false'] > .preview-split__controls > .preview-split__toggle {
+  .preview-split[data-list-open='false'] > .preview-split__controls > .preview-split__toggle,
+  .preview-split[data-list-position='end'][data-list-open='false'] > .preview-split__controls > .preview-split__toggle {
     left: 50%;
+    right: auto;
     transform: translate(-50%, -50%);
     width: 44px;
     height: 24px;
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border);
     border-radius: 999px;
   }
   .preview-split__toggle > svg { transform: rotate(90deg); }

@@ -44,6 +44,10 @@
 .attachment-strip__item { position: relative; display: inline-flex; max-width: 100%; border-radius: var(--radius-lg); }
 .attachment-strip__item[draggable="true"] { cursor: grab; }
 .attachment-strip__item.is-dragging { opacity: 0.5; }
+:is(.attachment-strip:has(.is-dragging), .attachment-strip.is-drop-ready, .attachment-strip.is-drop-end) .attach-chip__remove {
+  opacity: 0;
+  pointer-events: none;
+}
 .attachment-strip__item.is-drop-before::before,
 .attachment-strip__item.is-drop-after::after { content: ''; position: absolute; top: 0; bottom: 0; width: 2px; border-radius: var(--radius-sm); background: var(--accent); }
 .attachment-strip__item.is-drop-before::before { left: -5px; }
@@ -62,6 +66,64 @@
   border-radius: var(--radius-mark);
   object-fit: cover;
   background: var(--bg-elevated);
+  pointer-events: none;
+  user-select: none;
+}
+/* Shared entity geometry, hover, and selected styling for inline attachment
+ * chips across both the editable composer and sent user message bubbles. */
+:is([contenteditable='true'], .message__bubble-content) .mention-chip.mention-chip--attachment {
+  position: relative;
+  top: -0.11em;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px 1px 2px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  line-height: 1.35;
+  vertical-align: middle;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+:is([contenteditable='true'], .message__bubble-content) .mention-chip.mention-chip--attachment.mention-chip--document {
+  padding-left: 4px;
+}
+:is([contenteditable='true'], .message__bubble-content) .mention-chip.mention-chip--attachment :is(.mention-chip__thumbnail, .mention-chip__image) {
+  border-radius: 4px;
+}
+:is([contenteditable='true'], .message__bubble-content) .mention-chip:hover:not(.is-selected):not(.is-pointer-drag) {
+  background: var(--link-hover-bg);
+}
+:is([contenteditable='true'], .message__bubble-content) .mention-chip.is-selected {
+  transition: none;
+}
+:is([contenteditable='true'], .message__bubble-content) .mention-chip.mention-chip--attachment.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+:is([contenteditable='true'], .message__bubble-content) .mention-chip.is-selected :is(.mention-chip__thumbnail, .mention-chip__image) {
+  border-color: transparent;
+  opacity: 0.85;
+}
+:is([contenteditable='true'], .message__bubble-content) .mention-chip:is(.mention-chip--document, .mention-chip--skill, .mention-chip--mcp, .mention-chip--kb) {
+  gap: 4px;
+  max-width: min(280px, calc(100% - 4px));
+}
+/* Rounded selection capsules shared by MentionInput and sent message bubbles. */
+.mention-input-selection__rect {
+  position: fixed;
+  z-index: var(--z-popover);
+  border-radius: 6px;
+  background: var(--selection-overlay-bg);
+  mix-blend-mode: var(--selection-overlay-blend);
+  pointer-events: none;
+  user-select: none;
+}
+.message__bubble-content.has-custom-selection::selection,
+.message__bubble-content.has-custom-selection *::selection,
+.message__bubble-content .mention-chip.is-selected::selection,
+.message__bubble-content .mention-chip.is-selected *::selection {
+  background: transparent;
 }
 .attach-chip--image .attach-chip__image-btn { min-width: 32px; min-height: 32px; }
 .attachment-strip :is(.attach-chip__image-btn, .attach-chip__open) { cursor: grab; }

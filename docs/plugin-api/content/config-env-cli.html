@@ -252,7 +252,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code class="code-wrap">COMPRESS_THRESHOLD_RATIO</code><br><code class="code-wrap">AUTO_COMPACT_THRESHOLD_RATIO</code><br><code class="code-wrap">AUTO_COMPACT_TOKEN_LIMIT</code></td>
       <td><code>0.92</code> / <code>0.92</code><br><code>500000</code></td>
-      <td>前者为循环内压缩阈值（硬上限 <code>0.95</code>，<code>osmMode=max</code> 覆写为 <code>0.7</code>）；后两项用于回合后后台自动整理（不受 <code>0.95</code> 上限与 <code>0.7</code> 覆写）</td>
+      <td>前者为循环内压缩阈值（硬上限 <code>0.95</code>）；后两项用于回合后后台自动整理（不受 <code>0.95</code> 上限约束）</td>
     </tr>
     <tr>
       <td><code class="code-wrap">HISTORY_MAX_TOKENS</code><br><code class="code-wrap">TOOL_OUTPUT_MAX_CHARS</code><br><code class="code-wrap">CODE_TOOL_OUTPUT_MAX_CHARS</code></td>

@@ -99,7 +99,7 @@ import type { MemoryScope } from './memory'
 import { ARCHIVE_PAGE_SIZE, loadArchiveWindow, archiveDisplayHistory, type ArchiveWindow, type ArchivePageAction, type ArchivePageInfo } from './archive-pages'
 import { createIdleRootDiscovery, latestKnownRootRun } from './idle-root-discovery'
 import { createHistoryMutationGuard } from './history-mutation'
-import { initialDisplayCache, mergeDisplayHistory, type DisplayHistoryCache, type DisplayHistoryCompleteness, type DisplayHistoryTurn } from './display-history'
+import { boundDisplayHistoryBodies, initialDisplayCache, mergeDisplayHistory, removeDisplayHistoryTurns, type DisplayHistoryCache, type DisplayHistoryCompleteness, type DisplayHistoryPage, type DisplayHistoryTurn } from './display-history'
 import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from './complete-display-history'
 import { DisplayHistoryReadScheduler } from './display-history-read-scheduler'
 import { isRootFollowupFor, normalizeRootFollowupMessage, type RootFollowupMessage } from './root-followup-message'
@@ -179,6 +179,10 @@ export interface ChatMessage {
   rootFollowup?: RootFollowupMessage
   content: string
   thinking: string
+  /** Display history may omit large user/assistant content until the turn is visible. */
+  deferredContent?: { sessionId: string; messageIds: string[]; bytes: number }
+  /** Display history may omit large reasoning until the user opens the process. */
+  deferredReasoning?: { sessionId: string; messageIds: string[]; bytes: number }
   /** 工具调用列表（按发生顺序） */
   tools: ToolActivity[]
   /** 本轮通过 fileChange 事件汇总的文件变更（流式期间实时追加） */
@@ -247,6 +251,8 @@ export interface ChatAttachment {
   /** MIME，仅作提示 */
   type: string
   size: number
+  /** 文件内容 SHA-256（64 位小写十六进制），仅用于客户端去重，不透传给远端引擎。 */
+  sha256?: string
 }
 
 /** 排队中的一条待发消息（流式进行中入队，回合结束后按序/合并发出） */
@@ -344,6 +350,8 @@ export interface ChatSessionModelContext {
   compaction?: RootRunCompaction
 }
 
+const DISPLAY_HISTORY_COMMIT_DELAY_MS = 32
+
 export function useChat(options: {
   commandOwner?: 'work'
 } = {}): {
@@ -383,7 +391,7 @@ export function useChat(options: {
   displayHistoryLoading: boolean
   displayHistoryError: string | null
   displayHistoryCompleteness: DisplayHistoryCompleteness | null
-  loadDisplayTurn: (sessionId: string, userMessageId?: string, complete?: boolean, background?: boolean) => Promise<boolean>
+  loadDisplayTurn: (sessionId: string, userMessageId?: string, complete?: boolean, background?: boolean, fullBodies?: boolean) => Promise<boolean>
   /** 会话待办清单（引擎 todo 工具维护，随 \x00__todo__ 帧整表下发） */
   todos: EngineTodo[]
   assignTodos: (groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]) => Map<string, EngineTodo[]>
@@ -626,6 +634,37 @@ export function useChat(options: {
   // old archive bodies from changing live patches, recovery cursors or billing.
   const [displayHistory, setDisplayHistory] = useState<DisplayHistoryCache | null>(null)
   const displayHistoryRef = useRef<DisplayHistoryCache | null>(null)
+  // Background viewport reads can complete faster than React can reconcile a
+  // visible turn. Keep the authoritative cache current immediately, but publish
+  // the newest snapshot at a bounded cadence so one scroll gesture does not
+  // schedule a full conversation render for every 10-turn page.
+  const displayHistoryCommitRef = useRef<DisplayHistoryCache | null>(null)
+  const displayHistoryCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelDisplayHistoryCommit = useCallback((): void => {
+    if (displayHistoryCommitTimerRef.current !== null) {
+      clearTimeout(displayHistoryCommitTimerRef.current)
+      displayHistoryCommitTimerRef.current = null
+    }
+    displayHistoryCommitRef.current = null
+  }, [])
+  const publishDisplayHistory = useCallback((next: DisplayHistoryCache | null, background = false): void => {
+    displayHistoryRef.current = next
+    if (!background) {
+      cancelDisplayHistoryCommit()
+      setDisplayHistory(next)
+      return
+    }
+    displayHistoryCommitRef.current = next
+    if (displayHistoryCommitTimerRef.current !== null) return
+    displayHistoryCommitTimerRef.current = setTimeout(() => {
+      displayHistoryCommitTimerRef.current = null
+      const latest = displayHistoryCommitRef.current
+      displayHistoryCommitRef.current = null
+      if (latest !== displayHistoryRef.current) return
+      setDisplayHistory(latest)
+    }, DISPLAY_HISTORY_COMMIT_DELAY_MS)
+  }, [cancelDisplayHistoryCommit])
+  useEffect(() => cancelDisplayHistoryCommit, [cancelDisplayHistoryCommit])
   const displayLiveTurnIdsRef = useRef(new Set<string>())
   const displayReadQueueRef = useRef(new DisplayHistoryReadScheduler())
   const displayForegroundCountRef = useRef(0)
@@ -640,6 +679,7 @@ export function useChat(options: {
   const displayUnsupportedRef = useRef(false)
   const resetDisplayHistory = useCallback((): void => {
     hydratedDisplayKeyRef.current = null
+    cancelDisplayHistoryCommit()
     displayHistoryRef.current = null
     displayLiveTurnIdsRef.current.clear()
     displayReadQueueRef.current.reset()
@@ -649,7 +689,7 @@ export function useChat(options: {
     setDisplayHistory(null)
     setDisplayHistoryLoading(false)
     setDisplayHistoryError(null)
-  }, [])
+  }, [cancelDisplayHistoryCommit])
 
   /**
    * 流式帧合批（rAF 与 48ms 定时器竞速）：
@@ -1098,7 +1138,7 @@ export function useChat(options: {
     hydratedDisplayKeyRef.current = cached.displayHistory && !cached.stale
       ? `${sessionId}\0${hydratedLatestUserId ?? ''}\0${effectiveStreaming ? 1 : 0}\0${displayRefreshVersionRef.current}`
       : null
-    setDisplayHistory(cached.displayHistory)
+    publishDisplayHistory(cached.displayHistory)
     setDisplayHistoryLoading(false)
     setDisplayHistoryError(null)
     setHistoryError(null)
@@ -1107,7 +1147,7 @@ export function useChat(options: {
 
     if (oldStream) void engine.abortStream(oldStream)
     return true
-  }, [commandOwner, commitMessages, freezeCurrentView, invalidateRecovery, renderSource, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, setTodos, setUsageSyncNotice])
+  }, [commandOwner, commitMessages, freezeCurrentView, invalidateRecovery, publishDisplayHistory, renderSource, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, setTodos, setUsageSyncNotice])
 
   const detachView = useCallback((opts?: { sessionId?: string; saveSnapshot?: boolean }): void => {
     const currentId = viewSessionRef.current
@@ -1834,7 +1874,7 @@ export function useChat(options: {
     if (hydration && hydration.source === source && hydration.sessionId === snapshot.sessionId &&
       hydration.snapshotId === snapshot.publishedUsage?.snapshotId) hydration.activate()
   }, [])
-  const loadDisplayTurn = useCallback((sessionId: string, userMessageId?: string, complete = false, background = false): Promise<boolean> => {
+  const loadDisplayTurn = useCallback((sessionId: string, userMessageId?: string, complete = false, background = false, fullBodies = false): Promise<boolean> => {
     if (commandOwner !== 'work' || !sessionId || !isEngineReady() || renderSource !== getEngineSource() ||
       viewSessionRef.current !== sessionId) return Promise.resolve(false)
     const scope = recoveryScope(sessionId)
@@ -1847,6 +1887,34 @@ export function useChat(options: {
       if (valid() && !background) setDisplayHistoryError(null)
       try {
         const previous = displayHistoryRef.current
+        const boundBodies = (cache: DisplayHistoryCache): DisplayHistoryCache => {
+          if (complete) return cache
+          const keep = new Set(cache.page.turns.slice(-6).map(turn => turn.userMessageId))
+          for (const id of cache.page.loadedTurnIds) keep.add(id)
+          const active = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
+          if (active?.userMessageId) keep.add(active.userMessageId)
+          if (userMessageId) keep.add(userMessageId)
+          return boundDisplayHistoryBodies(cache, keep)
+        }
+        const ingestDisplayRuns = (cache: DisplayHistoryCache): void => {
+          for (const run of cache.page.rootRuns ?? []) {
+            const prior = rootRunsRef.current.get(run.runId)
+            const merged = prior ? mergeRootRun(prior, run) : run
+            if (merged !== prior) rootRunsRef.current.set(run.runId, merged)
+          }
+          // Display paging is allowed to forget old bodies, so it must also
+          // forget their run metadata. Keeping a 5,000-run ledger here would
+          // defeat the bounded transcript cache even though only a few turns
+          // are mounted. Retain the current page, the active run, and a small
+          // latest recovery window for status/retry decisions.
+          const keep = new Set((cache.page.rootRuns ?? []).map(run => run.runId))
+          if (activeRunIdRef.current) keep.add(activeRunIdRef.current)
+          const latest = [...rootRunsRef.current.values()]
+            .sort((left, right) => right.seq - left.seq || right.updatedAt - left.updatedAt)
+            .slice(0, 12)
+          for (const run of latest) keep.add(run.runId)
+          for (const runId of rootRunsRef.current.keys()) if (!keep.has(runId)) rootRunsRef.current.delete(runId)
+        }
         // The queue may have filled this gap since the requesting render.
         if (background && previous?.sessionId === sessionId && valid()) {
           if (complete && !userMessageId && previous.page.turns.every(turn => previous.bodies.has(turn.userMessageId))) return true
@@ -1854,15 +1922,20 @@ export function useChat(options: {
         }
         const loaded = await loadCompleteDisplayHistory({ sessionId, previous, userMessageId, complete,
           current: valid,
-          onPage: cache => {
+           onPage: cache => {
             if (!valid()) return
-            displayHistoryRef.current = cache
-            setDisplayHistory(cache)
+             const bounded = boundBodies(cache)
+             ingestDisplayRuns(bounded)
+             publishDisplayHistory(bounded, background)
           },
-          request: (anchor, limit) => engine.request<unknown>({ method: 'GET', path: '/conversation/display',
-            query: { sessionId, initialDisplay: '1', limit: String(limit), groupRootFollowups: 'true', groupSteers: 'true', ...(anchor ? { anchorMessageId: anchor } : {}) } }) })
+           request: (anchor, limit, index?: DisplayHistoryPage) => engine.request<unknown>({ method: 'GET', path: '/conversation/display',
+             query: { sessionId, initialDisplay: fullBodies ? '0' : '1', limit: String(limit), groupRootFollowups: 'true', groupSteers: 'true',
+               ...(index ? { includeTurns: '0', indexRevision: index.revision, indexMutationRevision: index.mutationRevision } : {}),
+               ...(anchor ? { anchorMessageId: anchor } : {}) } }) })
         if (!loaded || !valid()) return false
-        const { cache, missingAnchor } = loaded
+         const { cache: loadedCache, missingAnchor } = loaded
+         const cache = boundBodies(loadedCache)
+         ingestDisplayRuns(cache)
         displayUnsupportedRef.current = false
         const mutated = previous?.sessionId === sessionId && previous.page.mutationRevision !== cache.page.mutationRevision
         if (mutated) {
@@ -1872,9 +1945,9 @@ export function useChat(options: {
           for (const turn of previous.page.turns) if (turn.userMessageId !== running?.userMessageId ||
             !['running', 'waiting'].includes(running.status)) displayLiveTurnIdsRef.current.delete(turn.userMessageId)
         }
-        displayHistoryRef.current = cache
-        setDisplayHistory(cache)
+        publishDisplayHistory(cache, background)
         if (missingAnchor && !background) setDisplayHistoryError('这轮对话已被删除或回退，已刷新对话列表')
+        else if (valid()) setDisplayHistoryError(null)
         return !missingAnchor && (!userMessageId || cache.bodies.has(userMessageId))
       } catch (cause) {
         if (valid()) {
@@ -1900,7 +1973,7 @@ export function useChat(options: {
       displayForegroundCountRef.current = Math.max(0, displayForegroundCountRef.current - 1)
       if (displayForegroundCountRef.current === 0) setDisplayHistoryLoading(false)
     })
-  }, [commandOwner, renderSource, recoveryScope, scopeIsCurrent, historyMutationGuard])
+  }, [commandOwner, historyMutationGuard, publishDisplayHistory, recoveryScope, renderSource, scopeIsCurrent])
   let latestUserId: string | undefined
   for (let index = messages.length - 1; index >= 0; index--) {
     if (messages[index].role === 'user') {
@@ -1966,7 +2039,17 @@ export function useChat(options: {
       for (const job of snapshot.commandJobs ?? []) ingestCommandJob(job)
       for (const run of snapshot.subagentRuns ?? []) ingestSubagentRun(run)
       rootRunsRef.current.clear()
-      for (const run of snapshot.runs) rootRunsRef.current.set(run.runId, run)
+      const recoveryRuns = snapshot.executionRecovery?.schemaVersion === 1
+        ? snapshot.executionRecovery.runs
+        : snapshot.runs
+      for (const run of recoveryRuns) rootRunsRef.current.set(run.runId, run)
+      // Keep the visible projection authoritative when a live/published
+      // snapshot carries a newer run than the recovery index.
+      for (const run of snapshot.runs) {
+        const previous = rootRunsRef.current.get(run.runId)
+        const merged = previous ? mergeRootRun(previous, run) : run
+        if (merged !== previous) rootRunsRef.current.set(run.runId, merged)
+      }
       if (snapshot.run) rootRunsRef.current.set(snapshot.run.runId, snapshot.run)
       if (snapshot.executionRun) rootRunsRef.current.set(snapshot.executionRun.runId, snapshot.executionRun)
       const configuredRun = snapshot.executionRun ?? snapshot.run ?? [...snapshot.runs].filter(run => run.sessionId === sessionId).sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt)[0]
@@ -2009,9 +2092,13 @@ export function useChat(options: {
       const initial = commandOwner === 'work' && snapshot.finished && !historyMutationGuard.blocked(scope) && !pendingDeleteRef.current
         ? initialDisplayCache(sessionId, snapshot.displayHistory, snapshot.history, displayHistoryRef.current) : null
       if (initial) {
+        for (const run of initial.page.rootRuns ?? []) {
+          const prior = rootRunsRef.current.get(run.runId)
+          const merged = prior ? mergeRootRun(prior, run) : run
+          if (merged !== prior) rootRunsRef.current.set(run.runId, merged)
+        }
         displayUnsupportedRef.current = false
-        displayHistoryRef.current = initial
-        setDisplayHistory(initial)
+        publishDisplayHistory(initial)
         setDisplayHistoryError(null)
         const lastUser = restoredMessages.findLast(message => message.role === 'user')
         hydratedDisplayKeyRef.current = `${sessionId}\0${lastUser?.id ?? ''}\0${(snapshot.executionRun ?? snapshot.run)?.status === 'running' ? 1 : 0}\0${displayRefreshVersionRef.current}`
@@ -2028,7 +2115,7 @@ export function useChat(options: {
       return typeof failure === 'object' ? { kind: 'blocked', message: failure.blocked } : { kind: 'retry' }
     }
     })
-  }, [selectView, renderSource, snapshotReads, recoveryScope, scopeIsCurrent, commitUsageAnchor, commitMessages, prepareInView, activatePublishedSnapshot, bumpDisplayRefreshVersion, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, setTodos])
+  }, [activatePublishedSnapshot, bumpDisplayRefreshVersion, commitMessages, commitUsageAnchor, prepareInView, publishDisplayHistory, recoveryScope, renderSource, selectView, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, setTodos, snapshotReads, scopeIsCurrent])
 
   useEffect(() => {
     let lastReport: ReturnType<typeof getRevertReport> = null
@@ -2577,6 +2664,16 @@ export function useChat(options: {
    */
   const resolveEngineRow = useCallback(
     async (sessionId: string, message: ChatMessage): Promise<EngineHistoryRow | null> => {
+      // Resolve by stable identity first. Older engines do not expose the
+      // single-row route, so retain the full-history fallback for compatibility.
+      if (message.id) {
+        const single = await engine.request<EngineHistoryRow>({
+          method: 'GET',
+          path: '/conversation/message',
+          query: { sessionId, messageId: message.id }
+        })
+        if (single.ok && single.data && single.data.id === message.id) return single.data
+      }
       const result = await engine.request<EngineHistoryRow[]>({
         method: 'GET',
         path: '/conversation/history',
@@ -2631,8 +2728,7 @@ export function useChat(options: {
         return [...prev, ...toInsert]
       })
       if (pending.snapshot.displayHistoryBefore && pending.snapshot.displayHistoryBefore.sessionId === pending.sessionId) {
-        displayHistoryRef.current = pending.snapshot.displayHistoryBefore
-        setDisplayHistory(pending.snapshot.displayHistoryBefore)
+        publishDisplayHistory(pending.snapshot.displayHistoryBefore)
       }
       if (errorReason) {
         toast.error(`删除失败，已恢复本轮对话。${errorSummary(errorReason, '请稍后重试。')}`)
@@ -2829,33 +2925,14 @@ export function useChat(options: {
 
       if (displayHistoryBefore) {
         const removedKeys = new Set<string>([turnId, message.id])
-        const turns = displayHistoryBefore.page.turns.filter(turn => {
-          const match = turn.conversationId === turnId || turn.userMessageId === message.id
-          if (match) {
+        for (const turn of displayHistoryBefore.page.turns) {
+          if (turn.conversationId === turnId || turn.userMessageId === message.id) {
             removedKeys.add(turn.userMessageId)
             if (turn.conversationId) removedKeys.add(turn.conversationId)
           }
-          return !match
-        })
-        const rows = displayHistoryBefore.page.messages.filter(r => {
-          const rTurnId = r.conversationId ?? r.metadata?.turnId
-          return r.id !== message.id && (!rTurnId || !removedKeys.has(rTurnId))
-        })
-        const loadedTurnIds = displayHistoryBefore.page.loadedTurnIds.filter(id => !removedKeys.has(id))
-        const bodies = new Map(displayHistoryBefore.bodies)
-        const invalidatedTurnIds = new Set(displayHistoryBefore.invalidatedTurnIds)
-        for (const key of removedKeys) {
-          bodies.delete(key)
-          invalidatedTurnIds.delete(key)
         }
-        const nextDisplay: DisplayHistoryCache = {
-          ...displayHistoryBefore,
-          page: { ...displayHistoryBefore.page, turns, messages: rows, loadedTurnIds },
-          bodies,
-          invalidatedTurnIds
-        }
-        displayHistoryRef.current = nextDisplay
-        setDisplayHistory(nextDisplay)
+        const nextDisplay = removeDisplayHistoryTurns(displayHistoryBefore, removedKeys)
+        publishDisplayHistory(nextDisplay)
       }
 
       const pendingId = `del-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`

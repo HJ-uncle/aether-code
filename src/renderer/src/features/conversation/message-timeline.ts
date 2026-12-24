@@ -12,6 +12,13 @@ import { historySearchSummary } from './shared/history-search-summary'
 import { presentDirectoryListing } from './tool-feedback'
 import type { ChatFileContext } from './shared/chat-link'
 
+// 思考正文的可见性不影响运行状态；已有时间线时不能用历史思考覆盖最新事件。
+export function sessionMessageThinking(message: ChatMessage): boolean {
+  return message.items?.length ? message.items.at(-1)?.kind === 'thinking' : Boolean(message.thinking && !message.content)
+}
+
+export const SESSION_THINKING_LABEL = '正在思考…'
+
 export type SessionMessageSegment =
   | { kind: 'followup'; key: string; message: ChatMessage }
   | { kind: 'content'; key: string; text: string }

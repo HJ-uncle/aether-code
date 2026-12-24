@@ -181,8 +181,8 @@
  * Existing menus and commands remain available; only duplicated spacing and
  * section decoration are reduced here. */
 .work-git-panel .git-panel__toolbar {
-  min-height: 36px;
-  padding: var(--space-1) var(--space-2);
+  min-height: var(--chrome-h);
+  padding: 0 var(--space-2);
 }
 .work-git-panel .git-panel__toolbar > .git-panel__spacer { display: none; }
 .work-git-panel .git-panel__branch-area {

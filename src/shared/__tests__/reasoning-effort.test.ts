@@ -94,6 +94,11 @@ describe('reasoning-effort contract and frontend round-trip', () => {
       isEnabled: true,
       createdAt: 1,
       updatedAt: 1,
+      resolvedCapabilities: {
+        vision: true,
+        thinking: true,
+        toolCalling: true,
+      },
       capabilityOverrides: {
         thinking: true,
         defaultReasoningEffort: 'xhigh',

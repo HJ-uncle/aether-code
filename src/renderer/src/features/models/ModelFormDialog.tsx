@@ -19,6 +19,7 @@ import {
   mediaResolutionDraftFromForm,
   newModelCredentials,
   newModelOverrides,
+  reportedChatCapability,
   validateChatCapabilityForm,
   videoEndpointProblem,
   type ModelFormState
@@ -69,7 +70,9 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const isCopy = Boolean(copySource)
   // 复制模式的密钥沿用来源记录，凭据校验与测试都应以来源为基准。
   const credentialModel = editingModel ?? copySource
-  const reportedToolCalling = credentialModel?.resolvedCapabilities?.toolCalling ?? credentialModel?.capabilities?.toolCalling
+  const reportedVision = reportedChatCapability(credentialModel, 'vision')
+  const reportedThinking = reportedChatCapability(credentialModel, 'thinking')
+  const reportedToolCalling = reportedChatCapability(credentialModel, 'toolCalling')
   const repairingCredential = editingModel?.credentialStatus === 'unavailable'
   const apiKeyInput = useRef<HTMLInputElement>(null)
   const { models, loading } = useModels()
@@ -526,6 +529,8 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         <ChatCapabilitiesGroup
           form={form}
           saving={saving}
+          reportedVision={reportedVision}
+          reportedThinking={reportedThinking}
           reportedToolCalling={reportedToolCalling}
           headerNote={`${editingModel?.displayName?.trim() || editingModel?.modelId} · ${editingModel?.provider.replace(/^gateway:/, '')}（仅编辑此模型的能力与运行参数，不改变所属网关的地址和凭据）`}
           onPatch={patch}
@@ -846,6 +851,8 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         <ChatCapabilitiesGroup
           form={form}
           saving={saving}
+          reportedVision={editingModel ? reportedVision : undefined}
+          reportedThinking={editingModel ? reportedThinking : undefined}
           reportedToolCalling={editingModel ? reportedToolCalling : undefined}
           onPatch={patch}
           onSubmit={submitOnEnter}
@@ -1193,6 +1200,8 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
 interface ChatCapabilitiesGroupProps {
   form: ModelFormState
   saving: boolean
+  reportedVision?: boolean
+  reportedThinking?: boolean
   reportedToolCalling?: boolean
   headerNote?: string
   onPatch: (next: Partial<ModelFormState>) => void
@@ -1202,17 +1211,27 @@ interface ChatCapabilitiesGroupProps {
 function ChatCapabilitiesGroup({
   form,
   saving,
+  reportedVision,
+  reportedThinking,
   reportedToolCalling,
   headerNote,
   onPatch,
   onSubmit
 }: ChatCapabilitiesGroupProps): JSX.Element {
+  const visionHint =
+    reportedVision === false
+      ? '当前引擎推断不支持；若上游代理支持图片输入，请选「开启」。'
+      : '默认开启；关闭后不再向模型发送图片。'
+  const thinkingHint =
+    reportedThinking === false
+      ? '当前引擎推断不支持；若上游代理支持思考模式，请选「开启」。'
+      : '默认开启；按供应商支持的方式请求推理，关闭后不请求推理。'
   const toolCallingHint =
     reportedToolCalling === undefined
       ? '默认开启；关闭后不再向模型下发工具定义。'
       : reportedToolCalling
         ? '当前引擎推断支持；选「关闭」可禁止该模型调用工具。'
-        : '当前引擎推断不支持；若上游代理支持工具调用，请保持「开启」，否则选「关闭」。'
+        : '当前引擎推断不支持；若上游代理支持工具调用，请选「开启」。'
 
   return (
     <SettingsGroup
@@ -1226,7 +1245,7 @@ function ChatCapabilitiesGroup({
       ) : null}
       <SettingsRow
         label="支持图片输入"
-        description="默认开启；关闭后不再向模型发送图片。"
+        description={visionHint}
       >
         <div role="group" aria-label="图片输入能力">
           <Segmented
@@ -1242,7 +1261,7 @@ function ChatCapabilitiesGroup({
       </SettingsRow>
       <SettingsRow
         label="思考模式"
-        description="默认开启；按供应商支持的方式请求推理，关闭后不请求推理。"
+        description={thinkingHint}
       >
         <div role="group" aria-label="思考能力">
           <Segmented

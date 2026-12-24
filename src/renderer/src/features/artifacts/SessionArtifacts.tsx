@@ -73,8 +73,9 @@ function ChangeCount({ view }: { view: SessionArtifactView | null }): JSX.Elemen
   const scopeLabel = view.scope === 'turn' ? '本轮改动' : view.scope === 'net' ? '待确认改动的当前片段' : '该次修改'
   const code = sessionFileChangeCode(view.change)
   const statusLabel = code === 'U' ? '新增' : code === 'D' ? '删除' : '修改'
-  return stats ? <span className="work-session-artifacts__count" title={`${scopeLabel}${stats.approximate ? ` · ${DIFF_APPROXIMATION_HINT}` : ''}`} aria-label={`${scopeLabel}：${stats.approximate ? '估算' : ''}增加 ${stats.added} 行，删除 ${stats.removed} 行`}>
-    <b>{stats.approximate ? '≈' : ''}+{stats.added}</b><i>{stats.approximate ? '≈' : ''}−{stats.removed}</i>
+  return stats && (stats.added > 0 || stats.removed > 0) ? <span className="work-session-artifacts__count" title={`${scopeLabel}${stats.approximate ? ` · ${DIFF_APPROXIMATION_HINT}` : ''}`} aria-label={`${scopeLabel}：${stats.approximate ? '估算' : ''}增加 ${stats.added} 行，删除 ${stats.removed} 行`}>
+    {stats.added > 0 ? <b>{stats.approximate ? '≈' : ''}+{stats.added}</b> : null}
+    {stats.removed > 0 ? <i>{stats.approximate ? '≈' : ''}-{stats.removed}</i> : null}
   </span> : <span className="work-session-artifacts__file-status" data-file-status={code} title={`${scopeLabel}：${statusLabel}`} aria-label={`${scopeLabel}：${statusLabel}`}>{code}</span>
 }
 
@@ -537,7 +538,7 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
       <details><summary>查看原因</summary>{errorNotice.value}</details>
     </div> : null}
     {scopedFiles.length ? <PreviewSplit storageKey="aether:work-artifacts-nav" label="成果列表"
-      dividerLabel="调整文件改动列表与预览宽度" defaultRatio={30} min={20} max={52} className="work-session-artifacts__split"
+      dividerLabel="调整文件改动列表与预览宽度" defaultRatio={30} min={20} max={52} listPosition="end" className="work-session-artifacts__split"
       list={<aside className="work-session-artifacts__navigation" aria-label="成果文件导航">
         <div className="work-session-artifacts__navigation-head">
           <label className="work-session-artifacts__search" title="搜索当前范围的全部文件"><span className="work-session-artifacts__control-label">搜索文件</span><Icon name="search" size={14} />

@@ -6,7 +6,7 @@
  *
  * 流式对话例外：SSE 需要主进程持续推送，用 start/abort + 事件通道实现。
  */
-import { app, dialog, ipcMain, shell, webContents, BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, dialog, ipcMain, session, shell, webContents, BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { IPC } from '../shared/ipc'
 import { readWindowVisibility } from './window-visibility'
 import { updateTaskbarCompletionBadge } from './window-taskbar'
@@ -36,7 +36,9 @@ import { engineRequest, engineUpload, isResultImageUnavailable, readResultImage,
 import { cancelRemoteAttachmentUpload, uploadRemoteAttachment } from './engine/upload-remote-attachment'
 import { saveWorkspaceFile } from './engine/save-workspace-file'
 import { authorizeMediaAsset, saveMediaAsset } from './engine/media-stream'
-import { cancelFfmpegInstall, installManagedFfmpeg, pickFfmpegDirectory } from './engine/ffmpeg-installer'
+import { cancelFfmpegInstall, clearManagedFfmpeg, installManagedFfmpeg, pickFfmpegDirectory } from './engine/ffmpeg-installer'
+import { inspectLocalToolchains } from './local-toolchains-probe'
+import { clearLocalThumbnailCache, getLocalThumbnailCacheStats } from './image-thumbnail'
 import { readWorkspaceAttachment, readWorkspaceImageThumbnail } from './engine/read-workspace-attachment'
 import { engineHost } from './engine/host'
 import { openEngineAdmin } from './engine/admin-window'
@@ -165,6 +167,40 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   onGraphicsChanged(snapshot => broadcast(IPC.event.graphicsChanged, snapshot))
   handleTrusted(IPC.invoke.graphicsGetSnapshot, '读取图形状态', () => getGraphicsSnapshot())
   handleTrusted(IPC.invoke.graphicsResetRecovery, '重置图形恢复状态', () => resetGraphicsRecovery())
+  const readHttpCacheSize = async (): Promise<number> => {
+    try {
+      const bytes = await session.defaultSession.getCacheSize()
+      return Number.isFinite(bytes) && bytes > 0 ? bytes : 0
+    } catch {
+      return 0
+    }
+  }
+  handleTrusted(IPC.invoke.cacheGetStats, '读取缓存统计', async () => {
+    const [thumb, httpCacheBytes] = await Promise.all([getLocalThumbnailCacheStats(), readHttpCacheSize()])
+    return {
+      thumbnailFiles: thumb.files,
+      thumbnailBytes: thumb.bytes,
+      httpCacheBytes
+    }
+  })
+  handleTrusted(IPC.invoke.cacheClear, '清理缓存', async () => {
+    const beforeHttp = await readHttpCacheSize()
+    const [thumb] = await Promise.all([
+      clearLocalThumbnailCache(),
+      session.defaultSession.clearCache().catch(() => {})
+    ])
+    const [afterThumb, afterHttp] = await Promise.all([getLocalThumbnailCacheStats(), readHttpCacheSize()])
+    return {
+      removedThumbnailFiles: thumb.removedFiles,
+      freedThumbnailBytes: thumb.freedBytes,
+      freedHttpCacheBytes: Math.max(0, beforeHttp - afterHttp),
+      after: {
+        thumbnailFiles: afterThumb.files,
+        thumbnailBytes: afterThumb.bytes,
+        httpCacheBytes: afterHttp
+      }
+    }
+  })
   configureAccountService({
     target: () => engineHost.accountTarget(),
     changed: state => broadcast(IPC.event.accountChanged, state),
@@ -593,6 +629,14 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.mediaPickFfmpegDirectory, (event) => {
     const owner = assertTrustedRenderer(event, '选择 FFmpeg 目录')
     return pickFfmpegDirectory(owner)
+  })
+  ipcMain.handle(IPC.invoke.mediaClearFfmpeg, (event) => {
+    assertTrustedRenderer(event, '移除托管 FFmpeg 配置')
+    return clearManagedFfmpeg()
+  })
+  ipcMain.handle(IPC.invoke.localToolchainsInspect, (event) => {
+    assertTrustedRenderer(event, '检测本机运行环境')
+    return inspectLocalToolchains()
   })
   ipcMain.handle(IPC.invoke.engineCancelAttachmentUpload, (event, requestId: unknown) =>
     (assertTrustedRenderer(event, '附件上传取消'), attachmentRequests.cancel(requestId, event.sender.id), cancelRemoteAttachmentUpload(requestId, event.sender.id))

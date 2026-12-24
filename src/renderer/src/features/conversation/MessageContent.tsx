@@ -6,10 +6,13 @@ import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import type { FinalResult } from '@shared/final-result'
 import { deliveryFallbackCandidates } from '@shared/delivery-fallback-contract'
 import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
+import { getMessageBody } from '@renderer/core/engine/client'
+import { extractText } from '@renderer/core/engine/chat-history'
 import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
 import { finalAnswerForMessage, getMessageFinalResult } from '@renderer/core/engine/final-result'
 import { collectTurnFileChanges, mergeFileChanges, type TurnFileChangeKind } from '@renderer/core/engine/tool-file-changes'
 import { getEngineSource, getExpectedEngine, isEngineReady } from '@renderer/core/engine/source'
+import { loadDeferredMessageContent } from '@renderer/core/engine/deferred-body-cache'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -33,16 +36,17 @@ import { InlineActivity } from './InlineActivity'
 import { DeliveryOriginalFiles } from './DeliveryOriginalFiles'
 import { ProcessPanel } from './ProcessPanel'
 import { ProcessSection } from './ProcessSection'
+import { stageText, useMessageStage } from './SessionRunFeedback'
 import { sessionProcessSections, type ProcessItem } from './process-sections'
 import { ToolActivity } from './ToolActivity'
-import { captureSessionCollaborationMembership, sessionMessageTimeline, sessionMessagePresentation, sessionTranscriptPresentation, type SessionCollaborationMembership, type SessionMessageSegment, type SessionPresentationSegment } from './message-timeline'
+import { SESSION_THINKING_LABEL, captureSessionCollaborationMembership, sessionMessageThinking, sessionMessageTimeline, sessionMessagePresentation, sessionTranscriptPresentation, type SessionCollaborationMembership, type SessionMessageSegment, type SessionPresentationSegment } from './message-timeline'
 import { imageProcessOutcome, sessionMessageRunning } from './tool-presentation'
 import './followup-disclosure.css'
 import { sessionDeliveryProse } from './delivery-prose'
 import { parseMentionContent, type Mention } from './shared/mention-context'
 import { useSessionReferenceNavigation } from './ReferenceNavigation'
 import { sessionChangePathKey } from '../artifacts/file-changes'
-import { sessionFileChangeStats } from '../artifacts/file-change-presentation'
+import { sessionNetFileChangeStats } from '../artifacts/file-change-presentation'
 import { ChangeReviewActions } from '../artifacts/ChangeReviewActions'
 import { Popover } from '@renderer/ui/Popover'
 import type { ArtifactNavigation } from '../sessions/session-presentation'
@@ -62,18 +66,15 @@ function TurnFileDetails({ files, message, processTools, sessionId, fileContext,
     processTools.flatMap(tool => [tool.change, tool.changes, tool.commandJob?.sessionId === sessionId ? tool.commandJob.changes : undefined])
   ).filter(change => !change.sessionId || change.sessionId === sessionId).map(change => change.sessionId ? change : { ...change, sessionId }), [message.fileChanges, processTools, sessionId])
   const statsByPath = useMemo(() => {
-    const stats = new Map<string, ReturnType<typeof sessionFileChangeStats>>()
+    const grouped = new Map<string, EngineFileChange[]>()
     for (const change of changes) {
       const key = sessionChangePathKey(change.path, root)
-      const previous = stats.get(key)
-      if (previous === null) continue
-      const next = sessionFileChangeStats(change)
-      stats.set(key, previous && next ? {
-        added: previous.added + next.added,
-        removed: previous.removed + next.removed,
-        approximate: previous.approximate || next.approximate
-      } : next)
+      const list = grouped.get(key)
+      if (list) list.push(change)
+      else grouped.set(key, [change])
     }
+    const stats = new Map<string, ReturnType<typeof sessionNetFileChangeStats>>()
+    for (const [key, group] of grouped) stats.set(key, sessionNetFileChangeStats(group, root))
     return stats
   }, [root, changes])
   const prefix = root?.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -90,14 +91,22 @@ function TurnFileDetails({ files, message, processTools, sessionId, fileContext,
       {files.map(item => {
         const stats = statsByPath.get(sessionChangePathKey(item.path, root))
         const path = item.path.replace(/\\/g, '/')
+        const displayPath = prefix && path.toLowerCase().startsWith(`${prefix.toLowerCase()}/`) ? path.slice(prefix.length + 1) : path
+        const slash = displayPath.lastIndexOf('/')
+        const dirPart = slash > 0 ? displayPath.slice(0, slash) : ''
+        const filePart = slash > 0 ? displayPath.slice(slash + 1) : slash === 0 ? displayPath.slice(1) : displayPath
+        const hasLeadingSlash = slash >= 0
         return <li key={item.path} className="work-message__file-summary-item">
           <span className={`work-message__file-summary-kind work-message__file-summary-kind--${item.kind}`}>{labels[item.kind]}</span>
           <span className="work-message__file-summary-path" title={item.path}>
-            {prefix && path.toLowerCase().startsWith(`${prefix.toLowerCase()}/`) ? path.slice(prefix.length + 1) : path}
+            {dirPart ? <span className="work-message__file-summary-dir"><span className="work-message__file-summary-dir-inner">{dirPart}</span></span> : null}
+            <span className="work-message__file-summary-name">{hasLeadingSlash ? <span className="work-message__file-summary-sep">/</span> : null}{filePart}</span>
           </span>
-          {stats ? <span className="work-message__file-summary-stats" title={stats.approximate ? '行数为估算值' : undefined}>
-            <span className="work-message__file-summary-add">{stats.approximate ? '≈' : ''}+{stats.added}</span>
-            <span className="work-message__file-summary-del">{stats.approximate ? '≈' : ''}−{stats.removed}</span>
+          {stats && (stats.added > 0 || stats.removed > 0) ? <span className="work-message__file-summary-stats"
+            title={stats.approximate ? '行数为估算值' : undefined}
+            aria-label={`${stats.approximate ? '估算：' : ''}新增 ${stats.added} 行，删除 ${stats.removed} 行`}>
+            {stats.added > 0 ? <span className="work-message__file-summary-add">{stats.approximate ? '≈' : ''}+{stats.added}</span> : null}
+            {stats.removed > 0 ? <span className="work-message__file-summary-del">{stats.approximate ? '≈' : ''}-{stats.removed}</span> : null}
           </span> : null}
         </li>
       })}
@@ -149,6 +158,8 @@ export interface MessageContentProps {
   /** Render the plan as a top-level card at the turn bottom instead of inside this process section. */
   planAtTurnBottom?: boolean
   defaultProcessOpen?: boolean
+  /** Hydrate deferred reasoning when a user opens the execution process. */
+  onLoadProcess?: () => void
   showAllContent?: boolean
   finalAnswer?: { text: string } | false
   deliveryResult?: FinalResult
@@ -164,10 +175,36 @@ export interface MessageContentProps {
 
 /** Message presentation is shared; the owning conversation supplies its actions and approvals. */
 export const MessageContent = memo(function MessageContent({
-  message, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange, onOpenArtifacts,
-  revealTool = null, reveal, turnSegments, processKey, todos, planAtTurnBottom, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
+  message: sourceMessage, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange, onOpenArtifacts,
+  revealTool = null, reveal, turnSegments, processKey, todos, planAtTurnBottom, defaultProcessOpen, onLoadProcess, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
   userActions, replyActions, replyMenuItems, usage, footer, children, resizeBlocks
 }: MessageContentProps): JSX.Element {
+  const deferred = sourceMessage.deferredContent
+  const deferredKey = deferred ? JSON.stringify([deferred.sessionId, deferred.messageIds, deferred.bytes]) : ''
+  const [deferredAttempt, setDeferredAttempt] = useState(0)
+  const [deferredState, setDeferredState] = useState<{ key: string; status: 'loading' | 'loaded' | 'failed'; content: string; thinking: string }>({
+    key: '', status: 'loaded', content: '', thinking: ''
+  })
+  useEffect(() => {
+    if (!deferred) {
+      setDeferredState({ key: '', status: 'loaded', content: '', thinking: '' })
+      return
+    }
+    let current = true
+    const source = getEngineSource()
+    setDeferredState({ key: deferredKey, status: 'loading', content: '', thinking: '' })
+    void loadDeferredMessageContent(deferred, source, getMessageBody, extractText).then(({ content, thinking }) => {
+      if (!current || source !== getEngineSource()) return
+      setDeferredState({ key: deferredKey, status: 'loaded', content, thinking })
+    }).catch(() => {
+      if (current && source === getEngineSource()) setDeferredState(previous => ({ ...previous, key: deferredKey, status: 'failed' }))
+    })
+    return () => { current = false }
+  }, [deferredAttempt, deferredKey])
+  const message = useMemo(() => deferred && deferredState.key === deferredKey && deferredState.status === 'loaded'
+    ? { ...sourceMessage, content: deferredState.content, thinking: deferredState.thinking, deferredContent: undefined }
+    : sourceMessage, [deferred, deferredKey, deferredState, sourceMessage])
+  const deferredPending = Boolean(deferred && !(deferredState.key === deferredKey && deferredState.status === 'loaded'))
   const { settings } = useApp()
   const taskModeEnabled = useEffectiveTaskMode(sessionId, settings, settings.lastAgentId || undefined)
   const peer = message.collaborationOrigin || message.childSenderId
@@ -194,7 +231,9 @@ export const MessageContent = memo(function MessageContent({
   const pluginButton = active && !readOnly && pluginMenuItems.length ? <button type="button" className="message__action" aria-label="消息插件操作" title="插件操作" aria-haspopup="menu" aria-expanded={Boolean(pluginMenu)} onClick={event => { const anchor = event.currentTarget, rect = anchor.getBoundingClientRect(); setPluginMenu({ x: rect.right, y: rect.bottom, anchor }) }}><Icon name="dots-horizontal" size={14} /></button> : null
   const assistantMenuButton = active && assistantMenuItems.length ? <button type="button" className="message__action" aria-label={hasBuiltInReplyMenu ? '更多回复操作' : '消息插件操作'} title={hasBuiltInReplyMenu ? '更多操作' : '插件操作'} aria-haspopup="menu" aria-expanded={Boolean(pluginMenu)} onClick={event => { const anchor = event.currentTarget, rect = anchor.getBoundingClientRect(); setPluginMenu({ x: rect.right, y: rect.bottom, anchor }) }}><Icon name="dots-horizontal" size={14} /></button> : null
   const activeMenuItems = message.role === 'assistant' ? assistantMenuItems : pluginMenuItems
-  const segments = useMemo(() => turnSegments ?? sessionMessageTimeline(message), [message, turnSegments])
+  const segments = useMemo(() => deferred && deferredState.key === deferredKey && deferredState.status === 'loaded'
+    ? sessionMessageTimeline(message)
+    : turnSegments ?? sessionMessageTimeline(message), [deferred, deferredKey, deferredState.status, message, turnSegments])
   const processTools = useMemo(() => segments.flatMap(segment => segment.kind === 'tools' ? segment.tools : []), [segments])
   const collaborationMessages = useMemo(
     () => segments.flatMap(item => item.kind === 'followup' && (item.message.childSenderId || item.message.collaborationOrigin) ? [item.message] : []),
@@ -226,6 +265,8 @@ export const MessageContent = memo(function MessageContent({
     return deliveryFallbackCandidates(processTools).filter(item => !publishedPaths.has(sessionChangePathKey(item.path, originalRoot)))
   }, [fileContext.receiptParentSessionId, message.role, message.run, originalRoot, processTools, publishedResult, sessionId])
   const turnRunning = sessionMessageRunning(message)
+  const stage = useMessageStage(turnRunning && !showAllContent && message.role === 'assistant', sessionId, message.id)
+  const thinking = !stage && turnRunning && sessionMessageThinking(message)
   const presentation = useMemo(() => showAllContent ? sessionTranscriptPresentation(segments) : sessionMessagePresentation(segments, collaborationMembership.current,
     finalAnswer === undefined ? finalAnswerForMessage(message, sessionId) : finalAnswer, turnRunning), [segments, message, sessionId, finalAnswer, turnRunning, showAllContent])
   const answerText = presentation.flatMap(segment => segment.kind === 'answer' ? [segment.text] : []).join('\n\n')
@@ -299,6 +340,7 @@ export const MessageContent = memo(function MessageContent({
       collapseAnchor.current = bar.getBoundingClientRect().top
     }
     setRevealedProcess(false)
+    if (!processOpen && message.deferredReasoning?.messageIds.length) onLoadProcess?.()
     setProcessOpen(!processOpen)
   }
   useLayoutEffect(() => {
@@ -361,7 +403,7 @@ export const MessageContent = memo(function MessageContent({
     const latestItemKey = latestItem?.key
     return sections.map(item => item.kind === 'section' ? (
       <ProcessSection key={item.key} section={item} memoryKey={`${processScope}:${item.key}`} running={turnRunning}
-        isLatest={item.key === latestSectionKey}
+        isLatest={item === latestSection} stage={stage} thinking={thinking}
         workspacePath={fileContext.workspaceRoot}
         showThinking={thinkingOpen} revealTool={revealTool}>
         {item.segments.map(child => renderProcessItem(child, item.key === latestSectionKey, latestItemKey))}
@@ -381,6 +423,9 @@ export const MessageContent = memo(function MessageContent({
       onContextMenuCapture={onFileContextMenu}
       onKeyDownCapture={onFileKeyDown}
     >
+      {deferredPending ? <div className="work-history-body-status" role="status">
+        {deferredState.status === 'failed' ? <>历史正文加载失败。<button type="button" className="btn btn--sm" onClick={() => setDeferredAttempt(value => value + 1)}>重试</button></> : '正在加载历史正文…'}
+      </div> : null}
       {message.role === 'user' ? (
         peer ? <PeerDeliveryMessage reveal={reveal?.messageId === message.id ? reveal : undefined} message={message} fileContext={fileContext} /> :
         <SessionUserMessageBody message={message} root={fileContext.workspaceRoot ?? null} fileContext={fileContext}>
@@ -389,34 +434,13 @@ export const MessageContent = memo(function MessageContent({
       ) : (
         <>
           {showProcessToggle || turnFileChanges.totalFiles > 0 ? <div ref={processBar} className="work-message__process-bar" data-expanded={showProcessToggle && processOpen ? 'true' : undefined}>
-            {showProcessToggle ? <button
-              type="button"
-              className="work-message__process-toggle"
-              aria-expanded={processOpen}
-              aria-controls={processId}
-              aria-label={processOpen ? '收起过程' : '展开过程'}
-              onClick={toggleProcess}
-            >
-              <span>过程</span>
-              {plan ? <small aria-live="polite">{todoSummary(plan)}</small> : processTools.length ? <small>{processTools.length} 步</small> : null}
-              {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
-              <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
-            </button> : null}
-            {showProcessToggle && processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label="过程导航">
-              {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
-                aria-label={direction === 'first' ? '查看最早步骤' : '查看最新步骤'} title={direction === 'first' ? '查看最早步骤' : '查看最新步骤'}
-                onClick={() => {
-                  const viewport = article.current?.querySelector<HTMLElement>('.work-message__process-viewport')
-                  if (viewport) { viewport.dispatchEvent(new Event(`work-process-${direction}`)); viewport.focus({ preventScroll: true }) }
-                }}><Icon name={direction === 'first' ? 'chevron-double-up' : 'chevron-double-down'} size={15} /></button>)}
-            </div> : null}
             {turnFileChanges.totalFiles > 0 ? (
-              <Popover label="本轮已修改文件" align="end" width={440} fitHeight flush
+              <Popover label="本轮已修改文件" align="start" width={440} fitHeight flush
                 open={fileSummaryOpen} onOpenChange={setFileSummaryOpen}
                 className="work-message__file-summary" panelClassName="work-message__file-summary-card"
                 trigger={({ open }) => (
                   <button type="button" className="work-message__file-summary-trigger" aria-haspopup="dialog" aria-expanded={open}>
-                    已修改 {turnFileChanges.totalFiles} 个文件
+                    <span className="work-message__process-stat">已修改 {turnFileChanges.totalFiles} 个文件</span>
                   </button>
                 )}>
                 <TurnFileDetails files={turnFileChanges.files} message={message} processTools={processTools}
@@ -430,6 +454,31 @@ export const MessageContent = memo(function MessageContent({
                   } : undefined} />
               </Popover>
             ) : null}
+            {showProcessToggle ? <button
+              type="button"
+              className="work-message__process-toggle"
+              aria-expanded={processOpen}
+              aria-controls={processId}
+              aria-label={processOpen ? '收起过程' : '展开过程'}
+              onClick={toggleProcess}
+            >
+              {turnFileChanges.totalFiles > 0 && !plan && processTools.length > 0 ? (
+                <span className="work-message__process-stat">共 {processTools.length} 步</span>
+              ) : <>
+                <span>过程</span>
+                {plan ? <small aria-live="polite">{todoSummary(plan)}</small> : processTools.length ? <small>{processTools.length} 步</small> : null}
+              </>}
+              {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
+              <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
+            </button> : null}
+            {showProcessToggle && processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label="过程导航">
+              {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
+                aria-label={direction === 'first' ? '查看最早步骤' : '查看最新步骤'} title={direction === 'first' ? '查看最早步骤' : '查看最新步骤'}
+                onClick={() => {
+                  const viewport = article.current?.querySelector<HTMLElement>('.work-message__process-viewport')
+                  if (viewport) { viewport.dispatchEvent(new Event(`work-process-${direction}`)); viewport.focus({ preventScroll: true }) }
+                }}><Icon name={direction === 'first' ? 'chevron-double-up' : 'chevron-double-down'} size={15} /></button>)}
+            </div> : null}
           </div> : null}
           <div id={processId} className="work-message__timeline" onPointerDownCapture={preserveCollaborationLayout}
             onFocusCapture={preserveCollaborationLayout} onKeyDownCapture={preserveCollaborationLayout}>
@@ -465,7 +514,7 @@ export const MessageContent = memo(function MessageContent({
             ) : segment.kind === 'collaboration' ? (
               <CollaborationSummary key={segment.key} tools={segment.tools} fileContext={fileContext} revealTool={revealTool} active={active} readOnly={readOnly} />
             ) : segment.kind === 'answer' ? (
-              <div key={segment.key} className="work-message__answer"><SessionAssistantContent resizeScope={resizeScope(segment.key)} text={segment.text} streaming={message.status === 'streaming'} fileContext={fileContext} renderImages={!finalResult} deliveryResult={deliveryResult} /></div>
+              <div key={segment.key} className="work-message__answer"><SessionAssistantContent resizeScope={resizeScope(segment.key)} text={segment.text} streaming={message.status === 'streaming'} fileContext={fileContext} renderImages={true} deliveryResult={deliveryResult} /></div>
             ) : segment.kind === 'content' ? (
               <div key={segment.key} className="work-message__body"><SessionAssistantContent resizeScope={resizeScope(segment.key)} text={segment.text} streaming={message.status === 'streaming'} fileContext={fileContext} /></div>
             ) : (
@@ -475,9 +524,9 @@ export const MessageContent = memo(function MessageContent({
             ))}
           </div>
           {awaitingVisibleOutput ? (
-            <div className="work-message__processing" role="status" aria-label="AI 正在处理，等待首个可见输出">
+            <div className="work-message__processing" role="status">
               <Spinner size={13} variant="bars" />
-              <span className="work-message__processing-text">处理中…</span>
+              <span className="work-message__processing-text">{stage ? stageText(stage) : thinking ? SESSION_THINKING_LABEL : '处理中…'}</span>
             </div>
           ) : null}
         </>

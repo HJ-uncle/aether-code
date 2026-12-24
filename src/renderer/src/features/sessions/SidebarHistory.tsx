@@ -287,7 +287,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
       { id: 'new', label: '新建会话', icon: <Icon name="plus" size={14} />, disabled: group.archived,
         hint: group.archived ? '请先恢复项目' : undefined, onSelect: () => createTask(groupKey(group) === '__independent__' ? null : groupKey(group)) },
       ...(groupKey(group) === '__independent__' ? [] : [
-        { id: 'pin', label: pinned ? '取消置顶项目' : '置顶项目', icon: <Icon name={pinned ? 'pin' : 'pin-outline'} size={14} />, onSelect: () => toggleProjectPin(groupKey(group)) },
+        { id: 'pin', label: pinned ? '取消置顶项目' : '置顶项目', icon: <Icon name={pinned ? 'pin' : 'pin-outline'} size={14} />, separatorBefore: true, onSelect: () => toggleProjectPin(groupKey(group)) },
         { id: 'rename', label: '修改显示名称', icon: <Icon name="pencil" size={14} />, onSelect: () => setRenaming(group) },
         ...(preferences.names[groupKey(group)] ? [{ id: 'reset-name', label: '恢复目录名称', icon: <Icon name="undo" size={14} />,
           onSelect: () => persistPreferences(previous => { const names = { ...previous.names }; delete names[groupKey(group)]; return { names } }) }] : []),

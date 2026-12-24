@@ -403,8 +403,8 @@ function ArtifactContent({
     ...(onShowHistory ? [{ id: 'history', label: '在成果中查看改动', icon: 'clock-outline' as const, onSelect: onShowHistory }] : []),
     { id: 'refresh', label: '刷新成果预览', icon: 'refresh', disabled: loading || !artifact.path,
       onSelect: () => { if (epoch === getEngineSource()) setReadVersion(version => version + 1) } },
-    ...(content !== null ? [{ id: 'copy', label: copyLabel, icon: 'copy' as const, onSelect: copy }] : []),
-    { id: 'save', label: saveLabel, icon: 'download', onSelect: download,
+    ...(content !== null ? [{ id: 'copy', label: copyLabel, icon: 'copy' as const, separatorBefore: true, onSelect: copy }] : []),
+    { id: 'save', label: saveLabel, icon: 'download', separatorBefore: content === null, onSelect: download,
       disabled: saving || (content === null && !(value?.isBinary && (localResource ? Boolean(value.base64 || value.bytes) : Boolean(sessionId)))) }
   ]
   return (

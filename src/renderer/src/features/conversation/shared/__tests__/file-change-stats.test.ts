@@ -7,6 +7,7 @@ vi.mock('@renderer/core/app-context', () => ({ useApp: () => ({ engine: { snapsh
 vi.mock('../useCollapseMemory', () => ({ useCollapseMemory: () => [true, vi.fn()] }))
 
 import { FileChangeRow } from '../../../artifacts/FileChangeRow'
+import { sessionNetFileChangeStats } from '../../../artifacts/file-change-presentation'
 import { FileChangeCard } from '../FileChangeCard'
 
 function makeChange(overrides: Partial<EngineFileChange>): EngineFileChange {
@@ -109,5 +110,65 @@ describe('FileChangeCard line stat display', () => {
     expect(html).not.toContain('diff-card__stats')
     expect(html).not.toContain('+0')
     expect(html).not.toContain('-0')
+  })
+})
+
+describe('sessionNetFileChangeStats', () => {
+  it('computes net lines when a new file is written and then edited in the same turn', () => {
+    const stats = sessionNetFileChangeStats([
+      makeChange({ id: 'c1', seq: 1, oldHash: 'missing', newHash: 'h1', isNew: true, oldContent: null, newContent: 'a\nb\nc\n' }),
+      makeChange({ id: 'c2', seq: 2, oldHash: 'h1', newHash: 'h2', oldContent: 'a\nb\nc\n', newContent: 'a\nb2\nc\n' })
+    ])
+    expect(stats).toEqual({ added: 3, removed: 0, approximate: false })
+  })
+
+  it('collapses repeated continuous edits instead of summing intermediate churn', () => {
+    const stats = sessionNetFileChangeStats([
+      makeChange({ id: 'c1', seq: 1, oldHash: 'h0', newHash: 'h1', oldContent: 'a\n', newContent: 'a\nb\n' }),
+      makeChange({ id: 'c2', seq: 2, oldHash: 'h1', newHash: 'h2', oldContent: 'a\nb\n', newContent: 'a\nc\n' })
+    ])
+    expect(stats).toEqual({ added: 1, removed: 0, approximate: false })
+  })
+
+  it('returns zero diff when later edits restore original content', () => {
+    const stats = sessionNetFileChangeStats([
+      makeChange({ id: 'c1', seq: 1, oldHash: 'h0', newHash: 'h1', oldContent: 'a\n', newContent: 'b\n' }),
+      makeChange({ id: 'c2', seq: 2, oldHash: 'h1', newHash: 'h0', oldContent: 'b\n', newContent: 'a\n' })
+    ])
+    expect(stats).toEqual({ added: 0, removed: 0, approximate: false })
+  })
+
+  it('handles legacy single new-file receipts without oldHash or isNew', () => {
+    const stats = sessionNetFileChangeStats([
+      makeChange({ id: 'c1', oldContent: null, newContent: 'x\ny\n' })
+    ])
+    expect(stats).toEqual({ added: 2, removed: 0, approximate: false })
+  })
+
+  it('handles legacy chained new-file receipts without oldHash or isNew', () => {
+    const stats = sessionNetFileChangeStats([
+      makeChange({ id: 'c1', seq: 1, oldContent: null, newContent: 'x\ny\n' }),
+      makeChange({ id: 'c2', seq: 2, oldContent: 'x\ny\n', newContent: 'x\nz\n' })
+    ])
+    expect(stats).toEqual({ added: 2, removed: 0, approximate: false })
+  })
+
+  it('sums discontinuous segments and returns null when any segment lacks snapshots', () => {
+    expect(sessionNetFileChangeStats([
+      makeChange({ id: 'c1', seq: 1, oldHash: 'h0', newHash: 'h1', oldContent: 'a\n', newContent: 'a\nb\n' }),
+      makeChange({ id: 'c2', seq: 2, oldHash: 'external', newHash: 'h2', oldContent: 'x\n', newContent: 'y\n' })
+    ])).toEqual({ added: 2, removed: 1, approximate: false })
+
+    expect(sessionNetFileChangeStats([
+      makeChange({ id: 'c1', seq: 1, oldHash: 'h0', newHash: 'h1', oldContent: 'a\n', newContent: 'a\nb\n' }),
+      makeChange({ id: 'c2', seq: 2, oldHash: 'h1', newHash: 'h2', deferredContent: true, oldContent: null, newContent: null })
+    ])).toBeNull()
+  })
+
+  it('ignores reverted changes', () => {
+    const stats = sessionNetFileChangeStats([
+      makeChange({ id: 'c1', seq: 1, status: 'reverted', oldHash: 'h0', newHash: 'h1', oldContent: 'a\n', newContent: 'a\nb\n' })
+    ])
+    expect(stats).toBeNull()
   })
 })

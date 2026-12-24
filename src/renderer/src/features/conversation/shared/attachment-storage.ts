@@ -18,6 +18,9 @@ export function storedAttachments(value: unknown): ChatAttachment[] {
       ...(isImageSourceAttachment(file.sourceAttachment)
         ? { sourceAttachment: { messageId: file.sourceAttachment.messageId, attachmentId: file.sourceAttachment.attachmentId } }
         : {}),
-      ...(isMaterialReceipt(file.material) ? { material: cloneMaterialReceipt(file.material) } : {}) }]
+      ...(isMaterialReceipt(file.material) ? { material: cloneMaterialReceipt(file.material) } : {}),
+      ...(typeof file.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(file.sha256)
+        ? { sha256: file.sha256.toLowerCase() }
+        : {}) }]
   })
 }

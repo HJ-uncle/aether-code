@@ -186,3 +186,15 @@ test('unsupported display history remains distinguishable from a missing anchor'
     request: async () => { calls++; return failure(404) } })).rejects.toBeInstanceOf(DisplayHistoryUnsupportedError)
   expect(calls).toBe(1)
 })
+
+
+test('retries one transient display request failure before marking the turn unavailable', async () => {
+  let calls = 0
+  const output = await loadCompleteDisplayHistory({ sessionId, complete: false, current: () => true,
+    request: async anchor => {
+      calls++
+      return calls === 1 ? failure(50000) : success(page(ids, anchor))
+    } })
+  expect(calls).toBe(2)
+  expect(output?.cache.bodies.size).toBe(10)
+})

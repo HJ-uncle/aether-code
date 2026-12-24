@@ -2,6 +2,7 @@ import type { EngineFileChange } from '@shared/ipc'
 import { previewKindFor } from '../../core/editor/preview'
 import { documentKindFor } from '../documents/document-kind'
 import { computeLineDiff, diffForDeletedFile, diffForNewFile, diffStats, type DiffStats } from '../conversation/shared/diff'
+import { summarizeFileChangeSegments } from './turn-file-changes'
 
 export function sessionFileIsNew(change: EngineFileChange): boolean {
   // Binary receipts omit text snapshots, but their byte versions still prove
@@ -27,4 +28,27 @@ export function sessionFileChangeStats(change: EngineFileChange): DiffStats | nu
   if (sessionFileIsNew(change)) return diffStats(diffForNewFile(change.newContent))
   if (typeof change.oldContent !== 'string') return null
   return diffStats(computeLineDiff(change.oldContent, change.newContent))
+}
+
+/** Net line stats for a single file's edits within a turn; only discontinuous
+ * segments are summed, and any unknown segment yields null. */
+export function sessionNetFileChangeStats(records: readonly EngineFileChange[], root?: string | null): DiffStats | null {
+  const active = records.filter(change => change.status !== 'reverted')
+  if (!active.length) return null
+  if (active.length === 1) return sessionFileChangeStats(active[0])
+  const segments = summarizeFileChangeSegments(active, root)
+  if (!segments.length) return null
+  let added = 0, removed = 0, approximate = false
+  for (const segment of segments) {
+    const firstId = segment.changeIds?.[0]
+    const first = firstId ? active.find(item => item.id === firstId) : undefined
+    const candidate = segment.kind === 'write' && segment.oldContent === null && first && sessionFileIsNew(first)
+      ? { ...segment, isNew: true } : segment
+    const next = sessionFileChangeStats(candidate)
+    if (!next) return null
+    added += next.added
+    removed += next.removed
+    approximate = approximate || next.approximate
+  }
+  return { added, removed, approximate }
 }

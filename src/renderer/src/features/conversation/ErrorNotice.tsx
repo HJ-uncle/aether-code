@@ -93,7 +93,7 @@ export function ErrorNotice({
     const retryText = retryLabel ?? '重启任务'
     const retryDisabled = actionBusy || !onRetry || resolved
     const menuItems: ActionMenuItem[] = [
-      { id: 'details', label: '查看诊断详情', icon: 'info', onSelect: () => setOpen(true) },
+      { id: 'details', label: '查看诊断详情', icon: 'info', separatorBefore: retryInMenu && showRetry, onSelect: () => setOpen(true) },
       { id: 'copy', label: copied ? '已复制诊断' : '复制诊断', icon: copied ? 'check' : 'copy', disabled: copied, onSelect: copyDetail }
     ]
     if (retryInMenu && showRetry) menuItems.unshift({ id: 'retry', label: retryText, icon: 'play', disabled: retryDisabled, onSelect: retry })

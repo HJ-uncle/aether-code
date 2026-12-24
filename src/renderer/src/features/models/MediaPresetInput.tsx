@@ -47,6 +47,7 @@ interface MediaPresetInputProps {
   disabled: boolean
   presets: readonly { value: string; label: string; note?: string }[]
   problem?: string
+  problemId?: string
   maxLength?: number
   clearLabel?: string
   clearButton?: boolean
@@ -56,7 +57,7 @@ interface MediaPresetInputProps {
 }
 
 export function MediaPresetInput({
-  ariaLabel, value, placeholder, disabled, presets, problem, maxLength, clearLabel, clearButton = false, placement, onChange, onSubmit
+  ariaLabel, value, placeholder, disabled, presets, problem, problemId, maxLength, clearLabel, clearButton = false, placement, onChange, onSubmit
 }: MediaPresetInputProps): JSX.Element {
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -147,8 +148,8 @@ export function MediaPresetInput({
               aria-expanded={hasOptions ? expanded : undefined}
               aria-controls={expanded ? listId : undefined}
               aria-activedescendant={active ? `${listId}-${activeIndex}` : undefined}
-              aria-invalid={Boolean(problem) || undefined}
-              aria-describedby={problem ? hintId : undefined}
+              aria-invalid={Boolean(problem || problemId) || undefined}
+              aria-describedby={problemId ?? (problem ? hintId : undefined)}
               data-input-unstyled={clearButton ? '' : undefined}
               value={value}
               placeholder={placeholder}

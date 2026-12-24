@@ -4,6 +4,7 @@ import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { copyIntoWorkspace, sessionWorkspaceContext } from '@renderer/core/workspace/fs-client'
 import { cancelAttachmentUpload, uploadAttachment } from '@renderer/core/engine/client'
+import { attachmentSha256 } from '@renderer/core/engine/chat-send-request'
 import { attachmentIdentity, reorderAttachments } from './attachment-references'
 
 /**
@@ -266,23 +267,32 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
             const binding = remote ? await waitForUpload(remoteWorkspaceBinding(sessionId, root), signal) : undefined
             const data = await waitForUpload(readBytes(file), signal)
             if (!isCurrent() || signal.aborted) continue
+            const sha256 = await waitForUpload(attachmentSha256(data.slice().buffer), signal)
+            if (!isCurrent() || signal.aborted) continue
+            const existing = attachmentsRef.current.find(
+              item => item.sha256 === sha256 && item.size === data.byteLength && (!remote || Boolean(item.remoteUploadId))
+            )
+            if (existing) continue
             remoteRequestStarted = remote
             const result = remote
               ? await waitForUpload(uploadAttachment({ requestId: id, sessionId, ...(binding ?? {}), fileName: file.name, type: file.type || 'application/octet-stream', data }), signal)
               : await waitForUpload(copyIntoWorkspace({ root: root as string, fileName: file.name, data }), signal)
             if (!isCurrent() || signal.aborted) continue
             const attachmentPath = 'relativePath' in result ? result.relativePath : result.path
-            setAttachments((prev) => [
-              ...prev,
-              {
-                attachmentId: id,
-                path: attachmentPath,
-                ...(remote && 'remoteUploadId' in result ? { remoteUploadId: result.remoteUploadId } : {}),
-                name: file.name,
-                type: file.type || 'application/octet-stream',
-                size: result.size
-              }
-            ])
+            setAttachments((prev) => prev.some(item => item.path === attachmentPath || (item.sha256 === sha256 && item.size === result.size && (!remote || Boolean(item.remoteUploadId))))
+              ? prev
+              : [
+                ...prev,
+                {
+                  attachmentId: id,
+                  path: attachmentPath,
+                  ...(remote && 'remoteUploadId' in result ? { remoteUploadId: result.remoteUploadId } : {}),
+                  name: file.name,
+                  type: file.type || 'application/octet-stream',
+                  size: result.size,
+                  sha256
+                }
+              ])
           } catch (e) {
             if (!isCurrent()) continue
             const reason: unknown = signal.aborted ? signal.reason : e
@@ -335,6 +345,15 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
       const data = await waitForUpload(readBytes(file), signal)
       assertCurrent()
       signal.throwIfAborted()
+      const sha256 = await waitForUpload(attachmentSha256(data.slice().buffer), signal)
+      assertCurrent()
+      signal.throwIfAborted()
+      if (!original) {
+        const existing = attachmentsRef.current.find(
+          item => item.sha256 === sha256 && item.size === data.byteLength && (!remote || Boolean(item.remoteUploadId))
+        )
+        if (existing) return existing
+      }
       remoteRequestStarted = remote
       const result = remote
         ? await waitForUpload(uploadAttachment({ requestId: id, sessionId, ...(binding ?? {}), fileName: file.name, type: file.type, data }), signal)
@@ -349,10 +368,10 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
         ...(!imageOnly ? { inlineReference: true } : {}),
         path: 'relativePath' in result ? result.relativePath : result.path,
         ...('remoteUploadId' in result ? { remoteUploadId: result.remoteUploadId } : {}),
-        name: file.name, type: file.type, size: result.size
+        name: file.name, type: file.type, size: result.size, sha256
       }
       if (original) imageReplacement.current?.(original, attachment)
-      setAttachments(previous => original ? previous.map(item => item === original ? attachment : item) : [...previous, attachment])
+      setAttachments(previous => original ? previous.map(item => item === original ? attachment : item) : previous.some(item => item.path === attachment.path) ? previous : [...previous, attachment])
       return attachment
     } catch (error) {
       const reason: unknown = signal.aborted ? signal.reason : error

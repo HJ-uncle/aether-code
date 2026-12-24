@@ -255,6 +255,12 @@ function ComposerView({
   const currentAttachmentReferences = attachmentReferences(mergeSessionAttachments(
     controller.attachments.filter(file => !file.inlineReference || !file.type.startsWith('image/') ||
       referencedAttachments.some(selected => selected.path === file.path)), referencedAttachments))
+  // Keep still-owned session receipts available for same-session cut→paste of
+  // inline or history image chips that temporarily leave currentAttachmentReferences.
+  const clipboardAttachmentReferences = useMemo(
+    () => attachmentReferences(mergeSessionAttachments(controller.attachments, controller.sources)),
+    [controller.attachments, controller.sources]
+  )
   // Restored inline images keep their order without becoming pending upload cards.
   const imageEditBase = draftState.imageEditBase
   const baseReferences = imageEditBase ? currentAttachmentReferences.filter(reference => reference.file.attachmentId === imageEditBase.attachmentId) : []
@@ -893,6 +899,7 @@ function ComposerView({
           value={draft}
           mentions={draftState.mentions}
           attachmentReferences={currentAttachmentReferences}
+          clipboardAttachmentReferences={clipboardAttachmentReferences}
           attachmentRoot={controller.workspacePath ?? null}
           attachmentSessionId={controller.securitySessionId ?? undefined}
           ariaLabel={home ? '任务目标' : '继续对话'}

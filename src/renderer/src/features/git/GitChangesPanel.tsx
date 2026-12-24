@@ -1225,6 +1225,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       {
         id: 'stash-apply',
         label: '恢复（保留记录）',
+        separatorBefore: true,
         disabled: stashWriteBusy,
         onSelect: () => void handleStashApply(stash.index)
       },
@@ -1233,6 +1234,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         id: 'stash-drop',
         label: '删除存储',
         danger: true,
+        separatorBefore: true,
         disabled: stashWriteBusy,
         onSelect: () => void handleStashDrop(stash.index)
       }
@@ -1349,7 +1351,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     key: string
     label: string
     icon: IconName
-    items: { action: string; label: string; disabled?: boolean }[]
+    items: { action: string; label: string; disabled?: boolean; separatorBefore?: boolean }[]
   }
   const moreMenuGroups: MoreMenuGroup[] = useMemo(
     () => [
@@ -1359,15 +1361,14 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         icon: 'git',
         items: [
           { action: 'sync', label: '同步' },
-          { action: 'pull', label: '拉取' },
+          { action: 'pull', label: '拉取', separatorBefore: true },
           { action: 'pullRebase', label: '拉取（变基）' },
           { action: 'pullFrom', label: '拉取自…' },
-          { action: 'push', label: '推送' },
+          { action: 'push', label: '推送', separatorBefore: true },
           { action: 'pushTo', label: '推送到…' },
           { action: 'pushToBranch', label: '推送到其他分支…' },
           { action: 'pushToMany', label: '推送到多个远程…' },
-          { action: 'pushForce', label: '强制推送（force-with-lease）' },
-          { action: 'pushTags', label: '推送所有标签' }
+          { action: 'pushForce', label: '强制推送（force-with-lease）' }
         ]
       },
       {
@@ -1377,7 +1378,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         items: [
           { action: 'commitAmend', label: '修补上一次提交（amend）' },
           { action: 'undoCommit', label: '撤销上一次提交' },
-          { action: 'commitEmpty', label: '空提交…' }
+          { action: 'commitEmpty', label: '空提交…', separatorBefore: true }
         ]
       },
       {
@@ -1387,16 +1388,16 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         items: [
           { action: 'createBranch', label: '新建分支…' },
           { action: 'createBranchFrom', label: '基于其他分支/提交新建…' },
-          { action: 'merge', label: '合并分支…' },
+          { action: 'merge', label: '合并分支…', separatorBefore: true },
           { action: 'mergeAbort', label: '中止合并', disabled: !git.merging },
           { action: 'rebase', label: '变基到分支…' },
           { action: 'rebaseAbort', label: '中止变基' },
           { action: 'cherryPick', label: '拣选提交（cherry-pick）…' },
           { action: 'cherryPickAbort', label: '中止拣选' },
-          { action: 'renameBranch', label: '重命名当前分支…' },
+          { action: 'renameBranch', label: '重命名当前分支…', separatorBefore: true },
           { action: 'deleteBranch', label: '删除分支…' },
           { action: 'deleteRemoteBranch', label: '删除远程分支…' },
-          { action: 'publishBranch', label: '发布分支到 origin', disabled: Boolean(git.upstream) }
+          { action: 'publishBranch', label: '发布分支到 origin', disabled: Boolean(git.upstream), separatorBefore: true }
         ]
       },
       {
@@ -1423,7 +1424,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           {
             action: 'stashApply',
             label: '恢复最新一次存储的改动',
-            disabled: git.stashes.length === 0
+            disabled: git.stashes.length === 0,
+            separatorBefore: true
           },
           {
             action: 'stashApplyPick',
@@ -1439,7 +1441,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           {
             action: 'stashDropPick',
             label: '删除某次存储…',
-            disabled: git.stashes.length === 0
+            disabled: git.stashes.length === 0,
+            separatorBefore: true
           },
           { action: 'stashView', label: '查看存储详情…', disabled: git.stashes.length === 0 },
           { action: 'stashClear', label: '清空全部存储', disabled: git.stashes.length === 0 }
@@ -1452,7 +1455,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         items: [
           { action: 'createTag', label: '创建标签…' },
           { action: 'deleteTag', label: '删除标签…' },
-          { action: 'pushTag', label: '推送标签…' },
+          { action: 'pushTag', label: '推送标签…', separatorBefore: true },
           { action: 'pushTags', label: '推送所有标签' },
           { action: 'deleteRemoteTag', label: '删除远程标签…' }
         ]
@@ -1913,6 +1916,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
           id: 'discard',
           label: '放弃更改',
           danger: true,
+          separatorBefore: true,
           onSelect: () => void handleDiscard(file)
         },
         {
@@ -1923,6 +1927,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         {
           id: 'append-gitignore',
           label: '添加到 .gitignore',
+          separatorBefore: true,
           onSelect: () => void handleAppendGitignore(file)
         }
       )
@@ -3027,6 +3032,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             {
               id: 'sort-path',
               label: sortBy === 'path' ? '✓ 按路径排序' : '按路径排序',
+              separatorBefore: true,
               onSelect: () => setSortBy('path')
             },
             {
@@ -3053,6 +3059,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
             children: group.items.map((item) => ({
               id: item.action,
               label: item.label,
+              separatorBefore: item.separatorBefore,
               disabled: item.disabled || (group.key === 'stash'
                 ? item.action !== 'stashView' && stashWriteBusy
                 : gitBusy),

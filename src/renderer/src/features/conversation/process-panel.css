@@ -2,8 +2,8 @@
   position: relative;
   z-index: auto;
   flex-wrap: wrap;
-  margin-bottom: 14px;
-  padding-bottom: calc(var(--space-1) + var(--space-2));
+  margin-bottom: 0;
+  padding-bottom: var(--space-1);
   border-bottom: 1px solid var(--border);
   border-radius: 0;
   background: transparent;
@@ -16,9 +16,10 @@
   flex: 0 0 auto;
   gap: 2px;
 }
-.work-message__process-navigation:last-child,
-.work-message__file-summary {
-  margin-left: auto;
+.work-message__process-navigation { margin-left: auto; }
+.work-message__process-bar:has(> .work-message__file-summary) {
+  flex-wrap: wrap;
+  column-gap: var(--space-4);
 }
 .work-message__process-jump {
   display: inline-flex;
@@ -69,7 +70,7 @@
 .work-message__process-viewport:is([data-scroll-edges='bottom'], [data-scroll-edges='both']) {
   --work-process-fade-bottom: min(24px, 20%);
 }
-.work-message__process-content { min-width: 0; padding: 0 0 4px; }
+.work-message__process-content { min-width: 0; padding: var(--space-1) 0; }
 /* Keep the first stage row close to the process header without extra wrapper margins. */
 .work-message__process-viewport > .work-message__process-content > :first-child,
 .work-message__process-viewport > .work-message__process-content > .work-process-section:first-child > :first-child { margin-top: 0; }
@@ -94,28 +95,14 @@
   cursor: pointer;
 }
 .work-process-section__toggle:hover { color: var(--fg); }
-.work-process-section__dot { width: 5px; height: 5px; border-radius: var(--radius-round); background: currentColor; flex: 0 0 auto; }
-.work-process-section__toggle[data-running='true'] .work-process-section__dot { background: var(--accent); }
 .work-process-section__running {
   min-width: 0;
-  /* Shrink only when the command overflows; the chevron stays beside the text. */
-  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .work-process-section__running {
-    color: var(--fg-muted);
-    will-change: opacity;
-    /* 比短标签略慢的纯合成呼吸节奏：避免 144Hz 下的主线程文字重绘开销。 */
-    animation: ui-text-sweep 3s ease-in-out infinite;
-  }
-}
 .work-process-section__count { font-variant-numeric: tabular-nums; }
 .work-process-section__count + .work-process-section__count::before { content: '·'; margin-right: 7px; }
-/* The chevron follows the counts like the top-level process toggle, instead of
- * floating alone at the far edge of a full-width row. */
 .work-process-section__chevron { flex: 0 0 auto; transition: transform var(--motion-exit) var(--motion-ease); }
 .work-process-section__toggle[aria-expanded='true'] .work-process-section__chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
 .work-process-section__viewport {
@@ -124,11 +111,10 @@
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
-  scrollbar-gutter: stable;
   scrollbar-width: auto;
   scroll-padding: 12px;
 }
-.work-process-section__viewport > .work-message__process-content { padding: 2px 8px 20px 0; }
+.work-process-section__viewport > .work-message__process-content { padding: 2px 12px 20px 0; }
 /* Pin expanded tool headers at the top of the stage viewport so scrolling a
  * detail pane never pushes the collapse trigger out of reach. */
 .work-process-section__viewport .compact-tool-row > button.logline[aria-expanded='true'],
@@ -198,16 +184,20 @@
   .work-activity-group__chevron, .work-process-section__chevron { transition: none; }
 }
 
+.work-message__process-bar .work-message__process-stat {
+  font: 400 12px/18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .work-message__file-summary-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 0;
+  min-height: var(--control-h);
+  padding: var(--space-1) 0;
   border: 0;
   background: transparent;
   color: var(--fg-muted);
-  font-size: 11.5px;
-  line-height: 1.4;
   cursor: pointer;
   transition: color 140ms ease;
 }
@@ -324,11 +314,40 @@
 }
 
 .work-message__file-summary-path {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--fg);
+}
+
+.work-message__file-summary-dir {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
+  direction: rtl;
+  text-align: left;
+  color: var(--fg-muted);
+}
+
+.work-message__file-summary-dir-inner {
+  direction: ltr;
+  unicode-bidi: embed;
+}
+
+.work-message__file-summary-sep {
+  color: var(--fg-muted);
+}
+
+.work-message__file-summary-name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--fg);
 }
 

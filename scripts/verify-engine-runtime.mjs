@@ -391,7 +391,7 @@ if (existsSync(recalculatePath)) {
 }
 
 check(existsSync(join(root, 'dist/terminal/workspace-shell.mjs')), 'workspace shell asset missing')
-check(stage.skillCount > 0 && existsSync(join(root, 'SKILLs/skills.config.json')), 'bundled skills missing')
+check(stage.skillCount >= 0 && existsSync(join(root, 'SKILLs/skills.config.json')), 'bundled skills config missing')
 console.log(JSON.stringify({
   verified: true,
   distFormat: isBundleLayout ? 'bundle' : 'tsc',

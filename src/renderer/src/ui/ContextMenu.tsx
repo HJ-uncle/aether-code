@@ -18,8 +18,12 @@ export interface ContextMenuItem {
   /** 危险操作（删除等）用警示色 */
   danger?: boolean
   disabled?: boolean
+  /** Active state for compact swatch menus. */
+  checked?: boolean
   /** Visual/semantic grouping without adding a keyboard stop. */
   separatorBefore?: boolean
+  /** Submenu layout: default vertical list, or compact horizontal color-swatch row. */
+  submenuLayout?: 'list' | 'swatches'
   /** 二级菜单：存在时本项为分组入口，hover 展开子面板，点击不再触发 onSelect */
   children?: ContextMenuItem[]
   /** Resolve lazy menu contents only when the user opens this group. */
@@ -43,6 +47,8 @@ interface ContextMenuProps {
   onDismiss?: () => void
   /** 菜单锚点；仅锚点所在的可滚动祖先滚动时关闭，避免激活标签时编辑器恢复视图误关菜单。 */
   anchor?: Element | null
+  /** 锚点是预览容器而非开关按钮时，左键点击锚点内空白处也应按外部点击关闭菜单。 */
+  closeOnAnchorPointerDown?: boolean
   /** Already-portaled hosts may own menu focus and keyboard navigation via DOM containment. */
   inline?: boolean
   /** 打开与交互期间不把焦点移入菜单：文本框失焦会隐藏选区，需由触发元素保留选区可见。 */
@@ -62,16 +68,26 @@ function clampToViewport(
   }
 }
 
-function navigateMenu(event: ReactKeyboardEvent, panel: HTMLElement | null): boolean {
+function navigateMenu(event: ReactKeyboardEvent, panel: HTMLElement | null, layout: 'list' | 'swatches' = 'list'): boolean {
   if (!panel || event.defaultPrevented || event.nativeEvent.isComposing) return false
-  const buttons = [...panel.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]:not(:disabled)')]
+  const buttons = [...panel.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]:not(:disabled), :scope > [role="menuitemradio"]:not(:disabled)')]
   const current = buttons.findIndex(button => button === document.activeElement)
   let next: number
-  if (event.key === 'ArrowDown') next = (current + 1) % buttons.length
-  else if (event.key === 'ArrowUp') next = current < 0 ? buttons.length - 1 : (current - 1 + buttons.length) % buttons.length
-  else if (event.key === 'Home') next = 0
-  else if (event.key === 'End') next = buttons.length - 1
-  else return false
+  if (layout === 'swatches') {
+    if (event.key === 'ArrowRight') next = (current + 1) % buttons.length
+    else if (event.key === 'ArrowLeft') {
+      if (current <= 0) return false
+      next = current - 1
+    } else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = buttons.length - 1
+    else return false
+  } else {
+    if (event.key === 'ArrowDown') next = (current + 1) % buttons.length
+    else if (event.key === 'ArrowUp') next = current < 0 ? buttons.length - 1 : (current - 1 + buttons.length) % buttons.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = buttons.length - 1
+    else return false
+  }
   event.preventDefault()
   event.stopPropagation()
   buttons[next]?.focus({ preventScroll: true })
@@ -93,7 +109,7 @@ function navigateMenu(event: ReactKeyboardEvent, panel: HTMLElement | null): boo
  * 二级菜单：item 带 children 时，hover/点击该入口在右侧展开子面板
  * （右侧空间不足则翻到左侧）；子面板里的项都是叶子，不再嵌套。
  */
-export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNavigate, ariaLabel, className, anchor = null, inline = false, keepFocus = false }: ContextMenuProps): JSX.Element {
+export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNavigate, ariaLabel, className, anchor = null, closeOnAnchorPointerDown = false, inline = false, keepFocus = false }: ContextMenuProps): JSX.Element {
   const motion = useMotionDismiss(dismiss, `${x}:${y}`)
   const onClose = useCallback(() => {
     onDismiss?.()
@@ -101,7 +117,7 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
   }, [onDismiss, motion.close])
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
-  triggerRef.current = anchor instanceof HTMLElement ? anchor : null
+  triggerRef.current = !closeOnAnchorPointerDown && anchor instanceof HTMLElement ? anchor : null
   const overlay = useOverlay({ open: motion.show, present: motion.present, panelRef: ref, triggerRef, onClose, initialFocus: !keepFocus })
   const [pos, setPos] = useState({ left: x, top: y })
   /** 当前展开的子菜单：父项 id + 锚点矩形（决定子面板摆放边） */
@@ -186,11 +202,16 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
     setSubmenu({ id: item.id, anchor: element.getBoundingClientRect(), element, focusFirst })
   }
 
-  const activeChildren = submenu
-    ? (items.find((item) => item.id === submenu.id)?.children ?? null)
-    : null
+  const activeSubmenuItem = submenu ? (items.find((item) => item.id === submenu.id) ?? null) : null
+  const activeChildren = activeSubmenuItem?.children ?? null
   const submenuMotion = useMotionPresence(Boolean(submenu && activeChildren))
-  const lastSubmenu = useMotionValue(submenu && activeChildren ? { anchor: submenu.anchor, element: submenu.element, items: activeChildren, focusFirst: submenu.focusFirst } : null)
+  const lastSubmenu = useMotionValue(submenu && activeChildren && activeSubmenuItem ? {
+    anchor: submenu.anchor,
+    element: submenu.element,
+    items: activeChildren,
+    focusFirst: submenu.focusFirst,
+    layout: activeSubmenuItem.submenuLayout ?? 'list'
+  } : null)
 
   const dismissForTab = (): void => {
     onClose()
@@ -287,7 +308,7 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
         // portal 到 body：父菜单的 backdrop-filter 会让它成为 fixed 后代的包含块，
         // 子菜单不挪出去就会按「父菜单盒子 + 视口坐标」双重偏移，飞到屏幕远处
         createPortal(
-          <SubmenuPanel anchor={lastSubmenu.anchor} element={lastSubmenu.element} items={lastSubmenu.items} onClose={onClose}
+          <SubmenuPanel anchor={lastSubmenu.anchor} element={lastSubmenu.element} items={lastSubmenu.items} layout={lastSubmenu.layout} onClose={onClose}
             onDismiss={() => setSubmenu(null)} onTab={dismissForTab} onNavigate={onNavigate} focusFirst={lastSubmenu.focusFirst} keepFocus={keepFocus} className={className} label={ariaLabel ?? items.find(item => item.id === lastSubmenu.element.dataset.menuItemId)?.label} motionState={motion.show ? submenuMotion.state : 'closing'} />,
           document.body
         )
@@ -304,6 +325,7 @@ function SubmenuPanel({
   anchor,
   element,
   items,
+  layout = 'list',
   onClose,
   onDismiss,
   onTab,
@@ -317,6 +339,7 @@ function SubmenuPanel({
   anchor: DOMRect
   element: HTMLElement
   items: ContextMenuItem[]
+  layout?: 'list' | 'swatches'
   onClose: () => void
   onDismiss: () => void
   onTab: () => void
@@ -355,7 +378,10 @@ function SubmenuPanel({
       const preferRight = parentRect.right + 2
       const fitsRight = preferRight + rect.width <= window.innerWidth - 4
       const x = fitsRight ? preferRight : parentRect.left - rect.width - 2
-      setPos(clampToViewport(rect, x, currentAnchor.top - verticalOffset))
+      const y = layout === 'swatches'
+        ? currentAnchor.top + (currentAnchor.height - rect.height) / 2
+        : currentAnchor.top - verticalOffset
+      setPos(clampToViewport(rect, x, y))
     }
     reposition()
     // 父菜单的 translate 过渡不会触发 ResizeObserver；等它真正落位后再量一次，
@@ -378,11 +404,11 @@ function SubmenuPanel({
       cancelAnimationFrame(frame)
       window.clearTimeout(settleTimer)
     }
-  }, [anchor, element, items, motionState])
+  }, [anchor, element, items, layout, motionState])
 
   useLayoutEffect(() => {
     if (!focusFirst || !pos || motionState === 'closing' || ref.current?.contains(document.activeElement)) return
-    ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true })
+    ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)')?.focus({ preventScroll: true })
   }, [focusFirst, pos, motionState, items])
 
   return (
@@ -393,7 +419,7 @@ function SubmenuPanel({
       data-motion-axis="x"
       inert={motionState === 'closing' || undefined}
       aria-hidden={motionState === 'closing' || undefined}
-      className={['context-menu', 'context-menu--submenu', className].filter(Boolean).join(' ')}
+      className={['context-menu', 'context-menu--submenu', layout === 'swatches' ? 'context-menu--swatches' : undefined, className].filter(Boolean).join(' ')}
       role="menu"
       aria-label={label}
       style={{ ...(pos ?? { left: anchor.right + 2, top: anchor.top - 4, visibility: 'hidden' }), zIndex: overlay.zIndex }}
@@ -403,7 +429,7 @@ function SubmenuPanel({
         if (keepFocus) event.preventDefault()
       }}
       onKeyDown={(event) => {
-        if (motionState === 'closing' || event.defaultPrevented || event.nativeEvent.isComposing || navigateMenu(event, ref.current)) return
+        if (motionState === 'closing' || event.defaultPrevented || event.nativeEvent.isComposing || navigateMenu(event, ref.current, layout)) return
         if (event.key === 'ArrowLeft') {
           event.preventDefault()
           event.stopPropagation()
@@ -417,7 +443,26 @@ function SubmenuPanel({
         } else if (event.key === 'Tab') onTab()
       }}
     >
-      {items.map((item, index) => <Fragment key={item.id}>
+      {layout === 'swatches' ? items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role={item.swatch ? 'menuitemradio' : 'menuitem'}
+          aria-checked={item.swatch ? Boolean(item.checked) : undefined}
+          aria-label={item.label}
+          title={item.title ?? item.label}
+          disabled={item.disabled}
+          data-swatch-clear={!item.swatch ? 'true' : undefined}
+          className={`context-menu__swatch-btn${item.swatch ? ' context-menu__swatch-btn--dot' : ' context-menu__swatch-btn--clear'}${item.checked ? ' is-checked' : ''}`}
+          style={item.swatch ? { background: item.swatch } : undefined}
+          onClick={() => {
+            onClose()
+            item.onSelect()
+          }}
+        >
+          {!item.swatch ? item.icon : null}
+        </button>
+      )) : items.map((item, index) => <Fragment key={item.id}>
         {index > 0 && item.separatorBefore ? <div className="context-menu__separator" role="separator" /> : null}
         <button
           key={item.id}

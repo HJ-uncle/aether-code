@@ -185,6 +185,9 @@
   --link-fg: color-mix(in srgb, var(--accent) 75%, var(--fg-strong));
   --link-hover-bg: color-mix(in srgb, var(--accent) 12%, transparent);
   --link-active-bg: color-mix(in srgb, var(--accent) 20%, transparent);
+  --selection-bg: color-mix(in srgb, var(--accent) 30%, transparent);
+  --selection-overlay-bg: color-mix(in srgb, var(--accent) 32%, #000000);
+  --selection-overlay-blend: screen;
   --menu-hover-bg: var(--bg-hover);
   --menu-selected-bg: var(--bg-active);
   /* 选中态（列表/文件树里"被选中待操作"的行）。
@@ -234,6 +237,7 @@
   --task-label-green: #66d580;
   --task-label-blue: #64a9ff;
   --task-label-purple: #c596f0;
+  --activity-bars: #bf5af2;
   --file-icon-word: #64a8ff;
   --file-icon-excel: #60b880;
   --file-icon-powerpoint: #e89673;
@@ -419,6 +423,9 @@
   --link-fg: color-mix(in srgb, var(--accent) 82%, var(--fg-strong));
   --link-hover-bg: color-mix(in srgb, var(--accent) 7%, transparent);
   --link-active-bg: color-mix(in srgb, var(--accent) 13%, transparent);
+  --selection-bg: color-mix(in srgb, var(--accent) 30%, transparent);
+  --selection-overlay-bg: color-mix(in srgb, var(--accent) 26%, #ffffff);
+  --selection-overlay-blend: multiply;
   --menu-hover-bg: var(--bg-hover);
   --menu-selected-bg: var(--bg-active);
   --bg-selected: rgba(0, 0, 0, 0.12);
@@ -451,6 +458,7 @@
   --task-label-green: #287b43;
   --task-label-blue: #256bc2;
   --task-label-purple: #8051aa;
+  --activity-bars: #8944ab;
   --file-icon-word: #1c63bb;
   --file-icon-excel: #247847;
   --file-icon-powerpoint: #b85632;

@@ -1,10 +1,20 @@
 /* Keep the reference on the text baseline; the thumbnail is a visual cue,
  * not a second drag target or an independently selectable image. */
+[contenteditable='true'] .mention-chip {
+  border-radius: 6px;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
 [contenteditable='true'] .mention-chip[draggable='true'] { cursor: grab; }
 [contenteditable='true'] .mention-chip[draggable='true']:active { cursor: grabbing; }
-[contenteditable='true'] :is(.mention-chip--document, .mention-chip--skill, .mention-chip--mcp, .mention-chip--kb) {
-  gap: 4px;
-  max-width: min(280px, calc(100% - 4px));
+[contenteditable='true']:not(.has-custom-selection) .mention-chip.is-selected {
+  background: var(--selection-bg);
+  border-radius: 6px;
+}
+[contenteditable='true'].has-custom-selection::selection,
+[contenteditable='true'].has-custom-selection *::selection,
+[contenteditable='true'] .mention-chip.is-selected::selection,
+[contenteditable='true'] .mention-chip.is-selected *::selection {
+  background: transparent;
 }
 [contenteditable='true'] .mention-chip.is-pointer-drag,
 [contenteditable='true'] .mention-chip.is-pointer-drag * {
@@ -34,4 +44,14 @@
   opacity: 0.45;
   pointer-events: none;
   user-select: none;
+}
+/* Transient zero-width caret anchor for soft-wrapped chips so ArrowLeft/ArrowRight
+ * can park the real blinking caret on the chip's left edge without shifting layout. */
+.mention-caret-pin {
+  white-space: nowrap;
+}
+.mention-caret-pin__slot {
+  display: inline-block;
+  width: 0;
+  vertical-align: middle;
 }

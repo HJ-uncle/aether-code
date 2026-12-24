@@ -100,7 +100,7 @@ textarea:where(:not(.inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm
 /* 文本选区：强调色低饱和底 —— 全局着色范围的最后一块拼图，
    让"选中"这件事在整个 IDE 里有一致的颜色语言 */
 ::selection {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--selection-bg);
 }
 
 pre {
@@ -325,7 +325,8 @@ body .monaco-scrollable-element > .scrollbar.horizontal.active > .slider {
 .horizontal-scrollbar {
   position: fixed;
   z-index: var(--z-scrollbar);
-  height: 8px;
+  height: 12px;
+  pointer-events: none;
   cursor: default;
   touch-action: none;
   user-select: none;
@@ -337,6 +338,7 @@ body .monaco-scrollable-element > .scrollbar.horizontal.active > .slider {
   inset: 0 auto 0 0;
   height: 100%;
   min-width: 24px;
+  pointer-events: auto;
 }
 .horizontal-scrollbar__thumb::after {
   content: '';

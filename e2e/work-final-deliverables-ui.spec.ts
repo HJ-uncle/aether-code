@@ -1620,17 +1620,17 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(edge).toHaveCount(1)
       await expect(inspector).toBeHidden(); await expect(surface).toBeFocused()
 
-      // 拉近放大画布后仍保持缩略图，不自动拉取原图
+      // 拉近放大画布到 lod === 2 后按需平滑升级到原图；移出视口或缩小后释放回缩略图
       await zoomTo(main, 385)
-      await imageSize(main, 'thumbnail', 512, 288)
-      expect(reads.slice(readsBefore)).toEqual([])
+      await imageSize(main, 'original', 640, 360)
+      expect(reads.slice(readsBefore)).toEqual([output.assetId])
       const r = (await main.boundingBox())!, viewport = (await surface.boundingBox())!
       await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2)
       await page.mouse.wheel(r.x + r.width - viewport.x + 50, 0)
       await expect(main).toHaveAttribute('tabindex', '-1')
       await expect(main.locator('button')).toHaveCount(0)
       await imageSize(main, 'thumbnail', 512, 288)
-      expect(reads.slice(readsBefore)).toEqual([])
+      expect(reads.slice(readsBefore)).toEqual([output.assetId])
 
       // 只有点击「查看原图」才读取这一张的原件，且另存字节与原件 SHA-256 一致
       await fit.click(); await zoomTo(main, 230)
@@ -1641,7 +1641,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
         const image = img as HTMLImageElement
         return [image.naturalWidth, image.naturalHeight]
       })).toEqual([640, 360])
-      expect(reads.slice(readsBefore)).toEqual([output.assetId])
+      expect(reads.slice(readsBefore)).toEqual([output.assetId, output.assetId])
       const saved = join(downloadDirectory, output.name)
       await dialog.getByRole('button', { name: '另存为', exact: true }).click()
       await expect.poll(() => existsSync(saved) ? hash(readFileSync(saved)) : null).toBe(output.sha256)
@@ -1655,7 +1655,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await main.getByRole('button', { name: '查看原图', exact: true }).click()
       await expect(dialog.locator('.image-editor__surface > img')).toBeVisible()
       await expect.poll(() => dialog.locator('.image-editor__surface > img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(640)
-      expect(reads.slice(readsBefore)).toEqual([output.assetId, output.assetId])
+      expect(reads.slice(readsBefore)).toEqual([output.assetId, output.assetId, output.assetId])
       await page.keyboard.press('Escape'); await expect(dialog).toHaveCount(0)
       temporarilyUnavailableThumbnails.delete(output.assetId)
       await page.reload(); await showCanvas(page)
@@ -1671,7 +1671,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(brokenRetry).toBeEnabled()
       await brokenRetry.click()
       await expect.poll(() => thumbnailReads.filter(id => id === invalid.assetId).length).toBeGreaterThan(thumbRetriesBefore)
-      expect(reads.slice(readsBefore)).toEqual([output.assetId, output.assetId])
+      expect(reads.slice(readsBefore)).toEqual([output.assetId, output.assetId, output.assetId])
       await page.keyboard.press('Escape')
       await fit.click()
 

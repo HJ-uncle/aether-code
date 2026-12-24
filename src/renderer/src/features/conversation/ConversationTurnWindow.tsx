@@ -376,6 +376,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
     renderItem ? renderItem(item, index) : (item as unknown as ConversationWindowItem).node
   return <div ref={rootRef} className={`conversation-turn-window${virtual ? ' is-virtual' : ''}`}
     data-virtualized={virtual || undefined} data-window-start={start} data-window-end={end}
+    data-window-count={items.length}
     style={virtual ? { height: total } : undefined}>
     {virtual
       ? visible.map(row => {

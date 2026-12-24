@@ -86,6 +86,7 @@
 }
 
 .ui-spinner--bars {
+  color: var(--activity-bars);
   gap: 2px;
 }
 
@@ -1204,7 +1205,7 @@
 .terminal-view__list {
   flex: 1;
   min-height: 0;
-  padding: 0 4px 4px;
+  padding: 0 12px 4px 4px;
   overflow-y: auto;
 }
 
@@ -1320,38 +1321,38 @@
   position: relative;
   flex: 0 0 auto;
   background: transparent;
-  transition: background 120ms;
 }
 
-/* 拖拽接缝保留常驻 1px 细线，提示可拖拽。 */
+/* 拖拽接缝保留常驻 1px 细线，提示可拖拽；热区扩展到 12px，视觉高亮仍保持居中细线。 */
 .resizer--vertical::before,
 .resizer--horizontal::before {
   content: '';
   position: absolute;
   pointer-events: none;
   background: var(--border);
+  transition: background 120ms;
 }
 /* 竖向接缝上下端内缩一个圆角半径，不超出相邻内容区弧度；横向保持居中。 */
-.resizer--vertical::before { inset: var(--radius-panel) 1px var(--radius-panel) 2px; }
-.resizer--horizontal::before { inset: 2px 0 1px 0; }
+.resizer--vertical::before { inset: var(--radius-panel) 5px var(--radius-panel) 6px; }
+.resizer--horizontal::before { inset: 6px 0 5px 0; }
 
-.resizer:hover,
-.resizer:active {
+.resizer:hover::before,
+.resizer:active::before {
   background: var(--accent);
 }
 
 .resizer--vertical {
-  width: 4px;
-  margin-left: -2px;
-  margin-right: -2px;
+  width: 12px;
+  margin-left: -6px;
+  margin-right: -6px;
   cursor: col-resize;
   z-index: var(--z-sticky);
 }
 
 .resizer--horizontal {
-  height: 4px;
-  margin-top: -2px;
-  margin-bottom: -2px;
+  height: 12px;
+  margin-top: -6px;
+  margin-bottom: -6px;
   cursor: row-resize;
   z-index: var(--z-sticky);
 }
@@ -4218,8 +4219,8 @@
   display: inline-flex;
   align-items: baseline;
   gap: 3px;
-  padding: 0;
-  margin: 0 2px;
+  padding: 0 2px;
+  margin: 0;
   font-size: inherit;
   line-height: inherit;
   max-width: calc(100% - 2px);
@@ -4282,7 +4283,7 @@
 }
 .mention-chip::selection,
 .mention-chip *::selection {
-  background: var(--link-active-bg);
+  background: var(--selection-bg);
   color: inherit;
 }
 
@@ -4662,10 +4663,29 @@
   color: var(--fg-strong);
 }
 
-/* 图片附件 chip：只显示缩略图，整图点击放大 */
+/* 图片附件 chip：有图时无边框无内边距；占位/失败态保留柔和圆角底板且不改变尺寸 */
 .attach-chip--image {
-  padding: 3px;
+  padding: 0;
   gap: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.attach-chip--image:hover {
+  background: transparent;
+}
+
+.attach-chip--image:has(> .attach-chip__image-btn > svg) {
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.attach-chip--image-error {
+  padding: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-control);
 }
 
 .attach-chip__image-btn {
@@ -4674,16 +4694,17 @@
   justify-content: center;
   padding: 0;
   border: none;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: transparent;
   cursor: zoom-in;
   overflow: hidden;
 }
 
 .attach-chip--image .attach-chip__thumb {
+  display: block;
   width: 32px;
   height: 32px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 .attach-chip__retry {
@@ -7797,8 +7818,14 @@ select.field__input {
   justify-content: center;
   overflow: auto;
   padding: 12px;
-  /* 棋盘格底：透明 PNG 与深色背景容易糊在一起 */
   background-color: var(--bg-app);
+}
+
+/* 可交互（图片）时不再滚动容错：缩放靠 transform，拖拽可以把图移出视野再拖回来，
+   留 overflow: auto 只会在拖动图片贴边时冒出一条无意义的滚动条。
+   棋盘格底仅用于透明图片，避免非图片预览（十六进制/音视频）底纹干扰。 */
+.preview__body--interactive {
+  overflow: hidden;
   background-image:
     linear-gradient(45deg, var(--bg-surface) 25%, transparent 25%),
     linear-gradient(-45deg, var(--bg-surface) 25%, transparent 25%),
@@ -7810,12 +7837,6 @@ select.field__input {
     0 8px,
     8px -8px,
     -8px 0;
-}
-
-/* 可交互（图片）时不再滚动容错：缩放靠 transform，拖拽可以把图移出视野再拖回来，
-   留 overflow: auto 只会在拖动图片贴边时冒出一条无意义的滚动条 */
-.preview__body--interactive {
-  overflow: hidden;
 }
 
 .preview__body--video {
@@ -7937,13 +7958,40 @@ select.field__input {
   user-select: none;
 }
 
-.preview__path {
-  max-width: 50%;
+.preview__status > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.preview__status > .preview__path {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  max-width: 60%;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-faint);
   font-family: var(--font-mono);
+}
+
+.preview__status > .preview__zoom + .preview__path {
+  margin-left: 0;
+}
+
+.preview__path-dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview__path-name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── 会话历史（活动栏第一个标签） ─────────────────────────────── */
@@ -8004,7 +8052,7 @@ select.field__input {
 .history-view__list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 12px 0 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -8147,43 +8195,6 @@ select.field__input {
 .history-view__pin {
   flex: none;
   color: var(--warn);
-}
-
-/* 颜色选择保留在共享 Dialog 中，文字和选中标记都可用键盘访问。 */
-.history-tag-options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.history-tag-options > button {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 34px;
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--fg);
-  text-align: left;
-}
-.history-tag-options > button:is(:hover, [aria-pressed='true']) {
-  color: var(--fg-strong);
-  background: var(--bg-hover);
-}
-.history-tag-options > button > i {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: var(--radius-round);
-}
-.history-tag-options > button > svg {
-  margin-left: auto;
-}
-.history-tag-options > .history-tag-options__clear {
-  grid-column: 1 / -1;
-  color: var(--fg-muted);
 }
 
 /* 重命名弹窗里的输入框 */
@@ -8883,7 +8894,7 @@ select.field__input {
   flex-direction: column;
   gap: 1px;
   margin: 0;
-  padding: 0;
+  padding: 0 12px 0 0;
   list-style: none;
   max-height: 180px;
   overflow-y: auto;
@@ -9227,14 +9238,14 @@ select.field__input {
   color: var(--fg-muted);
   background: var(--bg-inset);
   border-radius: var(--radius-sm);
-  padding: 8px;
+  padding: 8px 36px 8px 8px;
   max-height: 160px;
   overflow-y: auto;
 }
 .git-commitdlg__body-copy {
   position: absolute;
   top: 4px;
-  right: 4px;
+  right: 12px;
 }
 .git-commitdlg__filecount {
   color: var(--fg-muted);
@@ -9243,6 +9254,7 @@ select.field__input {
 .git-commitdlg__files-list {
   max-height: 240px;
   overflow-y: auto;
+  padding-right: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
@@ -9351,19 +9363,6 @@ select.field__input {
   flex-shrink: 0;
   white-space: nowrap;
 }
-.git-branchbar__menu-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-muted);
-  cursor: pointer;
-}
 .git-branchbar__feedback {
   color: var(--fg-faint);
   font-size: 11px;
@@ -9373,10 +9372,6 @@ select.field__input {
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 0 1 auto;
-}
-.git-branchbar__menu-btn:hover {
-  background: var(--bg-hover);
-  color: var(--fg-strong);
 }
 .git-branchbar__panel {
   display: flex;
@@ -9504,6 +9499,21 @@ select.field__input {
 .git-branchbar__worktree-remove:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--fg);
+}
+.git-branchbar__worktree-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.git-branchbar__worktree-remove--danger {
+  background: var(--danger);
+  color: var(--danger-contrast);
+  font-weight: 600;
+}
+.git-branchbar__worktree-remove--danger:hover:not(:disabled) {
+  background: var(--danger-hover);
+  color: var(--danger-contrast);
 }
 .git-branchbar__option-detail {
   color: var(--fg-faint);
@@ -9721,15 +9731,15 @@ select.field__input {
 }
 
 .resizer--vertical {
-  width: 4px;
-  margin-left: -2px;
-  margin-right: -2px;
+  width: 12px;
+  margin-left: -6px;
+  margin-right: -6px;
 }
 
 .resizer--horizontal {
-  height: 4px;
-  margin-top: -2px;
-  margin-bottom: -2px;
+  height: 12px;
+  margin-top: -6px;
+  margin-bottom: -6px;
 }
 
 .activity-bar {
@@ -11410,6 +11420,60 @@ select.field__input {
 .context-menu--submenu,
 .menu-bar__submenu {
   min-width: var(--menu-surface-min-width);
+}
+
+.context-menu--swatches {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+}
+
+.context-menu__swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-round);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.context-menu__swatch-btn--clear {
+  background: transparent;
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+}
+
+.context-menu__swatch-btn--clear:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+  border-color: var(--fg-muted);
+}
+
+.context-menu__swatch-btn--clear:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.context-menu__swatch-btn--dot:hover:not(:disabled) {
+  transform: scale(1.1);
+}
+
+.context-menu__swatch-btn--dot.is-checked {
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 3.5px var(--fg-strong);
+}
+
+.context-menu__swatch-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Every menu item uses the same visible focus treatment. The focus ring stays

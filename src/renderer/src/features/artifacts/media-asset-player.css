@@ -1,0 +1,118 @@
+.media-asset-player {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  min-width: 0;
+}
+
+.media-asset-player--compact {
+  padding: var(--space-2);
+  gap: 6px;
+}
+
+.media-asset-player__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.media-asset-player__title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.media-asset-player__title strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-asset-player__title span {
+  font-size: 11px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-asset-player__stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.media-asset-player:is(.media-asset-player--video, .media-asset-player--shared-audio) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.media-asset-player__stage--shared-audio {
+  background: transparent;
+  overflow: visible;
+}
+
+.media-asset-player__stage--video {
+  position: relative;
+  min-height: 112px;
+  max-height: 360px;
+  border-radius: var(--radius);
+  box-shadow: var(--canvas-media-shadow);
+}
+
+.media-asset-player--compact .media-asset-player__stage--video {
+  max-height: 180px;
+}
+
+.media-asset-player__stage--video > .video-player {
+  position: absolute;
+  inset: 0;
+}
+
+.media-asset-player__stage--video .media-asset-player__status {
+  padding-block: 0;
+}
+
+.media-asset-player__stage audio {
+  width: 100%;
+  margin: 6px 8px;
+}
+
+.media-asset-player__stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+}
+
+.media-asset-player__status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-3);
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.work-artifacts-workspace__media-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  overflow: auto;
+}

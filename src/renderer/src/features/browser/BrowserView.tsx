@@ -688,17 +688,19 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
               onSelect: () => browserAction(() => openLocalBrowserDirectory())
             },
             {
-              id: 'settings',
-              label: '浏览器设置',
-              icon: 'settings',
-              onSelect: () => openAppSettings('browser')
-            },
-            {
               id: 'devtools',
               label: '开发者工具',
               icon: 'terminal',
+              separatorBefore: true,
               disabled: !tab || localPreview || pluginPreview,
               onSelect: () => run('devtools')
+            },
+            {
+              id: 'settings',
+              label: '浏览器设置',
+              icon: 'settings',
+              separatorBefore: true,
+              onSelect: () => openAppSettings('browser')
             }
           ]}
         />

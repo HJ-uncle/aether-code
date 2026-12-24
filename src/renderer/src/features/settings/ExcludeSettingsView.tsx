@@ -110,7 +110,9 @@ export function ExcludeSettingsView({
     persist(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)))
   }
 
+  const [confirmingId, setConfirmingId] = useState<number | null>(null)
   const removeRow = (id: number): void => {
+    setConfirmingId(null)
     persist(rows.filter((row) => row.id !== id))
   }
 
@@ -157,15 +159,35 @@ export function ExcludeSettingsView({
                   onChange={(checked) => updateRow(row.id, { exclude: checked })}
                   label={row.exclude ? '已排除' : '不排除'}
                 />
-                <button
-                  type="button"
-                  className="exclude-row__remove"
-                  aria-label="删除该规则"
-                  title="删除该规则"
-                  onClick={() => removeRow(row.id)}
-                >
-                  ×
-                </button>
+                {confirmingId === row.id ? (
+                  <span className="exclude-row__confirm" role="group" aria-label="确认删除该规则">
+                    <button
+                      type="button"
+                      className="exclude-row__confirm-btn"
+                      onClick={() => setConfirmingId(null)}
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      className="exclude-row__confirm-btn exclude-row__confirm-btn--danger"
+                      aria-label="确认删除该规则"
+                      onClick={() => removeRow(row.id)}
+                    >
+                      删除
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="exclude-row__remove"
+                    aria-label="删除该规则"
+                    title="删除该规则"
+                    onClick={() => setConfirmingId(row.id)}
+                  >
+                    ×
+                  </button>
+                )}
               </div>
             </div>
           ))}

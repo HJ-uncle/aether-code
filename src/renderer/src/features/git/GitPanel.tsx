@@ -163,7 +163,7 @@ function TaskGitPanel({
             </div>
           ) : null}
           <PreviewSplit className="work-git-panel__layout" storageKey="aether:work-git-list"
-            label="Git 列表" defaultRatio={32} enabled={Boolean(comparison)}
+            label="Git 列表" defaultRatio={32} listPosition="end" enabled={Boolean(comparison)}
             list={<div className="work-git-panel__manager"><GitChangesPanel key={repositoryPath} /></div>}>
             {comparison ? (
               <Suspense fallback={<div className="work-git-panel work-git-panel--empty"><Spinner size={18} /></div>}>

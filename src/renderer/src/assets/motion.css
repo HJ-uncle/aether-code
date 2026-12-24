@@ -113,6 +113,33 @@
 :root :is(.panel__view, .work-subagents__composer)[hidden] {
   opacity: 0; translate: 0 -4px;
 }
+/* Slide the split as a unit. Only the conversation absorbs the negative space;
+ * the workspace keeps its final width and divider drags never animate the ratio. */
+@container work (width > 990px) {
+  :root .work-task-body[data-workspace='true'] {
+    overflow: clip;
+  }
+  :root .work-task-body[data-workspace] > .work-task-primary {
+    flex: 0 0 100%;
+  }
+  :root .work-task-body[data-workspace-open='true'] > .work-task-primary {
+    flex-shrink: 1;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root .work-task-body[data-workspace='true'] > .work-task-primary {
+      transition: flex-shrink var(--motion-exit) var(--motion-ease);
+    }
+    :root .work-task-body[data-workspace-open='true'] > .work-task-primary {
+      transition-duration: var(--duration-slow);
+    }
+  }
+  :root .work-task-body > .work-workspace[data-motion-state] {
+    flex: 0 0 calc(100% - var(--work-conversation-ratio));
+    opacity: 1;
+    translate: none;
+    transition: none;
+  }
+}
 :root .workbench__sidebar[data-motion-state] { --motion-offset-x: calc(-1 * var(--motion-distance)); }
 :root .workbench__chat--left[data-motion-state] { --motion-offset-x: calc(-1 * var(--motion-distance)); }
 :root .panel__view[hidden] { display: none; }

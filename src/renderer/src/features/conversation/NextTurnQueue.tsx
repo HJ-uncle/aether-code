@@ -19,9 +19,9 @@ import type { useRootFollowup } from './shared/RootFollowup'
 import './next-turn-queue.css'
 
 export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: NextTurnQueue; scopeKey: string; rootFollowup: ReturnType<typeof useRootFollowup> & { active: boolean } & Parameters<typeof queuedRootFollowupLimitation>[1] }): JSX.Element | null {
-  const [expanded, setExpanded] = useState(false), [editing, setEditing] = useState<string | null>(null), [text, setText] = useState(''), [mentions, setMentions] = useState<Mention[]>([])
+  const [expanded, setExpanded] = useState(false), [editing, setEditing] = useState<string | null>(null), [confirmingRemove, setConfirmingRemove] = useState<string | null>(null), [text, setText] = useState(''), [mentions, setMentions] = useState<Mention[]>([])
   const [error, setError] = useState<ReturnType<typeof presentClientIssue> | null>(null)
-  const editor = useRef<MentionInputHandle>(null), errorRef = useRef<HTMLDivElement>(null), editTrigger = useRef<HTMLButtonElement | null>(null)
+  const editor = useRef<MentionInputHandle>(null), errorRef = useRef<HTMLDivElement>(null), editTrigger = useRef<HTMLButtonElement | null>(null), confirmRemoveRef = useRef<HTMLButtonElement | null>(null)
   const queueErrorNotice = useDismissedValue(queue.error || null, scopeKey)
   const mutationIssue = (cause: unknown, message?: string) => {
     const issue = presentClientIssue(cause, { operation: 'session-queue', intent: 'mutation', hasContent: Boolean(queue.state?.entries.length) })
@@ -51,7 +51,7 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     confirmationScope.current = scope
     return () => { scope.current = false }
   }, [scopeKey, source])
-  useEffect(() => { setEditing(null); setError(null); setExpanded(false); autoExpandedEntryId.current = null }, [scopeKey])
+  useEffect(() => { setEditing(null); setConfirmingRemove(null); setError(null); setExpanded(false); autoExpandedEntryId.current = null }, [scopeKey])
   useEffect(() => {
     const reconcile = queue.reconcileState
     if (reconcile?.status === 'exhausted' && autoExpandedEntryId.current !== reconcile.entryId) {
@@ -62,6 +62,11 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     }
   }, [queue.reconcileState])
   useEffect(() => { if (current && current.phase === 'pending') editor.current?.focus() }, [editing])
+  useEffect(() => {
+    if (!confirmingRemove) return
+    const frameId = requestAnimationFrame(() => confirmRemoveRef.current?.focus({ preventScroll: true }))
+    return () => cancelAnimationFrame(frameId)
+  }, [confirmingRemove])
   const run = async (operation: () => Promise<unknown>) => { try { setError(null); await operation() } catch (cause) {
     setError(mutationIssue(cause)); requestAnimationFrame(() => errorRef.current?.focus())
   } }
@@ -199,14 +204,21 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
               <p className="work-next-turn__text" title={preview}>{preview || '附件任务'}</p>
               <span className="work-next-turn__meta">{directMediaLabel ? `${directMediaLabel} · ` : ''}{entry.phase === 'pending' ? paused ? '已保存，恢复待发后继续' : '已保存，上一轮成功后发送' : '接纳结果待核对'}{entry.envelope.attachments.length ? ` · ${entry.envelope.attachments.length} 个附件` : ''}{base ? ` · 底图：${base.name}` : ''}</span>
             </div>
-            {canEdit ? <div className="work-next-turn__actions">
+            {canEdit ? confirmingRemove === entry.id ? <div className="work-next-turn__actions work-next-turn__actions--confirm" role="group" aria-label="确认取消这条待发消息"
+              onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); setConfirmingRemove(null) } }}>
+              <button type="button" className="btn btn--sm" disabled={queue.saving || rootFollowup.busy} onClick={() => setConfirmingRemove(null)}>保留</button>
+              <button ref={confirmRemoveRef} type="button" className="btn btn--danger btn--sm" aria-label="确认取消这条待发消息" disabled={queue.saving || rootFollowup.busy}
+                onClick={() => { setConfirmingRemove(null); void run(() => queue.mutate({ kind: 'remove', id: entry.id, entryRevision: entry.revision, at: Date.now() })) }}>
+                确认取消
+              </button>
+            </div> : <div className="work-next-turn__actions">
               <IconButton icon="chevron-up" label="上移待发消息" disabled={queue.saving || rootFollowup.busy || index === 0} onClick={() => void run(() => queue.mutate({ kind: 'move', id: entry.id, beforeId: pending[index - 1].id }))} />
               <IconButton icon="chevron-down" label="下移待发消息" disabled={queue.saving || rootFollowup.busy || index === pending.length - 1} onClick={() => void run(() => queue.mutate({ kind: 'move', id: entry.id, beforeId: pending[index + 2]?.id ?? null }))} />
               <IconButton icon="send" label="立即补充这条消息" title={rootFollowup.busy ? '正在补充当前任务…' : followupDisabledReason || '立即补充到当前任务，确认接纳后移出待发队列'}
                 disabled={queue.saving || rootFollowup.busy || Boolean(followupDisabledReason)}
                 onClick={() => { if (entry.phase === 'pending') followup(entry) }} />
-              <IconButton icon="pencil" label="编辑待发正文" disabled={queue.saving || rootFollowup.busy} onClick={event => { editTrigger.current = event.currentTarget; if (active) closeEditor(); else { setText(entry.envelope.draft.text); setMentions(entry.envelope.draft.mentions); setEditing(entry.id) } }} />
-              <IconButton icon="trash" label="取消这条待发消息" disabled={queue.saving || rootFollowup.busy} onClick={() => void run(() => queue.mutate({ kind: 'remove', id: entry.id, entryRevision: entry.revision, at: Date.now() }))} />
+              <IconButton icon="pencil" label="编辑待发正文" disabled={queue.saving || rootFollowup.busy} onClick={event => { setConfirmingRemove(null); editTrigger.current = event.currentTarget; if (active) closeEditor(); else { setText(entry.envelope.draft.text); setMentions(entry.envelope.draft.mentions); setEditing(entry.id) } }} />
+              <IconButton icon="trash" label="取消这条待发消息" disabled={queue.saving || rootFollowup.busy} onClick={() => { if (active) closeEditor(); setConfirmingRemove(entry.id) }} />
             </div> : entry.phase === 'admission-unknown' ? <div className="work-next-turn__actions">
               <IconButton icon="trash" label="放弃这条待核对消息" disabled={queue.saving || rootFollowup.busy} onClick={() => void discardUnknown(entry)} />
             </div> : null}</div>

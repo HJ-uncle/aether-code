@@ -19,16 +19,15 @@ import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { AudioPlayer } from '@renderer/ui/AudioPlayer'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { VideoPlayer } from '@renderer/ui/VideoPlayer'
-import { useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail } from '../artifacts/useFinalResultAsset'
+import { MAX_INLINE_ORIGINAL_BYTES, useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail, useProgressiveOriginalUrl } from '../artifacts/useFinalResultAsset'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { Dialog } from '@renderer/ui/Dialog'
 import { FinalResult as FinalResultPreview } from '../artifacts/FinalResult'
 import { canvasImageLinks, canvasLinksAfterMove, centerCamera, fitCamera, isRemovableImageFrame, isRemovableMediaFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasMediaFrame, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
 import { canvasEdgePath } from './canvas-edge'
-import { canvasCardViews, canvasVisibleLinks, type CardView } from './canvas-viewport'
+import { canvasCardViews, canvasVisibleLinks, type CanvasLod, type CardView } from './canvas-viewport'
 import { CanvasNodeIndex, CanvasSpatialIndex, windowCanvasNodes } from './canvas-spatial-index'
 import { CanvasOverview, shouldUseCanvasOverview } from './canvas-overview'
-import { CanvasMediaWorkflow } from './CanvasMediaWorkflow'
 import { currentMaterialTarget, NO_PROJECT, requestCanvasMaterial, requestOpenMaterialLibrary, sameMaterialTarget, type MaterialTarget } from '../materials/material-ui-scope'
 import { canvasShortcutTitles, isMacPlatform } from './canvas-shortcuts'
 import { CanvasShortcutsPopover, type CanvasShortcutsCloseReason } from './CanvasShortcutsPopover'
@@ -214,8 +213,8 @@ function imageSourceDescription(node: CanvasImage): string | undefined {
 
 type ImageDecoded = (node: CanvasImage, size: Size) => void
 
-const NodeImage = memo(function NodeImage({ node, visible, fetchMissing, onDecode, onOpen }: {
-  node: CanvasImage; visible: boolean; fetchMissing: boolean; onDecode: ImageDecoded; onOpen: () => void
+const NodeImage = memo(function NodeImage({ node, visible, lod, moving, fetchMissing, onDecode, onOpen }: {
+  node: CanvasImage; visible: boolean; lod: CanvasLod; moving: boolean; fetchMissing: boolean; onDecode: ImageDecoded; onOpen: () => void
 }): JSX.Element {
   const item = node.result.items[0]
   const thumbnail = useFinalResultThumbnail(node.result, item, fetchMissing, false, visible ? 'visible' : 'near')
@@ -223,6 +222,10 @@ const NodeImage = memo(function NodeImage({ node, visible, fetchMissing, onDecod
   const [slow, setSlow] = useState(false)
   const thumbnailFailed = Boolean(thumbnail.url && thumbnail.url === failedThumbnail)
   const src = !thumbnailFailed ? thumbnail.url : undefined
+  const eligibleOriginal = visible && lod === 2 && thumbnail.current && Boolean(src) && item.size > 0 && item.size <= MAX_INLINE_ORIGINAL_BYTES
+  const originalSrc = useProgressiveOriginalUrl(node.result, item, eligibleOriginal, moving)
+  const displaySrc = originalSrc ?? src
+  const showingOriginal = Boolean(originalSrc)
   useLayoutEffect(() => {
     if (thumbnail.width && thumbnail.height) onDecode(node, { width: thumbnail.width, height: thumbnail.height })
   }, [node, onDecode, thumbnail.width, thumbnail.height])
@@ -239,8 +242,8 @@ const NodeImage = memo(function NodeImage({ node, visible, fetchMissing, onDecod
         setFailedThumbnail(undefined)
         thumbnail.retry()
       }}>重新加载图片</button><button type="button" onClick={event => { retainCanvasCardFocus(event.currentTarget); onOpen() }}>查看原图</button></span>}</div>
-      : src ? <img alt={item.name} src={src} data-canvas-image-quality="thumbnail" draggable={false}
-        decoding="async" onError={() => setFailedThumbnail(src)} />
+      : displaySrc ? <img alt={item.name} src={displaySrc} data-canvas-image-quality={showingOriginal ? 'original' : 'thumbnail'} draggable={false}
+        decoding="async" onError={() => { if (!showingOriginal && src) setFailedThumbnail(src) }} />
       : <div className="session-canvas__image-state" role="status">{visible && <><Spinner size={16} /><span>{slow ? '正在加载图片（队列较忙）…' : '正在加载图片…'}</span>{slow && thumbnail.current && <button type="button" onClick={event => { retainCanvasCardFocus(event.currentTarget); onOpen() }}>查看原图</button>}</>}</div>}
   </div>
 })
@@ -408,8 +411,8 @@ function RemoveButton({ onRemove, className }: { onRemove: () => void; className
   return <button type="button" className={className ? `session-canvas__node-action ${className}` : 'session-canvas__node-action'} aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
 }
 
-function ImageContents({ node, visible, prewarm, moving, onOpen, onDecode, onRemove, onMenu }: {
-  node: CanvasImage; visible: boolean; prewarm: boolean; moving: boolean; onOpen: () => void;
+function ImageContents({ node, visible, lod, prewarm, moving, onOpen, onDecode, onRemove, onMenu }: {
+  node: CanvasImage; visible: boolean; lod: CanvasLod; prewarm: boolean; moving: boolean; onOpen: () => void;
   onDecode: ImageDecoded; onRemove: () => void; onMenu: (el: HTMLElement) => void
 }): JSX.Element {
   const item = node.result.items[0]
@@ -422,7 +425,7 @@ function ImageContents({ node, visible, prewarm, moving, onOpen, onDecode, onRem
   }, [visible, moving])
   const fetchMissing = visible || (!moving && warmWhenIdle)
   return <>
-    {prewarm ? <NodeImage key={imageKey(node)} node={node} visible={visible} fetchMissing={fetchMissing} onDecode={onDecode} onOpen={onOpen} /> : null}
+    {prewarm ? <NodeImage key={imageKey(node)} node={node} visible={visible} lod={lod} moving={moving} fetchMissing={fetchMissing} onDecode={onDecode} onOpen={onOpen} /> : null}
     {visible && node.input && <span className="session-canvas__reference-badge">参考快照</span>}
     {visible && <div className="session-canvas__floating-actions">
       <button type="button" className="session-canvas__glass-btn session-canvas__original" data-open-original aria-label={`查看原图：${item.name}`} title="查看原图" onClick={onOpen}><Icon name="magnify" size={14} /></button>
@@ -671,7 +674,7 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
     {node.kind === 'media' ? activatedMedia && <div className="session-canvas__media-content">
       <MediaContents key={mediaItemKey(node)} node={node} visible={visible && lod !== 0} mediaReady={mediaReady} positions={positions}
         onMeta={onMediaMeta} playback={playback} onPreview={mediaReady ? () => onOpenMedia(node) : undefined} onRemove={remove} onMenu={openMenu} />
-    </div> : lod !== 0 && (node.kind === 'image' ? <ImageContents node={node} visible={visible} prewarm={view.visibility > 0} moving={moving}
+    </div> : lod !== 0 && (node.kind === 'image' ? <ImageContents node={node} visible={visible} lod={lod} prewarm={view.visibility > 0} moving={moving}
       onOpen={() => onOpenImage(node.id)} onDecode={onDecode} onRemove={remove} onMenu={openMenu} />
       : node.kind === 'image-frame' ? (view.visibility > 0 && <FrameContents node={node} visible={visible} selected={selected && !multiSelected && visible}
         onRemove={isRemovableImageFrame(node) ? remove : undefined} />)
@@ -698,10 +701,6 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const [focusedNode, setFocusedNode] = useState<string | null>(null)
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [openedMedia, setOpenedMedia] = useState<{ board: CanvasBoard; source: number; id: string } | null>(null)
-  const [workflowOpen, setWorkflowOpen] = useState(false)
-  const [workflowMounted, setWorkflowMounted] = useState(false)
-  const [pendingWorkflowImport, setPendingWorkflowImport] = useState<CanvasImage | null>(null)
-  const canvasImages = useMemo(() => state.nodes.filter((n): n is CanvasImage => n.kind === 'image'), [state.nodes])
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const imageMeasures = useMemo(() => ({ known: new Map<string, Size>(), pending: new Map<string, { key: string; size: Size }>() }), [board, source])
   const imageMeasureFrame = useRef<number | undefined>(undefined)
@@ -790,16 +789,6 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     })
   }, [board])
 
-  const workflowToggle = useRef<HTMLButtonElement>(null)
-  const toggleWorkflow = useCallback((next?: boolean): void => {
-    setWorkflowMounted(true)
-    setWorkflowOpen(prev => next ?? !prev)
-  }, [])
-  const closeWorkflow = (): void => {
-    setWorkflowOpen(false)
-    workflowToggle.current?.focus({ preventScroll: true })
-  }
-
   const marker = `canvas-arrow-${useId().replace(/[^a-z0-9_-]/gi, '')}`
   const previousNodes = useRef<readonly CanvasNode[]>([])
   const previousLinks = useRef<ReturnType<typeof canvasImageLinks>>([])
@@ -848,7 +837,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const [undoBoard, setUndoBoard] = useState<CanvasBoard | null>(null)
   const [previousBoard, setPreviousBoard] = useState(board)
   if (previousBoard !== board) {
-    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setDraggedIds(new Set()); setWheelMoving(false); setCameraMoving(false); setUndoBoard(null); setMenu(null); setShortcutsOpen(false); setExpandedId(null); setPendingWorkflowImport(null); setToolMode('pan'); setSpaceHeld(false); setWorkflowOpen(false); setWorkflowMounted(false); setMediaMeta({})
+    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setDraggedIds(new Set()); setWheelMoving(false); setCameraMoving(false); setUndoBoard(null); setMenu(null); setShortcutsOpen(false); setExpandedId(null); setToolMode('pan'); setSpaceHeld(false); setMediaMeta({})
   }
   const activeMedia = openedMedia?.board === board && openedMedia.source === source && mediaReady
     ? state.nodes.find((node): node is CanvasMedia => node.kind === 'media' && node.id === openedMedia.id) : undefined
@@ -1305,7 +1294,6 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const skippedSelectedCount = multiSelected ? selectedIds.length - removableSelectedCount : 0
   const omitted = [state.omittedImages ? `${state.omittedImages} 张图` : '', state.omittedMedia ? `${state.omittedMedia} 份媒体` : ''].filter(Boolean).join('、')
   const omittedNotice = useDismissedValue(omitted || null, sessionId)
-  const drawerInset = workflowOpen ? (size.width <= 680 ? size.width : Math.min(560, Math.max(0, size.width - 28)) + 24) : 0
   const visibleLinks = useMemo(() => {
     if (links.length <= 24 || size.width <= 0 || size.height <= 0) return links
     const clipped = canvasVisibleLinks(links, state.camera, size)
@@ -1402,7 +1390,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
         const wideImage = inspect?.kind === 'image-frame' || (inspect?.kind === 'image' && !inspect.input && isGeneratedImageOutput(inspect.result, inspect.result.items[0]))
         const box = at && inspect && views.get(inspect.id)?.lod !== 0 ? canvasInspectorPosition({
           x: cam.x + at.x * cam.zoom, y: cam.y + at.y * cam.zoom, width: inspect.width * cam.zoom, height: inspect.height * cam.zoom
-        }, size.width, size.height, drawerInset, inspect.kind === 'media' && inspect.mediaKind === 'video' ? cam.zoom : undefined, wideImage) : undefined
+        }, size.width, size.height, 0, inspect.kind === 'media' && inspect.mediaKind === 'video' ? cam.zoom : undefined, wideImage) : undefined
         if (!box && panel.contains(document.activeElement)) viewport.current?.focus({ preventScroll: true })
         panel.hidden = !box
         if (box) Object.assign(panel.style, { left: `${box.left}px`, width: `${box.width}px`, maxHeight: `${box.maxHeight}px`,
@@ -1410,7 +1398,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       }
     }
     draw.current(pending.current)
-  }, [board, state.nodes, state.camera, geometry, size, viewCache, inspect, inspectorMounted, drawerInset, spatial, draggedIds, cardViews])
+  }, [board, state.nodes, state.camera, geometry, size, viewCache, inspect, inspectorMounted, spatial, draggedIds, cardViews])
   useLayoutEffect(() => () => overview.current?.restore(), [board])
   const selectModeActive = toolMode === 'select' && !spaceHeld
   const renderedNodes = windowCanvasNodes(state.nodes, cardViews, node => ({
@@ -1488,7 +1476,6 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       <button type="button" className={toolMode === 'select' ? 'is-active' : undefined} aria-label="框选模式" aria-pressed={toolMode === 'select'} title={shortcutTitles.select} data-testid="canvas-mode-select" onClick={() => { setToolMode('select'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="cursor-select" size={15} /></button>
       <span className="session-canvas__tools-sep" aria-hidden="true" />
       <button type="button" className="session-canvas__add" onClick={addNote} aria-label="添加便签" title="添加便签"><Icon name="file-plus-outline" size={16} /><span>添加便签</span></button>
-      <button ref={workflowToggle} type="button" className={`session-canvas__add${workflowOpen ? ' is-active' : ''}`} onClick={() => toggleWorkflow()} aria-pressed={workflowOpen} aria-label="短片工作流" title="打开短片执行图与时间线" data-testid="toggle-canvas-workflow"><Icon name="sparkles" size={15} /><span>短片工作流</span></button>
       <button type="button" className="session-canvas__add" aria-label="共享素材库" aria-haspopup="dialog" title="共享素材库" data-testid="open-canvas-materials" onClick={() => {
         const owner = mediaReady ? currentMaterialTarget(source, sessionId) : null
         if (!owner) { toast.info(mediaReady ? NO_PROJECT : '正在确认会话与工作区，请稍后重试。'); return }
@@ -1504,7 +1491,6 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       <button type="button" className="session-canvas__selection-action" aria-label="移除所选" title={removableSelectedCount ? `从画布移除所选的 ${removableSelectedCount} 项，可撤销` : '所选均为生成中的帧，无法移除'} data-testid="canvas-remove-selected" disabled={removableSelectedCount === 0} onClick={() => removeIds(selectedIds)}><Icon name="trash" size={14} /><span>移除所选</span></button>
       <button type="button" aria-label="取消选择" title={shortcutTitles.clearSelection} onClick={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }}><Icon name="close" size={14} /></button>
     </div>}
-    {workflowMounted && <CanvasMediaWorkflow key={JSON.stringify([source, sessionId])} open={workflowOpen} sessionId={sessionId} canvasImages={canvasImages} pendingImport={pendingWorkflowImport} onConsumedImport={() => setPendingWorkflowImport(null)} onClose={closeWorkflow} />}
     {expandedId && <CanvasImageViewer key={expandedId} board={board} initialId={expandedId} onClose={() => setExpandedId(null)} />}
     {activeMedia && <Dialog title={activeMedia.result.items[0].name}
       width={activeMedia.mediaKind === 'video' ? 'fit-content' : 560} hideHeader
@@ -1519,7 +1505,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
         return <ContextMenu key={menu.seq} x={menu.x} y={menu.y} ariaLabel="画布多选操作" onClose={() => setMenu(null)}
           items={[
             { id: 'arrange-selected', label: `整理所选（${selectedIds.length} 项）`, icon: <Icon name="sort" size={15} />, onSelect: arrangeSelected },
-            { id: 'remove-selected', label: removableSelectedCount ? `从画布移除所选（${removableSelectedCount} 项）` : '从画布移除所选', icon: <Icon name="trash" size={15} />,
+            { id: 'remove-selected', label: removableSelectedCount ? `从画布移除所选（${removableSelectedCount} 项）` : '从画布移除所选', icon: <Icon name="trash" size={15} />, separatorBefore: true,
               disabled: removableSelectedCount === 0,
               hint: skippedSelectedCount > 0 ? `跳过 ${skippedSelectedCount} 项生成中` : undefined,
               onSelect: () => removeIds(selectedIds) },
@@ -1547,12 +1533,11 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
               if (!mediaReady || live?.kind !== 'image' || live.input || live.result !== target.result || item.kind !== 'image') { toast.info('画布原卡已变化，请重新打开。'); return }
               if (!requestCanvasMaterial({ target: owner, result: target.result, item, prompt: item.imageFrame?.prompt ?? target.legacyPrompt })) toast.info('请回到当前活动会话后再保存素材。')
             } }] : []),
-          { id: 'to-workflow', label: '导入短片工作流', icon: <Icon name="sparkles" size={15} />, onSelect: () => { setPendingWorkflowImport(target); toggleWorkflow(true) } },
-          { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, onSelect: () => openImage(target.id) },
-          { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
+          { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, separatorBefore: true, onSelect: () => openImage(target.id) },
+          { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, separatorBefore: true, onSelect: () => remove(target.id) }
         ] : target.kind === 'media' ? [
           { id: 'preview', label: '打开预览与下载', icon: <Icon name="magnify" size={15} />, disabled: !mediaReady, onSelect: () => openMedia(target) },
-          { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
+          { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, separatorBefore: true, onSelect: () => remove(target.id) }
         ] : [
           { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
         ]} />

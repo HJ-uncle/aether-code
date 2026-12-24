@@ -343,7 +343,9 @@ async function seed(): Promise<void> {
         resolve()
       }
     })
-    localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId, homeSources: [] }))
+    const state = { tasks, activeTaskId, homeSources: [] }
+    localStorage.setItem(key, JSON.stringify(state))
+    if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: storageKey, tasks, activeTaskId: settled })
   await page.reload()
@@ -400,6 +402,8 @@ test.describe.serial('会话累计执行用时', () => {
   })
 
   test('显示用量时保留运行时间，重载保持 Token 总量', async ({}, info) => {
+    await expect(meter().locator('.usage-meter__trigger svg[data-icon="usage-meter"]')).toBeVisible()
+    await expect(work().locator('.turn-usage__trigger').last().locator('svg[data-icon="usage-meter"]')).toBeVisible()
     await expect(time()).toHaveText('30秒')
     await meter().locator('button').click()
     await expect(popover()).toContainText('已加载 3 轮')

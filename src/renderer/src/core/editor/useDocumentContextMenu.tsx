@@ -198,6 +198,6 @@ export function useDocumentContextMenu(rootRef: RefObject<HTMLElement | null>, o
   // Coordinates do not identify an opening: Escape followed by a right-click
   // at the same point must replace the exiting menu and cancel its old timer.
   return { openMenu, menu: snapshot && snapshot.scope === scope && merged.active !== false ? <ContextMenu key={snapshot.requestId} x={snapshot.x} y={snapshot.y}
-    items={items} anchor={rootRef.current} onDismiss={snapshot.restoreFocus}
+    items={items} anchor={rootRef.current} closeOnAnchorPointerDown onDismiss={snapshot.restoreFocus}
     onClose={() => setSnapshot(current => current === snapshot ? null : current)} /> : null }
 }

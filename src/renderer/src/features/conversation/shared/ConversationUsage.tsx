@@ -210,7 +210,7 @@ export function TurnUsage({
           className={`turn-usage__trigger${open ? ' is-open' : ''}`}
           title="查看本次问答的时间、耗时与 Token 明细"
         >
-          <Icon name="model" size={16} />
+          <Icon name="usage-meter" size={16} />
           <span className="turn-usage__text">
             {hasTotal ? (
               <span className="turn-usage__tokens">
@@ -364,7 +364,7 @@ export function UsageMeter({
           className={`usage-meter__trigger${open ? ' is-open' : ''}`}
           title="查看本会话的 Token 明细"
         >
-          <Icon name="model" size={16} />
+          <Icon name="usage-meter" size={16} />
           <span className="usage-meter__tokens">{formatTokens(total)}</span>
           <span className="usage-meter__unit">tokens</span>
           {duration ? <span className="usage-meter__time" title={durationTitle}>{timing.incomplete ? '≥' : ''}{duration}</span> : null}

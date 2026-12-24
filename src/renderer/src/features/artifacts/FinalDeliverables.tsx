@@ -11,7 +11,7 @@ import { DeliveryCaption, DeliveryGallery, DeliveryStage, DeliveryThumbnail } fr
 import { GeneratedImageGallery } from './GeneratedImage'
 import { FinalResult as FinalResultPreview } from './FinalResult'
 import { MediaAssetPlayer } from './MediaAssetPlayer'
-import { finalResultPreviewFormat, isOfficeDocument, publishedMediaFormat, streamMediaDeliverableKind } from './final-result-preview-format'
+import { finalResultPreviewFormat, isDeliverableCardFile, publishedMediaFormat, streamMediaDeliverableKind } from './final-result-preview-format'
 import { VideoThumbnail, useVideoFrames } from './VideoThumbnail'
 import type { MediaAssetRecord } from '@renderer/core/engine/media'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
@@ -181,7 +181,7 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
 export function FinalDeliverables({ result, active = true, live = false, onOpenItem, positions }: FinalDeliverablesProps): JSX.Element | null {
   const images = result.items.filter(item => isGeneratedImageOutput(result, item))
   const streamMedia = result.items.filter(item => !isGeneratedImageOutput(result, item) && Boolean(streamMediaDeliverableKind(item)))
-  const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && !streamMediaDeliverableKind(item) && (isOfficeDocument(item) || publishedMediaFormat(item)))
+  const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && !streamMediaDeliverableKind(item) && isDeliverableCardFile(item))
   if (!images.length && !streamMedia.length && !files.length) return null
   const mediaItems = result.items.filter(item => Boolean(deliverableMediaKind(result, item)))
   const mediaKinds = new Set(mediaItems.map(item => deliverableMediaKind(result, item)))

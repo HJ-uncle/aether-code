@@ -53,6 +53,175 @@ function rootRunErrorMessage(run: RootRun): string | undefined {
   return error
 }
 
+type RootRunBoundary = { id: string; createdAt: number } | undefined
+
+interface RootRunBatchIndex {
+  usersById: Map<string, number[]>
+  assistantsById: Map<string, number[]>
+  assistantsByRunId: Map<string, number[]>
+  assistantsByTurnId: Map<string, number[]>
+  runMessagesByRunId: Map<string, number[]>
+  boundaries: RootRunBoundary[]
+  maxRunVersion: Map<string, number>
+}
+
+function addIndex(map: Map<string, number[]>, key: string | undefined, index: number): void {
+  if (!key) return
+  const entries = map.get(key)
+  if (entries) entries.push(index)
+  else map.set(key, [index])
+}
+function addIndexIfMissing(map: Map<string, number[]>, key: string | undefined, index: number): void {
+  if (!key) return
+  const entries = map.get(key)
+  if (entries) {
+    if (!entries.includes(index)) entries.push(index)
+  } else map.set(key, [index])
+}
+
+/**
+ * Build the identities needed by a snapshot restore once, rather than asking
+ * every historical run to scan the complete transcript.  The index only
+ * contains stable identities; a complex run still falls back to applyRootRun.
+ */
+function indexRootRunMessages(messages: ChatMessage[]): RootRunBatchIndex {
+  const usersById = new Map<string, number[]>()
+  const assistantsById = new Map<string, number[]>()
+  const assistantsByRunId = new Map<string, number[]>()
+  const assistantsByTurnId = new Map<string, number[]>()
+  const runMessagesByRunId = new Map<string, number[]>()
+  const boundaries: RootRunBoundary[] = Array.from({ length: messages.length })
+  const maxRunVersion = new Map<string, number>()
+
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index]
+    if (message.role === 'user') addIndex(usersById, message.id, index)
+    if (message.role === 'assistant') {
+      addIndex(assistantsById, message.id, index)
+      addIndex(assistantsByRunId, message.runId, index)
+      addIndex(assistantsByTurnId, message.conversationId, index)
+    }
+    if (message.run?.runId) {
+      addIndex(runMessagesByRunId, message.run.runId, index)
+      const previous = maxRunVersion.get(message.run.runId)
+      if (previous === undefined || message.run.version > previous) maxRunVersion.set(message.run.runId, message.run.version)
+    }
+  }
+
+  // This is the same backwards user-boundary calculation used by applyRootRun.
+  // Store only the fields needed for segment IDs and terminal timestamps so the
+  // batch path does not retain an extra reference to every historical user row.
+  let nextUser: ChatMessage | undefined
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message.role === 'user') nextUser = message
+    else if (nextUser) boundaries[index] = { id: nextUser.id, createdAt: nextUser.createdAt }
+  }
+
+  return { usersById, assistantsById, assistantsByRunId, assistantsByTurnId, runMessagesByRunId, boundaries, maxRunVersion }
+}
+
+function mergedAssistantIndices(index: RootRunBatchIndex, run: RootRun): number[] {
+  const indices = new Set<number>()
+  for (const source of [
+    index.assistantsById.get(run.assistantMessageId),
+    index.assistantsByRunId.get(run.runId),
+    index.assistantsByTurnId.get(run.turnId),
+  ]) {
+    for (const position of source ?? []) indices.add(position)
+  }
+  return [...indices].sort((a, b) => a - b)
+}
+
+function hasContinuationDecision(index: RootRunBatchIndex, messages: ChatMessage[], run: RootRun): boolean {
+  if (!run.attemptId) return false
+  for (const position of index.runMessagesByRunId.get(run.runId) ?? []) {
+    const message = messages[position]
+    if (message.run?.turnId === run.turnId && message.run.attemptId &&
+      message.run.attemptId !== run.attemptId && message.run.version < run.version &&
+      message.run.assistantMessageId !== run.assistantMessageId) return true
+  }
+  return false
+}
+
+/**
+ * The normal cold-history run has no pending decision, deferred sibling, or
+ * continuation boundary.  In that case all work is local to the run's user and
+ * assistant rows.  Keep the old implementation for the exceptional protocols;
+ * this makes the optimization behavior-preserving instead of silently dropping
+ * approval, retry, or continuation semantics.
+ */
+function canApplyIndexedRootRun(index: RootRunBatchIndex, messages: ChatMessage[], run: RootRun, assistants: number[]): boolean {
+  if (run.pending.length || run.deferredToolCallIds?.length || run.continuationReceipt || hasContinuationDecision(index, messages, run)) return false
+  // Missing assistants need the legacy positional/synthetic-card recovery path.
+  if (!assistants.length) return false
+  return true
+}
+
+function indexedRootRunUpdate(message: ChatMessage, position: number, rootAssistantPosition: number, boundary: RootRunBoundary, run: RootRun): ChatMessage {
+  const current = position === rootAssistantPosition
+  const error = run.status === 'failed' || run.status === 'interrupted' || run.status === 'cancelled'
+    ? rootRunErrorMessage(run)
+    : undefined
+  const tools = message.tools.map(tool => {
+    if (tool.subagent || tool.commandJob) return tool
+    if (tool.state === 'running' && run.status !== 'running' && run.status !== 'waiting') return {
+      ...tool,
+      state: run.status === 'cancelled' ? 'cancelled' as const : 'interrupted' as const,
+      error: tool.error ?? '工具未报告最终结果'
+    }
+    return tool
+  })
+  return {
+    ...message,
+    runId: run.runId,
+    conversationId: run.turnId,
+    run,
+    attemptId: message.attemptId ?? (current ? run.attemptId : undefined),
+    id: current ? run.assistantMessageId || message.id : message.id === run.assistantMessageId
+      ? `segment:${run.runId}:before:${boundary?.id ?? message.createdAt}` : message.id,
+    status: current ? rootStatus(run.status) : 'done',
+    modelId: (current ? run.actualModelId : message.modelId) ||
+      (message.usage && typeof message.usage === 'object' && typeof (message.usage as Record<string, unknown>).modelId === 'string'
+        ? (message.usage as { modelId: string }).modelId : undefined) || message.modelId || run.modelId,
+    startedAt: current ? run.startedAt ?? message.startedAt ?? run.createdAt : message.startedAt ?? message.createdAt,
+    endedAt: current ? run.finishedAt : message.endedAt ?? (boundary?.createdAt || undefined),
+    error: current ? error || (run.status === 'interrupted' ? '运行已中断，未自动重试' : undefined) : undefined,
+    interactions: [],
+    pending: undefined,
+    answered: undefined,
+    tools,
+  }
+}
+
+function applyIndexedRootRun(messages: ChatMessage[], index: RootRunBatchIndex, run: RootRun, assistants: number[]): void {
+  const users = index.usersById.get(run.userMessageId) ?? []
+  const rootAssistantPosition = assistants[assistants.length - 1]
+  for (const position of users) {
+    const message = messages[position]
+    messages[position] = { ...message, runId: run.runId, conversationId: run.turnId, run }
+    addIndexIfMissing(index.runMessagesByRunId, run.runId, position)
+  }
+  for (const position of assistants) {
+    const previousId = messages[position].id
+    const updated = indexedRootRunUpdate(messages[position], position, rootAssistantPosition, index.boundaries[position], run)
+    messages[position] = updated
+    addIndexIfMissing(index.assistantsByRunId, run.runId, position)
+    addIndexIfMissing(index.assistantsByTurnId, run.turnId, position)
+    addIndexIfMissing(index.runMessagesByRunId, run.runId, position)
+    if (updated.id !== previousId) {
+      const previous = index.assistantsById.get(previousId)
+      if (previous) {
+        const remaining = previous.filter(item => item !== position)
+        if (remaining.length) previous.splice(0, previous.length, ...remaining)
+        else index.assistantsById.delete(previousId)
+      }
+      addIndexIfMissing(index.assistantsById, updated.id, position)
+    }
+  }
+  index.maxRunVersion.set(run.runId, run.version)
+}
+
 /** Bind only explicit engine identities; optimistic IDs may be supplied exactly once by the owning stream. */
 export function applyRootRun(
   messages: ChatMessage[], run: RootRun,
@@ -220,7 +389,34 @@ export function applyRootRun(
 }
 
 export function applyRootRuns(messages: ChatMessage[], runs: RootRun[]): ChatMessage[] {
-  return [...runs].sort((a, b) => a.seq - b.seq).reduce((result, run) => applyRootRun(result, run), messages)
+  const ordered = [...runs].sort((a, b) => a.seq - b.seq)
+  if (!ordered.length) return messages
+
+  let result = messages
+  let ownsArray = false
+  let index = indexRootRunMessages(result)
+  for (const run of ordered) {
+    // This is the same stale-frame guard as applyRootRun, but served from the
+    // one-pass index instead of scanning every message for every run.
+    if ((index.maxRunVersion.get(run.runId) ?? -Infinity) > run.version) continue
+    const assistants = mergedAssistantIndices(index, run)
+    if (canApplyIndexedRootRun(index, result, run, assistants)) {
+      if (!ownsArray) {
+        result = result.slice()
+        ownsArray = true
+      }
+      applyIndexedRootRun(result, index, run, assistants)
+      continue
+    }
+
+    // Approval/deferred/continuation/synthetic rows can change the transcript
+    // shape. Preserve the battle-tested path and rebuild the index only at that
+    // boundary; ordinary historical runs never pay this cost.
+    result = applyRootRun(result, run)
+    ownsArray = true
+    index = indexRootRunMessages(result)
+  }
+  return result
 }
 
 export function finishTransport(message: ChatMessage, error?: string, receivedAt = Date.now()): ChatMessage {

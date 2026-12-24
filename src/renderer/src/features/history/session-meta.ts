@@ -19,21 +19,11 @@ export interface SessionMeta {
   pinned?: boolean
   /** 收藏（本地标记；头部 ☆ 过滤用） */
   favorite?: boolean
-  /** 标记颜色 key（SESSION_TAG_COLORS 之一）；undefined = 无标记 */
+  /** 历史遗留的标记颜色 key（保留以兼容已有本地存储数据）；undefined = 无标记 */
   color?: string
   /** 该会话最近发消息时所在的工作区目录（「打开项目目录」用） */
   workspacePath?: string
 }
-
-/** 标记色板（对齐 wuzu SESSION_TAG_COLORS，顺序即排序时的颜色顺序） */
-export const SESSION_TAG_COLORS: ReadonlyArray<{ key: string; dot: string; label: string }> = [
-  { key: 'red', dot: '#ff453a', label: '红' },
-  { key: 'orange', dot: '#ff9f0a', label: '橙' },
-  { key: 'yellow', dot: '#ffd60a', label: '黄' },
-  { key: 'green', dot: '#30d158', label: '绿' },
-  { key: 'blue', dot: '#0a84ff', label: '蓝' },
-  { key: 'purple', dot: '#bf5af2', label: '紫' }
-]
 
 const STORAGE_KEY = 'aether:sessionMeta'
 

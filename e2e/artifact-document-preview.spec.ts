@@ -260,6 +260,35 @@ test('统一缩放菜单改变真实文档比例，文件操作菜单刷新实�
   await page.keyboard.press('Escape'); await expect(fileMenu()).toBeFocused()
 })
 
+test('文档预览右键菜单在左键点击空白处后关闭', async () => {
+  await expectDocument()
+  const iframe = detail().locator('iframe.document-preview__frame').first()
+  const frame = iframe.contentFrame()
+  await frame.getByText('CURRENT_DOCX_BODY').click()
+  await frame.getByText('CURRENT_DOCX_BODY').click({ button: 'right' })
+  const menu = page.locator('.context-menu[role="menu"]')
+  await expect(menu).toBeVisible()
+  await expect(menu).toHaveAttribute('data-motion-state', 'open')
+  const iframeBox = await iframe.boundingBox()
+  const menuBox = await menu.boundingBox()
+  if (!iframeBox || !menuBox) throw new Error('Missing preview or menu bounds')
+  const rightSpace = iframeBox.x + iframeBox.width - (menuBox.x + menuBox.width)
+  const clickX = rightSpace > 24 ? menuBox.x + menuBox.width + Math.min(40, rightSpace / 2) : iframeBox.x + 16
+  const clickY = Math.min(iframeBox.y + iframeBox.height - 16, Math.max(iframeBox.y + 16, menuBox.y + menuBox.height / 2))
+  await page.mouse.click(clickX, clickY)
+  await expect(menu).toHaveCount(0)
+
+  // Non-iframe preview container (also passed as anchor to ContextMenu)
+  const body = detail().locator('.document-preview__body').first()
+  const bodyBox = await body.boundingBox()
+  if (!bodyBox) throw new Error('Missing preview body bounds')
+  await page.mouse.click(bodyBox.x + 8, bodyBox.y + 8, { button: 'right' })
+  await expect(menu).toBeVisible()
+  await expect(menu).toHaveAttribute('data-motion-state', 'open')
+  await page.mouse.click(bodyBox.x + bodyBox.width - 8, bodyBox.y + 8)
+  await expect(menu).toHaveCount(0)
+})
+
 test('Word 和 PPT 首屏即适应宽度，刷新重开不闪回原始比例，手动缩放保留文档', async ({}, info) => {
   const pptxName = '首帧比例验收.pptx', marker = 'FIRST_FRAME_PPTX_BODY'
   const presentation = new PptxGenJS(); presentation.layout = 'LAYOUT_WIDE'

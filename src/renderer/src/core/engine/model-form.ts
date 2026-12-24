@@ -220,8 +220,31 @@ export function findModelConflict(
   return models.find(model => model.id !== excludeId && model.provider === identity.provider && model.modelId === modelId)
 }
 
+const CHAT_CAPABILITY_SWITCHES = ['vision', 'thinking', 'toolCalling'] as const
+type ChatCapabilitySwitch = (typeof CHAT_CAPABILITY_SWITCHES)[number]
+
 function choice(value: boolean | undefined): boolean | null {
   return typeof value === 'boolean' ? value : null
+}
+
+/** Effective switch state reported by the engine; undefined when no rule matched. */
+export function reportedChatCapability(
+  model: EngineModel | undefined,
+  key: ChatCapabilitySwitch
+): boolean | undefined {
+  return model?.resolvedCapabilities?.[key] ?? model?.capabilities?.[key]
+}
+
+/** Keep the two-state switch aligned with manual override, engine state, or default-on. */
+export function chatCapabilitySwitchValue(
+  model: EngineModel | undefined,
+  key: ChatCapabilitySwitch
+): boolean {
+  const override = choice(model?.capabilityOverrides?.[key])
+  if (override !== null) return override
+  const reported = reportedChatCapability(model, key)
+  if (typeof reported === 'boolean') return reported
+  return true
 }
 
 /** K values keep three decimal places so every valid token count remains editable. */
@@ -259,9 +282,9 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
     apiKey: '',
     headersOnly: Boolean(model?.extraHeaderNames?.length && !model.apiKey),
     requestHeaders: model?.extraHeaderNames?.map((name, id) => ({ id, name, value: '', saved: true })) ?? [],
-    vision: choice(model?.capabilityOverrides?.vision),
-    thinking: choice(model?.capabilityOverrides?.thinking),
-    toolCalling: choice(model?.capabilityOverrides?.toolCalling),
+    vision: chatCapabilitySwitchValue(model, 'vision'),
+    thinking: chatCapabilitySwitchValue(model, 'thinking'),
+    toolCalling: chatCapabilitySwitchValue(model, 'toolCalling'),
     // The default applies only to new records; editing must preserve existing
     // overrides (including automatic inference) without silently replacing them.
     contextWindow: model
@@ -513,8 +536,14 @@ export function validateChatCapabilityForm(form: ModelFormState): void {
 
 export function buildChatCapabilityPatch(model: EngineModel, form: ModelFormState): CapabilityOverridePatch {
   const capabilities: CapabilityOverridePatch = {}
-  for (const key of ['vision', 'thinking', 'toolCalling'] as const) {
-    if (form[key] !== choice(model.capabilityOverrides?.[key])) capabilities[key] = form[key]
+  for (const key of CHAT_CAPABILITY_SWITCHES) {
+    const previous = choice(model.capabilityOverrides?.[key])
+    const next = form[key]
+    if (previous !== null) {
+      if (next !== previous) capabilities[key] = next
+    } else if (next !== null && next !== reportedChatCapability(model, key)) {
+      capabilities[key] = next
+    }
   }
   const contextWindow = parseContextWindow(form.contextWindow)
   if (contextWindow !== (model.capabilityOverrides?.contextWindow ?? null)) {

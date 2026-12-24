@@ -26,6 +26,7 @@
 .work-next-turn__text { margin: 0 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; color: var(--fg-strong); }
 .work-next-turn__meta { display: block; color: var(--fg-muted); font-size: 11.5px; line-height: 1.45; }
 .work-next-turn__actions { flex: 0 0 auto; gap: 2px; }
+.work-next-turn__actions--confirm { gap: 6px; }
 .work-next-turn__actions .ui-icon-button { border-radius: var(--radius-pill); }
 .work-next-turn__notice, .work-next-turn__error, .work-next-turn__footer { padding: var(--space-2) var(--space-3); font-size: 12px; line-height: 1.5; }
 .work-next-turn__footer { padding: 2px var(--space-3) 9px; }

@@ -9,7 +9,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
   statSync,
   writeFileSync
@@ -234,16 +233,6 @@ function assertRequiredFiles(packageRoot: string): void {
     'node_modules/typescript-language-server/package.json'
   ]
   for (const item of required) if (!existsSync(join(packageRoot, item))) throw new Error(`引擎包缺少必需文件：${item}`)
-  let skills = 0
-  const visit = (directory: string): void => {
-    for (const child of readdirSync(directory, { withFileTypes: true })) {
-      const full = join(directory, child.name)
-      if (child.isDirectory()) visit(full)
-      else if (child.isFile() && child.name === 'SKILL.md') skills++
-    }
-  }
-  visit(join(packageRoot, 'SKILLs'))
-  if (!skills) throw new Error('引擎包没有可用技能资源')
 }
 
 async function sha256(filePath: string): Promise<string> {

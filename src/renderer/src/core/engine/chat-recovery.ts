@@ -43,6 +43,12 @@ export interface ChatRecoverySnapshot {
   sessionSubagentUsage?: import('@renderer/features/conversation/shared/session-usage').SessionSubagentUsage
   /** Child runs sampled with sessionSubagentUsage, before independent live refreshes. */
   subagentRuns?: import('@shared/subagent').SubagentRun[]
+  /**
+   * Initial-display snapshots keep transcript rows to the visible page. This
+   * compact ledger preserves recovery identities/status for older turns without
+   * reintroducing their message/tool bodies into the first response.
+   */
+  executionRecovery?: { schemaVersion: 1; runs: RootRun[] }
 }
 
 /** Same-stream repeated or older delivery must never append text or tool arguments twice. */
@@ -80,7 +86,10 @@ export function restoreChatSnapshot(snapshot: ChatRecoverySnapshot): { messages:
   })
 
   const execution = snapshot.executionRun ?? run
-  const runs = [...snapshot.runs.filter(item => item.runId !== run?.runId), ...(execution ? [execution] : [])]
+  const recoveryRuns = snapshot.executionRecovery?.schemaVersion === 1
+    ? snapshot.executionRecovery.runs
+    : snapshot.runs
+  const runs = [...recoveryRuns.filter(item => item.runId !== run?.runId), ...(execution ? [execution] : [])]
   messages = applyRootRuns(messages, runs)
   // Persisted status can have changed after the tool result was written (keep/revert).
   const changes = new Map((snapshot.changes ?? []).map(change => [change.id, change]))

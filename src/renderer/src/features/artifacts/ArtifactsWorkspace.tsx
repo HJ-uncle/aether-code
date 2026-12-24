@@ -179,7 +179,7 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
         })}
       </div>
     ) : result?.items.length ? <PreviewSplit storageKey="aether:work-artifacts-nav" label="成果列表"
-      dividerLabel="调整交付物列表与预览宽度" defaultRatio={30} min={20} max={52} className="work-artifacts-workspace__split"
+      dividerLabel="调整交付物列表与预览宽度" defaultRatio={30} min={20} max={52} listPosition="end" className="work-artifacts-workspace__split"
       list={
         <nav className="work-artifacts-workspace__files" data-scroll-axis="x" aria-label="本轮交付物">
           {result.items.map(entry => <button key={entry.id} type="button" data-final-result-item={entry.id} aria-current={entry.id === item?.id ? 'true' : undefined}

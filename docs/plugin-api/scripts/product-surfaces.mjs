@@ -63,16 +63,14 @@ export const PRODUCT_SURFACE_GROUPS = [
   {
     id: 'learn-media-studio',
     section: '快速上手',
-    title: '项目素材库、图片标注、短片画布、深链接与角标',
+    title: '项目素材库、图片标注、深链接与角标',
     pages: ['multimedia', 'workflow', 'review-and-studio'],
     files: [
       'frontend/src/shared/project-material-contract.ts',
       'frontend/src/renderer/src/features/materials/material-tags-contract.ts',
       'frontend/src/renderer/src/features/conversation/shared/image-annotations.ts',
       'frontend/src/shared/conversation-link.ts',
-      'frontend/src/shared/taskbar.ts',
-      'engine/src/core/media-graph/types.ts',
-      'engine/src/core/media-graph/validator.ts'
+      'frontend/src/shared/taskbar.ts'
     ]
   },
 

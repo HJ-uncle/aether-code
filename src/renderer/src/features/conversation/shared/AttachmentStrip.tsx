@@ -108,7 +108,9 @@ export function AttachmentStrip({
     event.stopPropagation()
     event.dataTransfer.dropEffect = 'move'
     setDropTarget(null)
-    setDropAtEnd(true)
+    // Do not highlight the whole strip when dropping the already-last card at the end is a no-op.
+    const isAlreadyLast = Boolean(draggingId && references[references.length - 1]?.id === draggingId)
+    setDropAtEnd(acceptsInlineChip(event) || !isAlreadyLast)
   }
 
   const stripDrop = (event: DragEvent<HTMLDivElement>): void => {
@@ -157,6 +159,10 @@ export function AttachmentStrip({
         if (disabled) { event.preventDefault(); return }
         event.dataTransfer.setData(ATTACHMENT_DRAG_TYPE, JSON.stringify({ id: reference.id }))
         event.dataTransfer.effectAllowed = 'move'
+        const preview = event.currentTarget.querySelector<HTMLElement>('.attach-chip__image-btn')
+        if (preview && typeof event.dataTransfer.setDragImage === 'function') {
+          event.dataTransfer.setDragImage(preview, preview.offsetWidth / 2, preview.offsetHeight / 2)
+        }
         setDraggingId(reference.id)
         onDragStateChange?.(reference.id)
       }}

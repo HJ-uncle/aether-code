@@ -93,20 +93,25 @@ test('scriptless bridge rebinds child navigation and stops all old or hidden-doc
 })
 
 test('scriptless frame context menus forward coordinates without trusting event-supplied selected text', () => {
-  const child = preview(), frame = new Target(), events = []
+  const child = preview(), frame = new Target(), events = [], pointerDowns = []
   frame.contentDocument = child.document
   frame.addEventListener('aether-document-context-menu', event => events.push(event.detail))
+  frame.addEventListener('aether-document-pointer-down', () => pointerDowns.push(true))
   const stop = bridgeFrameSelection(frame)
   let prevented = 0
   child.document.emit('contextmenu', { clientX: 27, clientY: 46, selectedText: 'forged', preventDefault: () => prevented++ })
   assert.deepEqual(events, [{ x: 27, y: 46 }])
+  child.document.emit('pointerdown', { target: child.outside })
+  assert.equal(pointerDowns.length, 1)
   child.document.selection.getRangeAt = () => ({ getBoundingClientRect: () => ({ left: 31, bottom: 58 }) })
   child.document.emit('keydown', { key: 'F10', shiftKey: true, preventDefault: () => prevented++ })
   assert.deepEqual(events.at(-1), { x: 31, y: 58 })
   assert.equal(prevented, 2)
   stop()
   child.document.emit('contextmenu', { clientX: 10, clientY: 10, preventDefault: () => prevented++ })
+  child.document.emit('pointerdown', { target: child.outside })
   assert.equal(events.length, 2)
+  assert.equal(pointerDowns.length, 1)
 })
 
 const tick = () => new Promise(resolve => setImmediate(resolve))

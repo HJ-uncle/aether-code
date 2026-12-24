@@ -90,7 +90,9 @@ export async function getChange(sessionId: string, id: string): Promise<EngineFi
 
 export async function getMessageBody(sessionId: string, messageId: string): Promise<import('./chat-history').EngineHistoryRow> {
   const row = await requestOrThrow<import('./chat-history').EngineHistoryRow>({ method: 'GET', path: '/conversation/message-body', query: { sessionId, messageId } })
-  if (!row || row.id !== messageId || row.role !== 'tool' || row.deferredBody || row.content == null) throw new Error('未能取得完整工具输出')
+  if (!row || row.id !== messageId || !['user', 'assistant', 'tool'].includes(row.role ?? '') || row.deferredBody || row.deferredContent || row.content == null) {
+    throw new Error('未能取得完整历史正文')
+  }
   return row
 }
 

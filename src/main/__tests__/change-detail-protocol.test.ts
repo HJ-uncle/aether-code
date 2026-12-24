@@ -11,3 +11,10 @@ it('allows remote deferred change reads without opening write or nested routes',
     expect(remoteRequestError('remote', 'GET', route)).not.toBeNull()
   }
 })
+
+
+it('allows remote deferred conversation body reads without opening conversation mutations', () => {
+  const path = '/conversation/message-body'
+  expect(remoteRequestError('remote', 'GET', path)).toBeNull()
+  for (const method of ['POST', 'PUT', 'DELETE']) expect(remoteRequestError('remote', method, path)).not.toBeNull()
+})

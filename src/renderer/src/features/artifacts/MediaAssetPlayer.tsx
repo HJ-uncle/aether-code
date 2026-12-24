@@ -22,7 +22,7 @@ import {
   type MediaPlayerZone
 } from './media-player-visibility'
 import { finalResultPreviewFormat } from './final-result-preview-format'
-import '../canvas/canvas-media-workflow.css'
+import './media-asset-player.css'
 
 export interface MediaAssetPlayerProps {
   sessionId: string

@@ -16,6 +16,7 @@ import {
 } from './mention-context'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { useAttachmentImageSrc } from './AttachmentChip'
+import { useMessageSelectionCapsule } from './mention-selection'
 import './attachment-references.css'
 
 const USER_COLLAPSED_LINES = 8
@@ -52,6 +53,7 @@ export const UserMessageContent = memo(function UserMessageContent({ content, co
   const contentId = `user-message-content-${useId().replace(/:/g, '')}`
   const [expanded, setExpanded] = useState(false)
   const [overflowing, setOverflowing] = useState(false)
+  useMessageSelectionCapsule()
 
   useLayoutEffect(() => {
     setExpanded(false)
@@ -81,11 +83,14 @@ export const UserMessageContent = memo(function UserMessageContent({ content, co
         ref={contentRef}
         className={`message__bubble-content${collapsible && overflowing && !expanded ? ' is-collapsed' : ''}`}
       >
-        {segments.map((segment, index) =>
-          segment.ref ? (
+        {segments.map((segment, index) => {
+          if (!segment.ref) return <span key={index}>{segment.text}</span>
+          const isAttachment = Boolean(segment.image || segment.documentIcon || segment.ref.origin === 'attachment')
+          const isDocument = isAttachment && !segment.image
+          return (
             <span
               key={index}
-              className={`mention-chip mention-chip--${segment.ref.source}`}
+              className={`mention-chip mention-chip--${segment.ref.source}${isAttachment ? ' mention-chip--attachment' : ''}${isDocument ? ' mention-chip--document' : ''}`}
               title={segment.ref.origin === 'attachment' && /^粘贴文本(?: · |$)/.test(segment.ref.displayText)
                 ? `${segment.ref.displayText}\n长文本已折叠，点击查看全文`
                 : segment.ref.source === 'conversation' ? mentionTitle(segment.ref) : `${segment.ref.displayText}\n${mentionTitle(segment.ref)}`}
@@ -118,10 +123,8 @@ export const UserMessageContent = memo(function UserMessageContent({ content, co
               {isResourceSource(segment.ref.source) ? <ResourceIcon kind={segment.ref.source} className="mention-chip__icon" /> : null}
               <span className="mention-chip__label">{segment.ref.displayText}</span>
             </span>
-          ) : (
-            <span key={index}>{segment.text}</span>
           )
-        )}
+        })}
       </div>
       {collapsible && overflowing ? (
         <button

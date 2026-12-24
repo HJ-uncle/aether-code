@@ -1,0 +1,187 @@
+.settings-view--environment .rt-env__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-view--environment .rt-env__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  background: var(--bg-inset);
+  color: var(--fg-muted);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.settings-view--environment .rt-env__badge--system,
+.settings-view--environment .rt-env__badge--env {
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+  border-color: color-mix(in srgb, var(--ok) 32%, transparent);
+}
+
+.settings-view--environment .rt-env__badge--managed,
+.settings-view--environment .rt-env__badge--configured,
+.settings-view--environment .rt-env__badge--bundled {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--link-fg);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.settings-view--environment .rt-env__badge--missing {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
+}
+
+.settings-view--environment .rt-env__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.settings-view--environment .rt-env__version {
+  color: var(--fg);
+  font-size: 11.5px;
+}
+
+.settings-view--environment .rt-env__path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 480px;
+}
+
+.settings-view--environment .rt-env__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.settings-view--environment .rt-env__status--ok {
+  color: var(--ok-fg);
+}
+
+.settings-view--environment .rt-env__status--missing {
+  color: var(--fg-muted);
+}
+
+.settings-view--environment .rt-env__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.settings-view--environment .rt-env__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.settings-view--environment .rt-env__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.settings-view--environment .rt-env__progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--fg);
+}
+
+.settings-view--environment .rt-env__progress-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.settings-view--environment .rt-env__progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.settings-view--environment .rt-env__progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 160ms ease;
+}
+
+.settings-view--environment .rt-env__progress-fill.is-indeterminate {
+  width: 35%;
+  animation: rt-env-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes rt-env-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
+}
+
+.settings-view--environment .rt-env__notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-view--environment .rt-env__notice--error {
+  color: var(--danger-fg);
+}
+
+.settings-view--environment .rt-env__notice--info {
+  color: var(--fg-muted);
+}
+
+.settings-view--environment .rt-env__guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg-muted);
+}
+
+.settings-view--environment .rt-env__guide p {
+  margin: 0;
+}
+
+.settings-view--environment .rt-env__guide code {
+  padding: 1px 5px;
+  border-radius: var(--radius-mark, 4px);
+  background: var(--bg-inset);
+  color: var(--fg-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.settings-view--environment .sg__row-control {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}

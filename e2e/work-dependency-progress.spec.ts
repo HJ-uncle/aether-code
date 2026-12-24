@@ -82,6 +82,7 @@ test.describe('Work dependency feedback DOM', () => {
     'assets/components.css',
     'assets/motion.css',
     'features/conversation/shared/input-composer.css',
+    'features/conversation/process-panel.css',
     'app/application.css'
   ].map(file => readFileSync(resolve(project, 'src/renderer/src', file), 'utf8')).join('\n')
   test.beforeAll(async () => {
@@ -91,15 +92,32 @@ test.describe('Work dependency feedback DOM', () => {
       import { AppContext } from './src/renderer/src/core/app-context'
       import { DEFAULT_SETTINGS } from './src/shared/ipc'
       import { SessionRunStatus } from './src/renderer/src/features/conversation/SessionFeedback'
+      import { SessionRunFeedbackProvider, useMessageStage } from './src/renderer/src/features/conversation/SessionRunFeedback'
+      import { ProcessSection } from './src/renderer/src/features/conversation/ProcessSection'
+      function CurrentSection({ controller }) {
+        const message = controller.messages.at(-1)
+        const running = message.status === 'streaming' || message.status === 'waiting'
+        const stage = useMessageStage(running, controller.activeTask.id, message.id)
+        const section = { key:'s', segments:[{kind:'tools',tools:message.tools}],toolCount:message.tools.length,thinkingCount:0,fileChangeCount:0 }
+        return <ProcessSection section={section} memoryKey={controller.activeTask.id} running={running} stage={stage}
+          thinking={false} isLatest showThinking={false}><div>工具明细</div></ProcessSection>
+      }
       const view = createRoot(document.getElementById('fixture'))
       const context = { engine:{snapshot:{mode:'local'}},settings:DEFAULT_SETTINGS,userSettings:DEFAULT_SETTINGS,ready:true,settingsLoaded:true,updateSettings:async()=>{} }
       window.stopCount = 0
       window.openedActivities = []
-      window.renderDependency = ({ run, docked = true, ...overrides }) => {
+      window.renderDependency = ({ run, docked = true, visible = true, withSection = false, ...overrides }) => {
         const controller = { ready:true, pending:[], streaming:true, launching:false, stopping:false, messages:[{id:'assistant',role:'assistant',status:'streaming',createdAt:Date.now(),tools:[],content:'之前的进展',thinking:'之前的分析',run}],
           activeTask:{status:'running'}, agentId:'', agentIdentity:{name:'默认助手',model:'',loading:false,error:null}, stop:async()=>{window.stopCount++}, ...overrides }
-        const status = <SessionRunStatus controller={controller} docked={docked}/>
-        view.render(<AppContext.Provider value={context}>{docked ? <div className="chat__surface input-composer work-composer">{status}</div> : status}</AppContext.Provider>)
+        controller.messages = controller.messages.map(message => ({ items: [], ...message }))
+        const status = <SessionRunStatus controller={controller} docked={docked} visible={visible} hasPending={!!controller.pending.length}
+          pendingControls={<button onClick={()=>window.approved=true}>确认授权</button>}/>
+        view.render(<AppContext.Provider value={context}>
+          <SessionRunFeedbackProvider controller={controller} scope={controller.activeTask.id} pendingCount={controller.pending.length}>
+            {withSection && <CurrentSection controller={controller}/>}
+            {docked ? <div className="chat__surface input-composer work-composer">{status}</div> : status}
+          </SessionRunFeedbackProvider>
+        </AppContext.Provider>)
       }
     ` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       tsconfig: resolve(project, 'tsconfig.web.json'), loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"test"' },
@@ -127,6 +145,80 @@ test.describe('Work dependency feedback DOM', () => {
   async function render(overrides: Record<string, unknown> = {}) {
     await page.evaluate(value => (window as unknown as { renderDependency: (value: unknown) => void }).renderDependency(value), { run: root(), ...overrides })
   }
+  test('状态栏从下向上滑入，返回底部收起，待处理请求不随滚动隐藏', async () => {
+    const tray = page.locator('.work-run-status-tray')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await render({ visible: false }); await expect(tray).toHaveCount(0)
+    const offsets = await page.evaluate(run => new Promise<number[]>((resolve, reject) => {
+      Reflect.get(window, 'renderDependency')({ run })
+      const samples: number[] = []
+      let frames = 0
+      const sample = () => {
+        const row = document.querySelector('.work-run-status')
+        if (row) {
+          const value = getComputedStyle(row).translate
+          samples.push(value === 'none' ? 0 : parseFloat(value.split(' ')[1] || '0'))
+          if (samples.length > 1 && samples.at(-1) === 0) return resolve(samples)
+        }
+        if (++frames > 120) return reject(new Error(`滑入未完成: ${samples}`))
+        requestAnimationFrame(sample)
+      }
+      sample()
+    }), root())
+    expect(offsets[0]).toBeGreaterThan(0)
+    expect(offsets.some(value => value > 0 && value < offsets[0])).toBe(true)
+    await expect(tray.getByRole('status')).toBeVisible()
+    await render({ visible: false }); await expect(tray).toHaveCount(0)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await render({ visible: false, pending: [{ kind:'permission' }] })
+    await expect(tray.getByRole('button', { name: '确认授权' })).toBeEnabled()
+    await render({ visible: false }); await expect(tray).toHaveCount(0)
+    await render(); await expect(tray).toHaveAttribute('data-motion-state', 'open')
+    await expect(tray.locator('.work-run-status')).toHaveCSS('translate', 'none')
+  })
+  test('当前过程与输入栏同时跨过工具间隙，授权、停止、切换会话和完成不延迟', async () => {
+    await page.clock.install()
+    await page.clock.pauseAt(new Date(Date.now() + 10000))
+    const upper = page.locator('.work-process-section__toggle')
+    const lower = page.locator('.work-run-status__stage')
+    const detail = page.locator('.work-run-status__detail')
+    const draw = (state: string, options: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => render({
+      withSection: true, activeTask: { id: 'one', status: 'running' },
+      messages: [{ id: 'assistant', role: 'assistant', status: 'streaming', createdAt: Date.now(), content: '之前的进展',
+        tools: [{ id: 'read', name: 'read_file', state, args: JSON.stringify({path:'sample.ts'}) }],
+        items: [{kind:'tool',id:'read'}], ...extra }], ...options
+    })
+    const check = async (label: string, target?: string): Promise<void> => {
+      await expect(lower).toHaveText(label)
+      await expect(upper).toHaveText(target ? `${label} · ${target}` : label)
+      if (target) await expect(detail).toHaveText(target)
+      else await expect(detail).toHaveCount(0)
+    }
+    await draw('running'); await check('读取文件…', 'sample.ts')
+    await upper.press('Enter'); await expect(upper).toHaveAttribute('aria-expanded', 'true')
+    await draw('done'); await page.clock.runFor(120); await check('读取文件…', 'sample.ts')
+    await draw('done', {}, { items: [{ kind: 'thinking', text: '分析中' }] }); await check('正在思考…')
+    await page.clock.runFor(300); await check('正在思考…')
+    await draw('running'); await check('读取文件…', 'sample.ts')
+    await draw('done'); await page.clock.runFor(140); await draw('done'); await page.clock.runFor(110)
+    await check('等待 Agent 响应…')
+    await draw('running'); await check('读取文件…', 'sample.ts')
+    await draw('done', { pending: [{kind:'permission'}] }); await check('待授权')
+    await page.getByRole('button', { name: '确认授权' }).press('Enter')
+    expect(await page.evaluate(() => Reflect.get(window, 'approved'))).toBe(true)
+    await draw('done', {}, { capacityRetry: 1 }); await check('模型服务繁忙，正在重试（1/3）')
+    await draw('done', {}, { items: [{kind:'content',text:'新回复'}] }); await check('正在生成回复…')
+    await expect(upper).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.locator('.work-run-status__elapsed')).toBeVisible()
+    await page.getByRole('button', { name: '停止任务' }).press('Enter')
+    expect(await page.evaluate(() => Reflect.get(window, 'stopCount'))).toBe(1)
+    await draw('running', {stopping:true}); await check('正在停止任务…')
+    await draw('running'); await check('读取文件…', 'sample.ts')
+    await draw('done', {activeTask:{id:'two',status:'running'}}); await check('等待 Agent 响应…')
+    await draw('done', {streaming:false}, {status:'done'})
+    await expect(upper.locator('.work-process-section__chevron')).toBeVisible()
+    await expect(lower).toHaveCount(0)
+  })
   test('renders compact, named progress with stop control and no tool cards in both themes', async ({}, info) => {
     for (const theme of ['light', 'dark']) {
       await page.locator('html').evaluate((element, value) => element.setAttribute('data-appearance', value), theme)
@@ -171,7 +263,7 @@ test.describe('Work dependency feedback DOM', () => {
     await expect(page.getByRole('button', { name: '查看正在执行的活动' })).toHaveCount(0)
     expect(await page.evaluate(() => (window as unknown as { openedActivities: string[] }).openedActivities)).toEqual([])
   })
-  test('one sweep crosses the status and inline activity while controls remain still', async ({}, info) => {
+  test('status and inline activity breathe together while controls remain still', async ({}, info) => {
     const now = Date.now()
     await page.clock.setFixedTime(now)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -199,12 +291,18 @@ test.describe('Work dependency feedback DOM', () => {
       const regions = sweepBox ? [labelBox, sweepBox, controlsBox] : [labelBox, controlsBox]
       const sampleCount = 36, frames: string[] = []
       for (let i = 0; i < sampleCount; i++) {
-        const clocks = await body.evaluate((el, progress) => {
+        const sample = await body.evaluate(async (el, progress) => {
           const animations = el.getAnimations({ subtree: true }).filter(a => a.effect?.getTiming().iterations === Infinity)
-          for (const a of animations) { a.pause(); a.currentTime = Number(a.effect!.getComputedTiming().duration) * progress }
-          return animations.length
+          for (const a of animations) {
+            if (a.playState !== 'paused') { a.pause(); await a.ready }
+            a.currentTime = Number(a.effect!.getComputedTiming().duration) * progress
+          }
+          // A compositor animation can still paint the previous frame after seeking.
+          await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+          return { clocks: animations.length, opacity: Number(getComputedStyle(el).opacity) }
         }, i / sampleCount)
-        expect(clocks).toBe(1)
+        expect(sample.clocks).toBe(1)
+        if (i === 0 || i === sampleCount / 2) expect(sample.opacity).toBeCloseTo(i === 0 ? 0.96 : 0.54, 2)
         frames.push((await page.screenshot({ scale: 'css', ...(i === 5 || i === 10 ? { path: info.outputPath(`${theme}-sweep-${i}.png`) } : {}) })).toString('base64'))
       }
       const moments = await page.evaluate(async ({ frames, regions }) => {
@@ -214,27 +312,30 @@ test.describe('Work dependency feedback DOM', () => {
           const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0); return ctx.getImageData(0, 0, image.width, image.height)
         }))
         return pixels.slice(1).map(frame => regions.map(rect => {
-          let weight = 0, moment = 0
+          let weight = 0
           for (let y = Math.ceil(rect.y); y < Math.floor(rect.y + rect.height); y++) for (let x = Math.ceil(rect.x); x < Math.floor(rect.x + rect.width); x++) {
             const offset = (y * frame.width + x) * 4, diff = Math.abs(frame.data[offset] - pixels[0].data[offset])
-            if (diff > 10) { weight += diff; moment += x * diff }
+            if (diff > 10) weight += diff
           }
-          return { weight, x: weight ? moment / weight : 0 }
+          return weight
         }))
       }, { frames, regions })
-      const litLabel = moments.filter(([first]) => first.weight > 150)
-      // A transparent descendant can move a sweep's centroid while painting no
-      // text. A fully transparent label must therefore fail pixel evidence too.
-      expect(moments.reduce((total, [first]) => total + first.weight, 0), 'status label paints visible pixels').toBeGreaterThan(150)
-      expect(litLabel.length, 'status label illuminates across multiple frames').toBeGreaterThanOrEqual(2)
-      expect(litLabel.at(-1)![0].x - litLabel[0][0].x, 'light sweeps left to right across label').toBeGreaterThan(labelBox.width / 6)
-      if (sweepBox) {
-        const litActivity = moments.filter(([, second]) => second.weight > 150)
-        expect(litActivity.length, 'inline activity illuminates after label').toBeGreaterThanOrEqual(2)
-        expect(litActivity.at(-1)![1].x - litActivity[0][1].x, 'light sweeps left to right across activity').toBeGreaterThan(sweepBox.width / 6)
-      }
+      // The body uses one compositor opacity cycle. Both text regions should
+      // dim at the midpoint, then brighten again without affecting controls.
       const controlIndex = regions.length - 1
-      expect(moments.every(sample => sample[controlIndex].weight === 0), 'stop and elapsed time are outside the light').toBe(true)
+      for (let index = 0; index < controlIndex; index++) {
+        const delta = (frame: number) => moments[frame - 1][index]
+        const peak = delta(sampleCount / 2)
+        expect(peak, 'text changes visibly at mid-cycle').toBeGreaterThan(150)
+        const weights = moments.map(frame => frame[index])
+        expect(peak, `${theme} region ${index}: ${weights.join(',')}`).toBeGreaterThanOrEqual(Math.max(...weights) * 0.95)
+        for (const frame of [sampleCount / 4, 3 * sampleCount / 4]) {
+          expect(delta(frame)).toBeGreaterThan(peak * 0.15)
+          expect(delta(frame)).toBeLessThan(peak * 0.85)
+        }
+        expect(delta(sampleCount - 1)).toBeLessThan(peak * 0.1)
+      }
+      expect(moments.every(sample => sample[controlIndex] === 0), 'stop and elapsed time remain still').toBe(true)
     }
     for (const media of [{ reducedMotion: 'reduce', forcedColors: 'none' }, { reducedMotion: 'no-preference', forcedColors: 'active' }] as const) {
       await page.emulateMedia(media)

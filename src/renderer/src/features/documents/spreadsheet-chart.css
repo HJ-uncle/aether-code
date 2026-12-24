@@ -1,5 +1,5 @@
 .spreadsheet-chart { display:flex; flex-direction:column; box-sizing:border-box; margin:0; overflow:hidden; color-scheme:light; color:var(--document-ink); background:var(--document-paper); border:1px solid var(--document-grid); border-radius:var(--radius); font-family:var(--font-ui); }
-.spreadsheet-chart__heading { display:flex; flex:none; align-items:center; gap:8px; min-width:0; min-height:44px; padding:6px 12px; box-sizing:border-box; }
+.spreadsheet-chart__heading { display:flex; flex:none; align-items:center; gap:8px; min-width:0; min-height:var(--chrome-h); padding:0 12px; box-sizing:border-box; }
 .spreadsheet-chart__heading strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; font-weight:600; }
 .spreadsheet-chart__actions { display:flex; flex:none; gap:4px; }
 .spreadsheet-chart__actions button { min-height:28px; padding:4px 7px; border:0; border-radius:var(--radius); color:var(--document-header-fg); background:transparent; font:inherit; font-size:12px; cursor:pointer; }

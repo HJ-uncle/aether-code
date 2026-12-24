@@ -73,6 +73,7 @@ import { getSessionState, type SessionTask } from '../sessions/state'
 import { findSessionArtifact } from '../artifacts/artifact-utils'
 import { type SessionController, type ActivitySelection, type ArtifactNavigation, type ConversationRevealRequest, EmptyState } from '../sessions/session-presentation'
 import { SessionRunStatus } from './SessionFeedback'
+import { SessionRunFeedbackProvider } from './SessionRunFeedback'
 import { RootFollowupReceipt, useRootFollowupReceipts } from './RootFollowupReceipts'
 import type { RootFollowupDisplay } from '@renderer/core/engine/root-followup-display'
 import { NextStepRecommendations } from './NextStepRecommendations'
@@ -618,6 +619,8 @@ export function Conversation({
     task.id
   )
   const showLatest = latestPending || awayFromBottom
+  // Keep decisions reachable at the live tail, but don't repeat its progress row.
+  const showRunTray = showLatest || pendingEntries.length > 0
   useEffect(() => {
     // Reading old turns (or retaining this component in Code mode) is not
     // seeing the new result. Reuse the conversation's existing scroll state.
@@ -1300,10 +1303,12 @@ export function Conversation({
         followupReceipts={followupReceiptsByGroup?.get(group.id)}
         todos={turnTodos.get(group.id)}
         forkParent={forkParent && forkDividerGroupId === group.id ? forkParent : null}
+        loadDisplayTurn={controller.loadDisplayTurn}
       />
     )
   }
   return (
+    <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length}>
     <section className="work-conversation" aria-label="协作对话" data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
       if (selectMode && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !getTopOverlayId()) {
         event.preventDefault()
@@ -1494,9 +1499,9 @@ export function Conversation({
                 <SessionRunStatus
                   controller={controller}
                   docked
+                  visible={showRunTray || showStop}
                   cancellation={showStop}
                   hasPending={pendingEntries.length > 0}
-                  pendingCount={pendingEntries.length}
                   pendingCollapsed={pendingCollapsed}
                   pendingControls={
                     pendingEntries.length > 0 ? (
@@ -1579,6 +1584,7 @@ export function Conversation({
         )}
       </div>
     </section>
+    </SessionRunFeedbackProvider>
   )
 }
 
@@ -1685,7 +1691,8 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   activitySelection,
   followupReceipts,
   todos,
-  forkParent
+  forkParent,
+  loadDisplayTurn
 }: {
   group: SessionConversationGroup
   reveal?: MessageReveal
@@ -1732,6 +1739,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   followupReceipts?: readonly RootFollowupDisplay[]
   todos?: EngineTodo[]
   forkParent: NonNullable<ReturnType<typeof resolveForkParent>> | null
+  loadDisplayTurn: SessionController['loadDisplayTurn']
 }): JSX.Element {
   const finalMessage = group.messages.findLast(message => message.role === 'assistant')
   // Results belong to the settled turn, including when a later turn is running.
@@ -1743,6 +1751,10 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const finalResult = finalMessage ? getMessageFinalResult(finalMessage, taskId) : undefined
   const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, taskId))
   const imageBatch = finalMessage?.run?.sessionId === taskId && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
+  const processUserMessageId = finalMessage?.run?.userMessageId ?? group.messages.find(message => message.role === 'user')?.id
+  const loadProcess = useCallback(() => {
+    if (processUserMessageId) void loadDisplayTurn(processUserMessageId, false, false, true)
+  }, [loadDisplayTurn, processUserMessageId])
   const openTurnDeliverables = useCallback(() => {
     if (finalResult?.items.length) onOpenFinalItem(finalResult, finalResult.items[0])
     else openArtifacts({ sessionId: taskId })
@@ -1824,6 +1836,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               branchCandidates={final ? branchCandidates : undefined}
               onOpenBranch={openBranch}
               recommendation={recommendation}
+              onLoadProcess={message.deferredReasoning ? loadProcess : undefined}
               revealTool={activitySelection && (segments
                 ? segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.id === activitySelection.toolId))
                 : message.tools.some(tool => tool.id === activitySelection.toolId)) ? activitySelection : null}
@@ -1898,7 +1911,8 @@ const SessionMessage = memo(function SessionMessage({
   recommendation,
   showProcessing,
   revealTool,
-  planAtTurnBottom
+  planAtTurnBottom,
+  onLoadProcess
 }: {
   message: ChatMessage
   turnSegments?: import('./message-timeline').SessionMessageSegment[]
@@ -1937,6 +1951,7 @@ const SessionMessage = memo(function SessionMessage({
   showProcessing: boolean
   revealTool: ActivitySelection | null
   planAtTurnBottom?: boolean
+  onLoadProcess?: () => void
 }): JSX.Element {
   const branches = branchCandidates ? matchForkChildrenForMessage(branchCandidates, message) : []
   const footer = branches.length ? <><ReplyBranchBadge branches={branches} onOpenTask={onOpenBranch} />{recommendation}</> : recommendation
@@ -1974,6 +1989,7 @@ const SessionMessage = memo(function SessionMessage({
       processKey={processKey}
       todos={todos}
       planAtTurnBottom={planAtTurnBottom}
+      onLoadProcess={onLoadProcess}
       deliveryResult={deliveryResult}
       usage={usage ? <TurnUsage {...usage} /> : null}
       footer={footer}

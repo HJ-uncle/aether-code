@@ -1,0 +1,116 @@
+import { describe, expect, test } from 'vitest'
+import {
+  buildChatCapabilityPatch,
+  initialModelForm,
+  newModelOverrides
+} from '../engine/model-form'
+import type { EngineModel } from '../engine/models'
+
+function stubModel(overrides: Partial<EngineModel> = {}): EngineModel {
+  return {
+    id: 'm-1',
+    tenantId: 'default',
+    provider: 'custom',
+    modelId: 'gemini-helium',
+    apiKey: '...1234',
+    baseUrl: 'https://example.invalid/v1',
+    isEnabled: true,
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides
+  }
+}
+
+describe('model form capability switches stay aligned with saved overrides', () => {
+  test('new chat model defaults all three switches on and persists them explicitly', () => {
+    const form = initialModelForm()
+    expect([form.vision, form.thinking, form.toolCalling]).toEqual([true, true, true])
+    expect(newModelOverrides(form)).toEqual({
+      vision: true,
+      thinking: true,
+      toolCalling: true,
+      contextWindow: 256_000
+    })
+    expect(newModelOverrides({ ...form, thinking: false })).toEqual({
+      vision: true,
+      thinking: false,
+      toolCalling: true,
+      contextWindow: 256_000
+    })
+  })
+
+  test('unknown existing model (like gemini-helium) displays on and saves true without toggling', () => {
+    const model = stubModel({
+      resolvedCapabilities: {},
+      capabilityOverrides: null
+    })
+    const form = initialModelForm(model)
+    expect([form.vision, form.thinking, form.toolCalling]).toEqual([true, true, true])
+    expect(buildChatCapabilityPatch(model, form)).toEqual({
+      vision: true,
+      thinking: true,
+      toolCalling: true
+    })
+    expect(buildChatCapabilityPatch(model, { ...form, vision: false })).toEqual({
+      vision: false,
+      thinking: true,
+      toolCalling: true
+    })
+  })
+
+  test('existing model with engine-reported true capabilities omits unchanged switches', () => {
+    const model = stubModel({
+      modelId: 'gpt-5.2',
+      resolvedCapabilities: { vision: true, thinking: true, toolCalling: true },
+      capabilityOverrides: { contextWindow: 128_000 }
+    })
+    const form = initialModelForm(model)
+    expect([form.vision, form.thinking, form.toolCalling]).toEqual([true, true, true])
+    expect(buildChatCapabilityPatch(model, form)).toEqual({})
+    expect(buildChatCapabilityPatch(model, { ...form, toolCalling: false })).toEqual({
+      toolCalling: false
+    })
+  })
+
+  test('existing model with engine-reported false vision displays off and never silently enables it', () => {
+    const model = stubModel({
+      modelId: 'deepseek-chat',
+      resolvedCapabilities: { vision: false, toolCalling: true },
+      capabilityOverrides: null
+    })
+    const form = initialModelForm(model)
+    expect([form.vision, form.thinking, form.toolCalling]).toEqual([false, true, true])
+    expect(buildChatCapabilityPatch(model, form)).toEqual({ thinking: true })
+    expect(buildChatCapabilityPatch(model, { ...form, vision: true })).toEqual({
+      vision: true,
+      thinking: true
+    })
+  })
+
+  test('explicit false override wins over engine-reported true capability', () => {
+    const model = stubModel({
+      modelId: 'gpt-4o',
+      resolvedCapabilities: { vision: false, thinking: true, toolCalling: true },
+      capabilityOverrides: { vision: false }
+    })
+    const form = initialModelForm(model)
+    expect([form.vision, form.thinking, form.toolCalling]).toEqual([false, true, true])
+    expect(buildChatCapabilityPatch(model, form)).toEqual({})
+    expect(buildChatCapabilityPatch(model, { ...form, vision: true })).toEqual({ vision: true })
+  })
+
+  test('copying an existing model preserves its displayed effective states on create', () => {
+    const source = stubModel({
+      modelId: 'deepseek-chat',
+      resolvedCapabilities: { vision: false, toolCalling: true },
+      capabilityOverrides: null
+    })
+    const copyForm = initialModelForm(source)
+    expect([copyForm.vision, copyForm.thinking, copyForm.toolCalling]).toEqual([false, true, true])
+    expect(newModelOverrides(copyForm)).toMatchObject({
+      vision: false,
+      thinking: true,
+      toolCalling: true
+    })
+  })
+})

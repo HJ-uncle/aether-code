@@ -236,7 +236,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
   const menuItems: ContextMenuItem[] = menuItem ? [
     { id: 'details', label: '查看详情', icon: <Icon name="info" size={14} />, onSelect: () => details(menuItem.id) },
     ...(canOpen(menuItem) ? [{ id: 'open', label: menuItem.job ? '在终端中查看' : '打开服务', icon: <Icon name={menuItem.job ? 'terminal' : 'open-in-new'} size={14} />, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'open') } }] : []),
-    ...(canStop(menuItem) ? [{ id: 'stop', label: '停止', icon: <Icon name="stop" size={14} />, danger: true, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'stop') } }] : []),
+    ...(canStop(menuItem) ? [{ id: 'stop', label: '停止', icon: <Icon name="stop" size={14} />, danger: true, separatorBefore: true, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'stop') } }] : []),
     { id: 'copy', label: menuItem.job ? '复制命令' : '复制详情', icon: <Icon name="copy" size={14} />, separatorBefore: true, disabled: Boolean(pending), onSelect: () => { void runAction(menuItem.id, 'copy') } },
     ...(notice ? [{ id: 'read', label: notice.read ? '标为未读' : '标为已读', onSelect: () => read(menuItem.id, !notice.read) }] : []),
     ...pluginItems.map((item, index) => ({ ...item, separatorBefore: index === 0, disabled: Boolean(pending) || item.disabled,

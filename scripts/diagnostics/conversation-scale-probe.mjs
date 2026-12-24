@@ -202,6 +202,28 @@ function fixtureServer(file, scenario, snapshotMode) {
   const turnsQuery = database.prepare('SELECT * FROM turns WHERE session_id=? ORDER BY ordinal')
   const rowsQuery = database.prepare('SELECT body FROM messages WHERE session_id=? ORDER BY ordinal')
   const selectedQuery = database.prepare('SELECT body FROM messages WHERE session_id=? AND turn_index>=? AND turn_index<? ORDER BY ordinal')
+  const displayRevision = id => `${id}-fixed`
+  const deferDisplayBodies = (id, rows, lightweight) => !lightweight ? rows : rows.map(row => {
+    let next = row
+    if (row.role === 'tool' && typeof row.content === 'string') {
+      const bytes = Buffer.byteLength(row.content)
+      if (bytes > 8 * 1024) next = { ...next, content: '', deferredBody: { sessionId: id, messageId: row.id, bytes } }
+    }
+    if (row.role === 'assistant' && typeof row.reasoningContent === 'string') {
+      const bytes = Buffer.byteLength(row.reasoningContent)
+      if (bytes >= 1024) next = { ...next, reasoningContent: '', deferredReasoning: { sessionId: id, messageId: row.id, bytes } }
+    }
+    return next
+  })
+  const displayPage = (id, turns, start, limit, lightweight = false) => {
+    const selected = turns.slice(start, start + limit)
+    const messages = authorizedFor(id) ? deferDisplayBodies(id, selectedQuery.all(id, start, start + limit).map(row => JSON.parse(row.body)), lightweight) : []
+    return { schemaVersion: 1, grouping: 'root',
+      turns: turns.map(turn => ({ userMessageId: turn.user_id, conversationId: turn.conversation_id, preview: turn.preview, createdAt: turn.created_at })),
+      messages, loadedTurnIds: selected.map(turn => turn.user_id), revision: displayRevision(id), mutationRevision: 'fixed',
+      backend: 'sqlite', completeness: 'complete', rootRuns: selected.map(turn => JSON.parse(turn.run)) }
+  }
+  const authorizedFor = id => own.has(id)
   const server = createServer((request, response) => {
     const started = performance.now(), url = new URL(request.url ?? '/', 'http://127.0.0.1'), endpoint = url.pathname
     const id = url.searchParams.get('sessionId') ?? '', authorized = own.has(id), turns = authorized ? turnsQuery.all(id) : []
@@ -209,30 +231,37 @@ function fixtureServer(file, scenario, snapshotMode) {
     response.setHeader('content-type', 'application/json')
     const send = (data, code = 200, http = 200) => {
       const body = JSON.stringify({ code, message: code === 200 ? 'ok' : 'Fixture rejected request', data })
-      requests.push({ endpoint, method: request.method, durationMs: performance.now() - started, bytes: Buffer.byteLength(body), sessionId: id })
+      requests.push({ endpoint, method: request.method, durationMs: performance.now() - started, bytes: Buffer.byteLength(body), sessionId: id, query: Object.fromEntries(url.searchParams) })
       response.writeHead(http).end(body)
     }
     if (endpoint.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) { violations.push('Authentication failed'); send(null, 401, 401); return }
     if (endpoint === '/api/v1/workspace/bind') { request.resume(); send({ workspaceRoot: workspace }); return }
     // The app registers optional clients with POST. Decline capability discovery
     // before mutation guards, just as the existing isolated UI fixtures do.
-    if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(endpoint)) { request.resume(); send(null, 404, 404); return }
+    if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/codegraph/activate'].includes(endpoint)) { request.resume(); send(null, 404, 404); return }
     if (request.method !== 'GET') { violations.push(`${request.method} ${endpoint}`); request.resume(); send(null, 405, 405); return }
     if (endpoint === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
     if (endpoint === '/api/v1/conversation/display') {
       const limit = Number(url.searchParams.get('limit') ?? 2), anchor = url.searchParams.get('anchorMessageId')
       const start = anchor ? turns.findIndex(turn => turn.user_id === anchor) : Math.max(0, turns.length - limit)
       if (start < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 10) { send(null, 40400, 404); return }
-      const selected = turns.slice(start, start + limit)
-      send({ schemaVersion: 1, grouping: 'root', turns: turns.map(turn => ({ userMessageId: turn.user_id, conversationId: turn.conversation_id, preview: turn.preview, createdAt: turn.created_at })),
-        messages: authorized ? selectedQuery.all(id, start, start + limit).map(row => JSON.parse(row.body)) : [], loadedTurnIds: selected.map(turn => turn.user_id),
-        revision: `${id}-fixed`, mutationRevision: 'fixed', backend: 'sqlite', completeness: 'complete' }); return
+      const page = displayPage(id, turns, start, limit, url.searchParams.get('initialDisplay') === '1')
+      const includeTurns = url.searchParams.get('includeTurns') !== '0' ||
+        url.searchParams.get('indexRevision') !== page.revision ||
+        url.searchParams.get('indexMutationRevision') !== page.mutationRevision
+      send(includeTurns ? page : { ...page, turns: undefined, turnsOmitted: true }); return
     }
     const history = () => !authorized ? [] : (snapshotMode === 'tail' ? selectedQuery.all(id, Math.max(0, turns.length - 2), turns.length) : rowsQuery.all(id)).map(row => JSON.parse(row.body))
+    const initialDisplay = url.searchParams.get('initialDisplay') === '1' && authorized
+    const initialPage = initialDisplay ? displayPage(id, turns, Math.max(0, turns.length - 10), 10, true) : null
+    const snapshotHistory = initialPage?.messages ?? history()
+    const snapshotRuns = initialPage ? runs.slice(-12) : runs
     const data = endpoint === '/health' ? { status: 'ok' }
       : endpoint === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'scale-fixture' }
       : endpoint === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '隔离压测模型（不可调用）', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 256000 } }]
-      : endpoint === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true, history: history(), projection: [], run: current, runs, subagentRuns: [], todos: [], changes: [], commandJobs: [] }
+      : endpoint === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
+        history: snapshotHistory, projection: [], run: current, runs: snapshotRuns, subagentRuns: [], todos: [], changes: [], commandJobs: [],
+        ...(initialPage ? { displayHistory: initialPage, executionRecovery: { schemaVersion: 1, runs: snapshotRuns } } : {}) }
       : endpoint === '/api/v1/chat/status' ? { running: false, finished: true, run: current, lastEventId: null }
       : endpoint === '/api/v1/chat/runs' ? { runs }
       : endpoint === '/api/v1/conversation/history' ? history()
@@ -301,7 +330,7 @@ async function memory(app, page) {
       const scroll = document.querySelector('.work-conversation__scroll')
       return { lightDomNodes: nodes, elements: document.getElementsByTagName('*').length,
         mountedConversationMessages: document.querySelectorAll('.work-conversation__content .work-message').length,
-        mountedConversationTurns: document.querySelectorAll('.work-conversation__content > .work-conversation-turn').length,
+        mountedConversationTurns: document.querySelectorAll('.work-conversation__content .work-conversation-turn').length,
         mountedSidebarTasks: document.querySelectorAll('.work-sidebar__task-row').length,
         historyPreparing: Boolean(document.querySelector('.work-conversation[data-history-preparing="true"]')),
         conversationBusy: scroll?.getAttribute('aria-busy') === 'true',
@@ -428,18 +457,25 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
       errors.push('Blocked external renderer request'); return route.abort()
     })
   }
+  const readyTimeout = args.has('debug') ? 5000 : 180000
   const ready = async target => {
-    await page.locator('.work-task-heading h1').filter({ hasText: target.title }).waitFor({ timeout: 180000 })
+    await page.locator('.work-task-heading h1').filter({ hasText: target.title }).waitFor({ timeout: readyTimeout })
     await page.waitForFunction(expected => {
       const conversation = document.querySelector('.work-conversation'), scroll = conversation?.querySelector('.work-conversation__scroll')
       const content = scroll?.querySelector('.work-conversation__content')
-      // The last preparation batch has all nodes but remains hidden while real
-      // layout/position restoration finishes. Node count alone is not readiness.
-      if (!conversation || !scroll || !content || conversation.getAttribute('data-history-preparing') === 'true' ||
-        scroll.getAttribute('aria-busy') === 'true' || conversation.querySelector('.work-conversation__preparing') ||
-        conversation.querySelector('.work-loading') || getComputedStyle(scroll).visibility !== 'visible' || !scroll.getClientRects().length) return false
-      return content.querySelectorAll(':scope > .work-conversation-turn').length === expected
-    }, target.turn_count, { timeout: 180000 })
+      const window = content?.querySelector('.conversation-turn-window')
+      const catalogCount = Number(window?.getAttribute('data-window-count'))
+      const mounted = content?.querySelectorAll('.work-conversation-turn').length ?? 0
+      // A virtualized transcript intentionally mounts only the visible window;
+      // waiting for expected DOM rows would deadlock the benchmark after the
+      // performance fix. Readiness now checks the full catalog count and a
+      // non-empty mounted window, not the number of mounted nodes.
+      if (!conversation || !scroll || !content || !window || catalogCount !== expected || mounted < 1 ||
+        conversation.getAttribute('data-history-preparing') === 'true' || scroll.getAttribute('aria-busy') === 'true' ||
+        conversation.querySelector('.work-conversation__preparing') || conversation.querySelector('.work-loading') ||
+        getComputedStyle(scroll).visibility !== 'visible' || !scroll.getClientRects().length) return false
+      return true
+    }, target.turn_count, { timeout: readyTimeout })
     const scroll = page.locator('.work-conversation__scroll')
     let previous = await scrollGeometry(scroll)
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -478,21 +514,48 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
     progress('bootstrap-engine-ready')
     await page.locator('.status-bar').filter({ hasText: '引擎：就绪' }).waitFor({ timeout: 90000 })
     progress('bootstrap-seed')
-    await page.evaluate(({ storageKey, tasks }) => {
+    result.seedWrite = await page.evaluate(async ({ storageKey, tasks }) => {
       window.dispatchEvent(new Event('blur'))
-      localStorage.setItem(storageKey, JSON.stringify({ tasks, activeTaskId: tasks[0].id, homeDraft: '', homeSources: [] }))
+      const state = { tasks, activeTaskId: tasks[0].id, homeDraft: '', homeSources: [] }
+      // The first renderer already hydrated an empty utility-store mirror. For
+      // this fixture, remove that key and seed legacy localStorage instead: on
+      // the reload it is read synchronously before any utility-store hydration
+      // race can shadow the test data. Product writes still use the utility KV
+      // bridge after the active session has been adopted.
+      const bridge = window.aether?.storage
+      const bridgeAvailable = Boolean(bridge?.isAvailable?.())
+      if (bridgeAvailable) {
+        bridge.delete(storageKey)
+        if (bridge.loadAll) {
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const loaded = await bridge.loadAll()
+            if (!loaded?.entries || !(storageKey in loaded.entries)) break
+            await new Promise(resolve => setTimeout(resolve, 25))
+          }
+        }
+      }
+      localStorage.setItem(storageKey, JSON.stringify(state))
+      bridge?.flush?.()
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
+      return { bridgeAvailable, seededTo: 'localStorage', localTaskCount: tasks.length }
     }, { storageKey, tasks })
     // Let the normal state owner adopt the seeded profile before closing, so a
     // final blur/save cannot overwrite it with the bootstrap's empty task list.
     progress('bootstrap-reload')
     await page.reload()
     await page.locator('.work-sidebar__task-row').first().waitFor({ timeout: 30000 })
-    result.seed = await page.evaluate(key => {
+    result.seed = await page.evaluate(async key => {
       const state = JSON.parse(localStorage.getItem(key) ?? '{}')
-      return { taskCount: state.tasks?.length ?? 0, activeTaskId: state.activeTaskId ?? null, visibleSidebarRows: document.querySelectorAll('.work-sidebar__task-row').length }
+      const loaded = await window.aether?.storage?.loadAll?.().catch(() => null)
+      const utility = loaded?.entries?.[key]
+      return { taskCount: state.tasks?.length ?? 0, activeTaskId: state.activeTaskId ?? null,
+        utilityTaskCount: Array.isArray(utility?.tasks) ? utility.tasks.length : null,
+        utilityActiveTaskId: utility?.activeTaskId ?? null,
+        visibleSidebarRows: document.querySelectorAll('.work-sidebar__task-row').length }
     }, storageKey)
-    if (result.seed.taskCount !== tasks.length || result.seed.activeTaskId !== tasks[0].id) throw new Error(`Fixture seed was not adopted: ${JSON.stringify(result.seed)}`)
+    const adoptedTaskCount = result.seed.taskCount || result.seed.utilityTaskCount
+    const adoptedActiveTaskId = result.seed.activeTaskId || result.seed.utilityActiveTaskId
+    if (adoptedTaskCount !== tasks.length || adoptedActiveTaskId !== tasks[0].id) throw new Error(`Fixture seed was not adopted: ${JSON.stringify(result.seed)}`)
     await page.locator('.work-task-heading h1').filter({ hasText: tasks[0].title }).waitFor({ timeout: 30000 })
     progress('bootstrap-close')
     await app.close(); app = undefined
@@ -540,15 +603,12 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
     }
     await measure('home-open', async () => {
       await page.locator('.work-breadcrumb').click()
-      const search = page.getByRole('searchbox', { name: '搜索 Work 任务', exact: true })
-      await search.waitFor()
+      await page.locator('.work-home h1').waitFor()
     })
-    await measure('home-search', async () => {
-      await page.getByRole('searchbox', { name: '搜索 Work 任务', exact: true }).fill(tasks.at(-1).title)
-      await page.locator(`.work-task-row[data-task-id="${tasks.at(-1).id}"]`).waitFor()
-    })
-    await measure('open-search-result', async () => {
-      await page.locator(`.work-task-row[data-task-id="${tasks.at(-1).id}"]`).click(); await ready(fixture.sessions.at(-1))
+    await measure('home-return-to-task', async () => {
+      const row = page.locator(`.work-sidebar__task-row[data-task-id="${tasks.at(-1).id}"] .work-sidebar__task`).first()
+      await row.click()
+      await ready(fixture.sessions.at(-1))
     })
     for (let index = 0; index < Math.min(3, tasks.length > 1 ? tasks.length : 0); index++) {
       await measure(`switch-${index + 1}`, async () => {
@@ -565,17 +625,21 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
       const scroll = page.locator('.work-conversation__scroll')
       await measure('conversation-native-thumb-full-range', () => dragNativeThumb(page, scroll, [1, .5, 0, 1]))
       await measure('conversation-expand-final-process', async () => {
-        const toggle = page.locator('.work-conversation__content > .work-conversation-turn').last().getByRole('button', { name: '展开过程', exact: true }).first()
+        const toggle = page.locator('.work-conversation__content .work-conversation-turn').last().getByRole('button', { name: '展开过程', exact: true }).first()
         await toggle.click()
-        await page.locator('.work-conversation__content > .work-conversation-turn').last().getByRole('button', { name: '收起过程', exact: true }).first().waitFor()
+        await page.locator('.work-conversation__content .work-conversation-turn').last().getByRole('button', { name: '收起过程', exact: true }).first().waitFor()
         await settle(page, 300)
         return { expanded: true, geometry: await scrollGeometry(scroll) }
       })
       await measure('conversation-expanded-native-thumb-full-range', () => dragNativeThumb(page, scroll, [1, .5, 0, 1]))
     }
-    result.integrity = await page.evaluate(() => ({ mountedTurns: document.querySelectorAll('.work-conversation__content > .work-conversation-turn').length,
-      mountedMessages: document.querySelectorAll('.work-conversation__content .work-message').length,
-      pagingButtons: [...document.querySelectorAll('.work-conversation button')].filter(button => /查看更早消息|查看较新消息/.test(button.textContent ?? '')).length }))
+    result.integrity = await page.evaluate(() => {
+      const window = document.querySelector('.conversation-turn-window')
+      return { mountedTurns: window?.querySelectorAll('.conversation-turn-window__row').length ?? document.querySelectorAll('.work-conversation__content .work-conversation-turn').length,
+        catalogTurns: Number(window?.getAttribute('data-window-count')),
+        mountedMessages: document.querySelectorAll('.work-conversation__content .work-message').length,
+        pagingButtons: [...document.querySelectorAll('.work-conversation button')].filter(button => /查看更早消息|查看较新消息/.test(button.textContent ?? '')).length }
+    })
     result.scrollChecks = result.phases.filter(phase => phase.name.includes('native-thumb')).map(phase => ({ phase: phase.name,
       supported: phase.details?.supported ?? false, allTargetsReached: phase.details?.allTargetsReached ?? false,
       stable: phase.details?.stable === true && phase.geometrySummary.stableHeight === true && phase.geometrySummary.stableViewport === true }))
@@ -583,12 +647,27 @@ async function runScenario(electron, databaseFile, scenario, output, appEntry, s
   } catch (error) {
     result.failure = String(error)
     progress('failed')
-    if (page && !page.isClosed()) result.failureState = await page.evaluate(key => {
+    if (page && !page.isClosed()) result.failureState = await page.evaluate(async key => {
       const state = JSON.parse(localStorage.getItem(key) ?? '{}')
+      const loaded = await window.aether?.storage?.loadAll?.().catch(() => null)
+      const utility = loaded?.entries?.[key]
       return { taskCount: state.tasks?.length ?? 0, activeTaskId: state.activeTaskId ?? null,
+        utilityTaskCount: Array.isArray(utility?.tasks) ? utility.tasks.length : null,
+        utilityActiveTaskId: utility?.activeTaskId ?? null,
         sidebarRows: document.querySelectorAll('.work-sidebar__task-row').length,
         mountedTurns: document.querySelectorAll('.work-conversation-turn').length,
-        heading: document.querySelector('.work-task-heading h1')?.textContent ?? null }
+        heading: document.querySelector('.work-task-heading h1')?.textContent ?? null,
+        windowAttrs: (() => { const node = document.querySelector('.conversation-turn-window'); return node ? Object.fromEntries([...node.attributes].map(attribute => [attribute.name, attribute.value])) : null })(),
+        contentChildren: document.querySelector('.work-conversation__content')?.children.length ?? null,
+        historyPreparing: document.querySelector('.work-conversation')?.getAttribute('data-history-preparing') ?? null,
+        readinessSignals: (() => {
+          const conversation = document.querySelector('.work-conversation'), scroll = conversation?.querySelector('.work-conversation__scroll'), content = scroll?.querySelector('.work-conversation__content'), node = content?.querySelector('.conversation-turn-window')
+          return { conversation: Boolean(conversation), scroll: Boolean(scroll), content: Boolean(content), window: Boolean(node), catalogCount: Number(node?.getAttribute('data-window-count')), mounted: content?.querySelectorAll('.work-conversation-turn').length ?? 0,
+            preparing: conversation?.getAttribute('data-history-preparing') ?? null, ariaBusy: scroll?.getAttribute('aria-busy') ?? null, preparingNode: Boolean(conversation?.querySelector('.work-conversation__preparing')), loadingNode: Boolean(conversation?.querySelector('.work-loading')), visibility: scroll ? getComputedStyle(scroll).visibility : null, rects: scroll?.getClientRects().length ?? 0 }
+        })(),
+        bodyText: (document.body.innerText ?? '').slice(0, 3000),
+        rootText: document.querySelector('#root')?.textContent?.slice(0, 2000) ?? null,
+        view: (() => { try { return JSON.parse(localStorage.getItem('aether.work.view.v1') ?? 'null') } catch { return null } })() }
     }, storageKey).catch(() => null)
     if (page && !page.isClosed()) await page.screenshot({ path: inside(path.join(directory, 'failure.png')), timeout: 5000 }).catch(() => {})
   } finally {

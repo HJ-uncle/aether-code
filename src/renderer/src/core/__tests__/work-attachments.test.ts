@@ -202,3 +202,17 @@ test('bidirectional strip/inline movement preserves order, source promotion and 
   expect(inlineAttachmentDragId(JSON.stringify({ owner: 'o', key: 'k' }))).toBeNull()
   expect(inlineAttachmentDragId('invalid')).toBeNull()
 })
+
+test('attachment sha256 persists valid digests and survives metadata merging', () => {
+  const upper = 'A'.repeat(64)
+  const lower = 'a'.repeat(64)
+  const valid = { ...file('same.png', 'same.png'), type: 'image/png', sha256: upper }
+  const invalid = { ...file('bad.png', 'bad.png'), type: 'image/png', sha256: 'not-a-digest' }
+  const state = normalizeSessionState({ homeAttachments: [valid, invalid], homeSources: [valid] })
+  expect(state.homeAttachments[0].sha256).toBe(lower)
+  expect(state.homeAttachments[1].sha256).toBeUndefined()
+  expect(state.homeSources[0].sha256).toBe(lower)
+
+  const replayed = { ...file('same.png', 'same.png'), type: 'image/png' }
+  expect(mergeSessionAttachments([replayed], [{ ...replayed, sha256: lower }])[0].sha256).toBe(lower)
+})

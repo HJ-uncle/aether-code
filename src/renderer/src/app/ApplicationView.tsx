@@ -1228,6 +1228,7 @@ export function ApplicationView({ renderSettings }: {
             <div
               className="work-task-body"
               data-workspace={workspaceMotion.present}
+              data-workspace-open={view.workspace}
               data-pane={view.pane}
               style={{ '--work-conversation-ratio': `${view.ratio}%` } as CSSProperties}
             >

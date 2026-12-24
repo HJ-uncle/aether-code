@@ -2,13 +2,13 @@ import { app } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { parseEngineManifest, type EngineManifest } from './protocol'
 import { selectRuntimeEntry } from './runtime-location'
 import { canImportLocalRuntime } from './runtime-import-support'
 import { preparePackagedRuntime } from './packaged-runtime'
 import { localToolchainEnvironment } from '../local-toolchains'
+import { resolveEngineGlobalDir } from './ffmpeg-paths'
 import { developmentRuntimeEnvironment } from './development-runtime'
 import { getActiveRuntimeId, getLocalRuntimeRoot } from './local-runtime-store'
 import { getReadyBundledRuntimeRoot, hasBundledEngineArchive, hasBundledEngineManifest, readBundledEngineBundle } from './bundled-archive'
@@ -32,10 +32,7 @@ export function enginePlatform(): string {
  * are stored in the file backends selected by the Engine profile.
  */
 export function engineGlobalDir(): string {
-  const explicit = process.env.AETHER_GLOBAL_DIR?.trim()
-  if (explicit) return explicit
-  if (process.env.PLAYWRIGHT_TEST || process.env.VITEST || process.env.NODE_ENV === 'test') return join(homedir(), '.aether-test')
-  return app.isPackaged ? join(homedir(), '.aether') : join(homedir(), '.aether-dev')
+  return resolveEngineGlobalDir()
 }
 
 export function engineDataFile(): string {

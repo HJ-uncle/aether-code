@@ -123,14 +123,25 @@ const GAP = 20, ROW_GAP = 28, GROUP_GAP = 56, LINE_GAP = 72, NOTE_SIZE = { width
 
 function visualBoxSize(naturalWidth: number, naturalHeight: number, maxDim = 288, minDim = 112): Size {
   const ratio = naturalWidth / naturalHeight
-  if (ratio >= 1) {
-    const width = clamp(Math.round(Math.min(maxDim, 196 * Math.sqrt(ratio))), 168, maxDim)
-    const height = clamp(Math.round(width / ratio), minDim, maxDim)
-    return { width, height }
+  let width = 196 * Math.sqrt(ratio)
+  let height = width / ratio
+  // Scale proportionally so small minor axes stay usable without distorting the true ratio.
+  const minor = Math.min(width, height)
+  if (minor < minDim) {
+    const up = minDim / minor
+    width *= up
+    height *= up
   }
-  const height = clamp(Math.round(Math.min(maxDim, 196 / Math.sqrt(ratio))), 168, maxDim)
-  const width = clamp(Math.round(height * ratio), minDim, maxDim)
-  return { width, height }
+  const major = Math.max(width, height)
+  if (major > maxDim) {
+    const down = maxDim / major
+    width *= down
+    height *= down
+  }
+  return {
+    width: Math.max(72, Math.round(width)),
+    height: Math.max(72, Math.round(height))
+  }
 }
 
 function mediaBoxSize(mediaKind: 'video' | 'audio', natural?: { width?: number; height?: number }): Size {
@@ -1749,7 +1760,7 @@ export class CanvasBoard {
   private mediaNode(ref: MediaReference, nodes: readonly CanvasNode[], frameId?: string, automatic = false, spatial?: CanvasProjectionBatch['spatial']): CanvasMedia {
     const item = ref.result.items[0]
     const reserved = frameId ? this.frameBoxes.get(frameId) : undefined
-    const dims = frameId && reserved ? mediaBoxSize(ref.mediaKind) : mediaBoxSize(ref.mediaKind, { width: item.width, height: item.height })
+    const dims = mediaBoxSize(ref.mediaKind, { width: item.width, height: item.height })
     const id = reserved ? frameId! : crypto.randomUUID()
     const point = reserved ?? (automatic ? this.automaticPoint(dims, nodes, { turnId: ref.result.turnId,
       reference: this.reference(nodes, frameId ? this.mediaHints.get(frameId) : undefined) }, spatial) : this.freePoint(dims, undefined, nodes, false, spatial))
@@ -1785,7 +1796,7 @@ export class CanvasBoard {
     let changed = false
     const nodes = this.snapshot().nodes.map(node => {
       const size = sizes.get(node.id)
-      if (!size || this.automaticBoxes.has(node.id) || (node.kind !== 'image' && !(node.kind === 'media' && node.mediaKind === 'video'))) return node
+      if (!size || (node.kind !== 'image' && !(node.kind === 'media' && node.mediaKind === 'video'))) return node
       const { width, height } = size
       if (!finite(width) || !finite(height) || width <= 0 || height <= 0) return node
       const box = node.kind === 'media' ? mediaBoxSize('video', size) : visualBoxSize(width, height, node.input ? 240 : 288, 112)
@@ -1926,7 +1937,7 @@ export class CanvasBoard {
       const nextMedia = savedMedia && sameAssetContent(savedMedia.result.items[0], ref.result.items[0])
         ? { kind: 'media' as const, id: savedMedia.id, x: savedMedia.x, y: savedMedia.y, width: savedMedia.width, height: savedMedia.height, ...ref }
         : frame ? { kind: 'media' as const, id: frame.id, x: frame.x, y: frame.y,
-          ...mediaBoxSize(ref.mediaKind), ...ref }
+          ...mediaBoxSize(ref.mediaKind, { width: ref.result.items[0].width, height: ref.result.items[0].height }), ...ref }
         : this.mediaNode(ref, nodes, frameId, true, batch.spatial)
       if (frame) {
         nodes[frameIndex] = nextMedia

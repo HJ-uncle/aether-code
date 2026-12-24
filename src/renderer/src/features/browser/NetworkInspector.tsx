@@ -340,6 +340,7 @@ export function NetworkInspector({
           defaultRatio={50}
           min={20}
           max={75}
+          listPosition="end"
           enabled={Boolean(selectedId)}
           list={<div className="network-list">
             <div className="network-list__scroll" aria-busy={!data}>

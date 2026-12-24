@@ -156,14 +156,17 @@ export function useNotebook() {
     }
     return true
   }
-  function remove() {
-    try { localStorage.removeItem(prefix + note.id) } catch { setError('删除失败，本机数据未更改'); return false }
-    clearTimeout(timer.current)
-    pending.current = null
+  function remove(targetId = note.id) {
+    const isActive = targetId === note.id
+    try { localStorage.removeItem(prefix + targetId) } catch { setError('删除失败，本机数据未更改'); return false }
+    if (pending.current?.id === targetId) {
+      clearTimeout(timer.current)
+      pending.current = null
+    }
     setError('')
-    const rest = notes.filter(n => n.id !== note.id)
+    const rest = notes.filter(n => n.id !== targetId)
     setNotes(rest.length ? rest : [empty()])
-    setId('')
+    if (isActive) setId('')
     return true
   }
   return { notes, note, update, updateById, markUsed, createWithText, select, remove, flush, error, warning: initial.warning }

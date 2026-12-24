@@ -4,14 +4,15 @@
     <li>运行中「立即补充」与「下一轮」队列的界面入口与控制操作</li>
     <li>用户消息 6 项悬停操作、仅「回退文件」撤回磁盘改动，以及多选对话入口</li>
     <li>右侧「成果」页签 4 种改动评审视角、工作台快捷模板与会话深链接打开方式</li>
-    <li>全屏图片标注按钮、AI 画布短片工作流 3 视图与 FFmpeg 安装向导</li>
+    <li>全屏图片查看与标注编辑器工具栏及输出按钮</li>
   </ul>
 </div>
 
-<p>在长任务推进与多模态制作中，你常需要边跑边补充指引、精准撤回某轮文件修改、在图上圈出修改位置，或把镜头与配音合成为成片。本页给出这些进阶功能的完整界面路径。</p>
+<p>在长任务推进与多模态制作中，你常需要边跑边补充指引、精准撤回某轮文件修改，或在图上圈出修改位置指导改图。本页给出这些进阶功能的完整界面路径。</p>
 
 <h2 id="followup-and-queue">运行中补充与「下一轮」队列</h2>
 <ul>
+<li>每个阶段从第一次工具调用起就默认收起，只显示一行摘要。点击摘要可查看执行记录；手动展开后，同一阶段新增工具调用不会自动收起列表。</li>
 <li>开启任务模式时，任务清单显示在<strong>「过程」</strong>底部，位于执行记录之后。运行结束后可重新展开「过程」，查看任务状态、优先级和说明。</li>
 <li>关闭任务模式不会禁用计划。执行记录按时间顺序显示，本轮回复底部的「任务清单」默认收起，显示完成数量和当前步骤。点击标题可展开所有任务，按原顺序查看标题和状态。运行结束后清单消失。</li>
 <li>开启任务模式且计划分为目标和步骤时，清单只按一级目标统计完成情况。展开目标可查看二级步骤及已有的进展和结果。没有层级的旧计划仍按原顺序平铺显示。</li>
@@ -57,7 +58,8 @@
   <li><strong>多选对话导出入口</strong>：如需勾选多条消息导出，请点击会话顶栏的<strong>「任务更多操作（...）」</strong>或顶部菜单<strong>「任务」→「选择对话」</strong>（不在单条消息悬停栏中）。</li>
 </ul>
 
-<p>点击回复中<strong>「已修改 N 个文件」</strong>，可在悬浮卡片里查看本轮文件列表，不会推移对话正文。有完整文本快照时，文件旁会显示新增和删除行数（如 <code>+12 −3</code>）。点击卡片右上角的<strong>「查看成果」</strong>，即可在右侧「成果」页签查看文件；能识别所属轮次时，列表会聚焦本轮改动。有可撤回的改动时，可点击旁边的<strong>「撤回修改」</strong>并确认。再次点击入口、点击卡片外或按 <kbd>Esc</kbd> 即可关闭。</p>
+<p>当回复中并排显示「已修改 N 个文件」和「共 N 步」时，点击「共 N 步」可展开或收起执行过程。点击<strong>「已修改 N 个文件」</strong>，可在悬浮卡片里查看本轮文件列表，不会推移对话正文。有完整文本快照时，文件旁会显示新增和删除行数（如 <code>+12 −3</code>）。</p>
+<p>点击卡片右上角的<strong>「查看成果」</strong>，即可在右侧「成果」页签查看文件；能识别所属轮次时，列表会聚焦本轮改动。有可撤回的改动时，可点击旁边的<strong>「撤回修改」</strong>并确认。再次点击入口、点击卡片外或按 <kbd>Esc</kbd> 即可关闭。</p>
 
 <h3 id="change-review-tree">右侧「成果」页签的文件变更评审树</h3>
 <p>点击对话流中的文件改动摘要卡片、从顶部菜单点<strong>「查看 → 工作区 → 文件改动」</strong>，或在无其他交付文件时直接切到右侧<strong>「成果」</strong>页签，即可通过顶部视角下拉框审查 AI 的文件修改：</p>
@@ -86,52 +88,3 @@
   <li><strong>浏览与标注工具</strong>：支持缩放（<kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd>）、翻页（<kbd>←</kbd> / <kbd>→</kbd>）、旋转与「关联图片」分支切换；内置移动、<strong>画笔</strong>、箭头、矩形、椭圆、<strong>文字</strong>与橡皮擦，可调颜色与线宽并支持撤销/重做（<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd>、<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Y</kbd>）。</li>
   <li><strong>底部操作按钮</strong>：标注完成后，通过查看器底部的<strong>「复制图片」</strong>（<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>C</kbd>）、<strong>「引用到会话」</strong>（将圈画后的图片加入对话输入框指导 AI 改图）、<strong>「应用编辑」</strong>（仅打开未发送的输入区草稿图片时出现，写回草稿）或<strong>「另存为」</strong>（<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd>）完成输出。</li>
 </ul>
-
-<h2 id="media-studio-workflow">AI 画布短片工作流</h2>
-<p>在右侧<strong>「AI 画布」</strong>工具栏点击<strong>「短片工作流」</strong>，或右键画布图片卡片点击<strong>「导入短片工作流」</strong>，即可进入多节点音视频短片制作空间（基础画布操作见 <a href="multimedia.html#ai-canvas">AI 画布联动</a>）。</p>
-
-<h3 id="studio-views">三个视图与六类节点</h3>
-<p>短片工作流支持<strong>「分镜」「静帧」「视频镜头」「旁白配音」「音频转写」「成片合成」</strong>六类有向无环节点（单图上限 <strong>200 个节点 / 400 条连线</strong>）；背景音乐无需节点，直接在「时间线」点击<strong>「+ 导入背景音」</strong>添加。顶部三个视图衔接全流程：</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>工作流视图</th>
-      <th>核心用途</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td class="nowrap">执行图</td>
-      <td>可视化串联「分镜」「静帧」「视频镜头」「旁白配音」「音频转写」「成片合成」六类节点，清晰追踪首尾帧与音频输入连线</td>
-    </tr>
-    <tr>
-      <td class="nowrap">时间线</td>
-      <td>编排视频镜头、旁白与通过「+ 导入背景音」加入的配乐，按需裁剪起止点，并直接配置输出分辨率、帧率与触发 MP4 成片导出</td>
-    </tr>
-    <tr>
-      <td class="nowrap">成片与资产</td>
-      <td>集中播放、核对与下载已导出的 MP4 成片及归档媒体资产；上游异步生成作业由顶部状态横幅统一展示进度，支持「取消作业」，异常中断进入「待人工核对」后可点「续查状态」或「确认失败」</td>
-    </tr>
-  </tbody>
-</table>
-
-<h3 id="studio-limits-and-ffmpeg">成片导出规格与 FFmpeg 向导</h3>
-<ul>
-  <li><strong>时间线与画质上限</strong>：单次 MP4 合成最多支持 <strong>32 个视频片段</strong>、<strong>8 条音轨</strong>、总时长最长 <strong>10 分钟</strong>；输出宽高须为偶数（宽 <code>160–1920</code>、高 <code>160–1080</code>），帧率 <code>12–60 fps</code>（最高 <strong>1080p / 60 fps</strong>）。</li>
-  <li><strong>本机 FFmpeg 安装向导</strong>：导出 MP4 需要 FFmpeg、FFprobe 和 H.264 / AAC 编码支持。未检测到可用环境时，可选<strong>「一键安装 FFmpeg」</strong>（安装到 Aether 托管目录）、<strong>「选择已有目录」</strong>与<strong>「重新检测」</strong>；开始一键安装后显示<strong>「取消安装」</strong>。</li>
-  <li><strong>系统安装指引</strong>：本机引擎确认 FFmpeg 未就绪后，向导按当前平台显示供管理员操作的步骤，不自动安装或修改系统设置。
-    <ul>
-      <li><strong>Windows</strong>：装到所有用户可用的目录。在「编辑系统环境变量 → 环境变量」中，将含有两个程序的 <code>bin</code> 新增到系统变量 <code>Path</code>，而不是用户 <code>Path</code>。修改后若仍检测不到，请重启 Aether 再试。</li>
-      <li><strong>Linux</strong>：通过发行版包管理器为系统安装。Ubuntu / Debian 可运行 <code>sudo apt install ffmpeg</code>。</li>
-      <li><strong>macOS</strong>：按 Apple Silicon 或 Intel 选择二进制文件，装到所有用户可执行、仅管理员可写的目录，例如 <code>/usr/local/bin</code>。</li>
-    </ul>
-    安装后点击<strong>「重新检测」</strong>。若仍未识别，可点<strong>「选择已有目录」</strong>，选中同时包含两个程序的目录。
-  </li>
-  <li><strong>远端引擎环境要求</strong>：若当前连接的是远端引擎，无法由本机向导代装，需在远端主机自行安装包含 H.264 与 AAC 编码器的 FFmpeg 及 FFprobe 后，回到界面点击<strong>「重新检测」</strong>。</li>
-</ul>
-
-<div class="callout">
-  <p class="callout__title">提示</p>
-  <p>短片工作流的静帧、视频镜头、旁白配音与音频转写分别调用对应的媒体委派模型（背景音乐可在会话中由文生音乐生成后经「+ 导入背景音」加入），开始前请先在<strong>「设置 → 工作区 → 模型」</strong>（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>）完成默认模型指派（详见 <a href="models-overview.html#media-slots">五项媒体委派槽位</a>）。</p>
-</div>

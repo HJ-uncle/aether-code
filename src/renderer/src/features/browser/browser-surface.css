@@ -1,7 +1,8 @@
 /* Work keeps one quiet navigation row; display controls stay in an anchored panel. */
 .browser-view[data-browser-surface-mode='work'] .browser-navigation {
-  min-height: 40px;
-  padding: 6px var(--space-2);
+  box-sizing: border-box;
+  min-height: var(--chrome-h);
+  padding: 0 var(--space-2);
   gap: 3px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border);

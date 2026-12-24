@@ -15,7 +15,6 @@
 | 项目引擎启动配置 | `.ae/aether.json` | 新文件存在即选用；否则读 `.aether/aether.json`，再与用户级配置合并，项目字段优先 |
 | 项目上下文 | `.ae/AE.md` | 新文件存在时只读这一份项目上下文；不存在时同时读取 `.aether/AE.md` 与根目录 `AE.md`，并额外拼接用户级 `AE.md` |
 | 代码图缓存 | `.ae/codegraph.db` 及相应 WAL／SHM 等 | 代码图模块固定设置 `CODEGRAPH_DIR=.ae`；重新索引生成新缓存，不迁移或删除旧 `.codegraph/` |
-| OpenSpec 与讨论预览 | `.ae/openspec/changes/`、`.ae/brainstorm/` | 对应技能／脚本采用这些路径；不是所有会话自动生成的目录 |
 | Agent 计划、临时脚本与日志 | `.ae/plans/`、`.ae/tmp/`、`.ae/logs/` | 属于提示与技能中的默认工作约定，用户或项目明确指定位置时按其要求 |
 | Git 协调锁 | 非仓库回退锁可位于 `.ae/git-operation.lock`；克隆协调使用父目录 `.ae/git-clones/` | 已有 Git 仓库可能在实际 Git 目录使用锁；不能把这些运行锁当普通历史缓存删除 |
 

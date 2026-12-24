@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { RESULT_IMAGE_UNAVAILABLE_MESSAGE } from '@shared/ipc'
 import { cancelResultImageThumbnail, readResultImage, readResultImageThumbnail, requestOrThrow } from '@renderer/core/engine/client'
@@ -11,6 +11,8 @@ import { ThumbnailPriorityQueue, type ThumbnailPriority } from './thumbnail-prio
 interface CacheEntry { promise: Promise<FinalResultAsset>; size: number }
 const cache = new Map<string, CacheEntry>()
 const CACHE_BYTES = 64 * 1024 * 1024
+/** Only auto-upgrade previews to full originals when the file stays bounded. */
+export const MAX_INLINE_ORIGINAL_BYTES = 8 * 1024 * 1024
 let cacheSource = -1
 
 function assetKey(result: FinalResult, item: FinalResultItem, source: number): string {
@@ -271,6 +273,50 @@ export async function prewarmFinalResultThumbnail(result: FinalResult, item: Fin
   await loadThumbnail(result, item, source, assetKey(result, item, source), signal, true, 'background')
 }
 
+export interface CachedThumbnailLease {
+  entry: CachedThumbnail
+  url: string
+  width: number
+  height: number
+  release: () => void
+}
+
+/**
+ * Synchronously leases an already-authorized, cached thumbnail so switching
+ * frames inside a gallery can reuse the decoded bitmap before browser paint.
+ */
+export function acquireCachedThumbnail(
+  result: FinalResult,
+  item: FinalResultItem,
+  source = getEngineSource(),
+  key = assetKey(result, item, source)
+): CachedThumbnailLease | undefined {
+  if (thumbnailSource !== source || !supportsResultImageThumbnail(item.mimeType)) return undefined
+  try {
+    assertPublishedAsset(result, item, source)
+  } catch {
+    return undefined
+  }
+  const access = authorizedThumbnails.get(key)
+  const entry = access ? cachedThumbnail(access) : undefined
+  if (!entry) return undefined
+  entry.users++
+  entry.url ??= URL.createObjectURL(entry.blob)
+  let released = false
+  return {
+    entry,
+    url: entry.url,
+    width: entry.width,
+    height: entry.height,
+    release: () => {
+      if (released) return
+      released = true
+      entry.users--
+      revokeThumbnail(entry)
+    }
+  }
+}
+
 export function useFinalResultThumbnail(result: FinalResult, item: FinalResultItem, fetchMissing: boolean, retainWhenHidden = false, priority: ThumbnailPriority = 'near'): {
   url?: string; width?: number; height?: number; loading: boolean; error?: string; current: boolean; source: number; retry: () => void
 } {
@@ -288,8 +334,8 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
     entry.users--
     revokeThumbnail(entry)
   }, [])
-  useEffect(() => () => { releaseHeld() }, [key, source, ownerSource, attempt, releaseHeld])
-  useEffect(() => {
+  useLayoutEffect(() => () => { releaseHeld() }, [key, source, ownerSource, attempt, releaseHeld])
+  useLayoutEffect(() => {
     if (!current || (!fetchMissing && !retainWhenHidden)) {
       if (held.current) {
         releaseHeld()
@@ -302,6 +348,12 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
     if (held.current) return
     if (!supportsResultImageThumbnail(item.mimeType)) {
       if (fetchMissing) setLoaded({ key, attempt, error: '图片暂时无法显示' })
+      return
+    }
+    const hit = acquireCachedThumbnail(result, item, source, key)
+    if (hit) {
+      held.current = hit.entry
+      setLoaded({ key, attempt, url: hit.url, width: hit.width, height: hit.height })
       return
     }
     const controller = new AbortController()
@@ -333,6 +385,78 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
     source: ownerSource,
     retry
   }
+}
+
+export function getFinalResultMemoryCacheStats(): {
+  thumbnailCount: number
+  thumbnailBytes: number
+  originalCount: number
+  originalBytes: number
+} {
+  let originalBytes = 0
+  for (const entry of cache.values()) originalBytes += entry.size
+  return {
+    thumbnailCount: thumbnails.size,
+    thumbnailBytes,
+    originalCount: cache.size,
+    originalBytes
+  }
+}
+
+export function clearFinalResultMemoryCache(): {
+  clearedThumbnails: number
+  clearedOriginals: number
+} {
+  const clearedThumbnails = thumbnails.size
+  const clearedOriginals = cache.size
+  for (const [k, entry] of [...thumbnails.entries()]) evictThumbnail(k, entry)
+  authorizedThumbnails.clear()
+  unavailableThumbnails.clear()
+  cache.clear()
+  return { clearedThumbnails, clearedOriginals }
+}
+
+/**
+ * Smoothly upgrades a rendered thumbnail to the full original once decoded off-thread.
+ * Keeps the thumbnail visible during load/decode or failure, and skips originals when
+ * ineligible (size threshold, hidden, or zooming out) so scroll and memory stay light.
+ */
+export function useProgressiveOriginalUrl(
+  result: FinalResult,
+  item: FinalResultItem,
+  eligible: boolean,
+  deferFetch = false
+): string | undefined {
+  const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
+  const identity = assetKey(result, item, source)
+  const [activatedKey, setActivatedKey] = useState('')
+  const isActivated = eligible && activatedKey === identity
+  const shouldLoad = eligible && (!deferFetch || isActivated)
+  useEffect(() => {
+    if (shouldLoad && activatedKey !== identity) setActivatedKey(identity)
+    else if (!eligible && activatedKey === identity) setActivatedKey('')
+  }, [shouldLoad, eligible, activatedKey, identity])
+  const { asset } = useFinalResultAsset(result, item, shouldLoad)
+  const originalUrl = useFinalAssetUrl(asset)
+  const [decodedUrl, setDecodedUrl] = useState<string>()
+  useEffect(() => {
+    if (!eligible || !originalUrl) {
+      setDecodedUrl(undefined)
+      return
+    }
+    let cancelled = false
+    const probe = new Image()
+    probe.decoding = 'async'
+    probe.src = originalUrl
+    const ready = typeof probe.decode === 'function' ? probe.decode() : Promise.resolve()
+    ready.then(() => {
+      if (!cancelled) setDecodedUrl(originalUrl)
+    }, () => {
+      if (!cancelled) setDecodedUrl(undefined)
+    })
+    return () => { cancelled = true }
+  }, [eligible, originalUrl])
+  return eligible && originalUrl && decodedUrl === originalUrl ? originalUrl : undefined
 }
 
 // The conversation and its canvas often display the very same original. Share one Blob URL

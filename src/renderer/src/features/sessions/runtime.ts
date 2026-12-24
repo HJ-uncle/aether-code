@@ -3197,10 +3197,44 @@ export function useSessionController(options?: SessionControllerOptions) {
           assertEngineSource(epoch)
           const bytes = await file.arrayBuffer()
           const data = new Uint8Array(bytes)
-          const sha256 = selectingBase ? await attachmentSha256(bytes) : undefined
+          const sha256 = await attachmentSha256(bytes)
           assertEngineSource(epoch)
           imageEdit?.assertCurrent()
           checkOwner()
+          // 内容去重：同一任务里若已有相同大小与 SHA-256 的原件，直接复用，避免重复落盘和重复占用空间。
+          const canReuseByDigest = !imageEdit?.replacePath && !selectingBase && !imageEdit?.sourceImage && !imageEdit?.sourceAttachment
+          if (canReuseByDigest) {
+            const latestState = getSessionState(source)
+            const currentOwner = latestState.tasks.find(item => item.id === sessionId)
+            const existingPool = [
+              ...(currentOwner?.attachments ?? latestState.homeAttachments),
+              ...(currentOwner?.sources ?? latestState.homeSources)
+            ]
+            const existing = existingPool.find(item =>
+              item.sha256 === sha256 && item.size === data.byteLength && (!remote || Boolean(item.remoteUploadId))
+            )
+            if (existing) {
+              if (!referenceOnly) {
+                const reused: ChatAttachment = { ...existing, sha256 }
+                updateSessionState(source, previous => {
+                  imageEdit?.assertCurrent()
+                  const owner = previous.tasks.find(item => item.id === sessionId)
+                  if (owner) {
+                    if (!remote && owner.workspacePath !== root) throw new Error('附件所属工作目录已变化，请重新添加附件')
+                    return { ...previous, tasks: previous.tasks.map(item => item.id === owner.id
+                      ? { ...item, attachments: mergeSessionAttachments(item.attachments, [reused]) } : item) }
+                  }
+                  if (taskId || previous.homeSessionId !== sessionId || previous.homeWorkspacePath !== root)
+                    throw new Error('附件所属任务已变化，请返回原任务后重试')
+                  return { ...previous, homeAttachments: mergeSessionAttachments(previous.homeAttachments, [reused]) }
+                })
+                uploaded.push(reused)
+              } else {
+                uploaded.push(existing)
+              }
+              continue
+            }
+          }
           uploading?.()
           const requestId = crypto.randomUUID()
           const cancel = (): void => { void cancelAttachmentUpload(requestId).catch(() => undefined) }
@@ -3233,7 +3267,7 @@ export function useSessionController(options?: SessionControllerOptions) {
           imageEdit?.assertCurrent()
           if (selectingBase && result.size !== data.byteLength) throw new Error(INVALID_IMAGE_EDIT_BASE)
           const attachmentId = queued?.id ?? crypto.randomUUID()
-          const base = sha256 === undefined ? undefined : { attachmentId, sha256 }
+          const base = !selectingBase ? undefined : { attachmentId, sha256 }
           const attachment: ChatAttachment = {
             attachmentId,
             ...(imageEdit?.sourceImage ? { sourceImage: imageEdit.sourceImage } : {}),
@@ -3243,6 +3277,7 @@ export function useSessionController(options?: SessionControllerOptions) {
             name: file.name,
             type: file.type || 'application/octet-stream',
             size: result.size,
+            sha256,
             ...(base ? { inlineReference: true } : {})
           }
           updateSessionState(source, previous => {
@@ -3313,7 +3348,24 @@ export function useSessionController(options?: SessionControllerOptions) {
     if (!activeId && !initial.homeSessionId) updateSessionState(source, previous => ({ ...previous, homeSessionId: sessionId }))
     setError(null)
     const root = task ? task.workspacePath : initial.homeWorkspacePath
-    await Promise.all(files.map(file => uploads.add(sessionId, root, file, scratchAttachmentPath(file.name), runUpload)))
+    // 批量拖拽/粘贴时先按大小 + SHA-256 折叠同一批里的完全重复文件，避免并发落盘两份。
+    const seen = new Set<string>()
+    const uniqueFiles: File[] = []
+    for (const file of files) {
+      if (file.size <= 20 * 1024 * 1024) {
+        try {
+          const digest = await attachmentSha256(await file.arrayBuffer())
+          const key = `${file.size}:${digest}`
+          if (seen.has(key)) continue
+          seen.add(key)
+        } catch {
+          // 读字节失败时保留原项，交给后续上传链路报出真实错误。
+        }
+      }
+      uniqueFiles.push(file)
+    }
+    if (epoch !== getEngineSource() || getSessionState(source).activeTaskId !== activeId) return
+    await Promise.all(uniqueFiles.map(file => uploads.add(sessionId, root, file, scratchAttachmentPath(file.name), runUpload)))
   }, [uploads, runUpload, epoch, source, activeId])
 
   const addImage = useCallback(async (file: File, replacePath?: string, sourceImage?: ChatAttachment['sourceImage'], sourceAttachment?: ChatAttachment['sourceAttachment']): Promise<void> => {
@@ -3613,16 +3665,21 @@ export function useSessionController(options?: SessionControllerOptions) {
 
   const removeAttachment = useCallback((path: string): void => {
     if (epoch !== getEngineSource() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId) return
+    const currentTask = activeId ? getSessionState(source).tasks.find(task => task.id === activeId) : undefined
+    const currentRemoved = currentTask?.attachments.find(item => item.path === path)
+    if (currentTask?.imageEditBase && currentRemoved && currentTask.imageEditBase.attachmentId === currentRemoved.attachmentId) {
+      invalidateImageBaseSelection()
+    }
     updateSessionState(source, previous => activeId
       ? { ...previous, tasks: previous.tasks.map(task => {
           if (task.id !== activeId) return task
           const removed = task.attachments.find(item => item.path === path)
           if (!removed) return task
           return { ...task, attachments: task.attachments.filter(item => item.path !== path),
-            ...(task.imageEditBase && task.imageEditBase.attachmentId === removed.attachmentId ? { imageEditBase: null } : {}) }
+            ...(task.imageEditBase && task.imageEditBase.attachmentId === removed.attachmentId ? { imageEditBase: undefined } : {}) }
         }) }
       : { ...previous, homeAttachments: previous.homeAttachments.filter(item => item.path !== path) })
-  }, [source, activeId, epoch, selectedView])
+  }, [source, activeId, epoch, selectedView, invalidateImageBaseSelection])
   const reorderAttachments = useCallback((ids: readonly string[]): void => {
     assertEngineSource(epoch)
     updateSessionState(source, previous => activeId
@@ -3744,7 +3801,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     [activeId, chat.loadArchive]
   )
   const loadDisplayTurn = useCallback(
-    (userMessageId?: string, complete = false, background = false) => activeId ? chat.loadDisplayTurn(activeId, userMessageId, complete, background) : Promise.resolve(false),
+    (userMessageId?: string, complete = false, background = false, fullBodies = false) => activeId ? chat.loadDisplayTurn(activeId, userMessageId, complete, background, fullBodies) : Promise.resolve(false),
     [activeId, chat.loadDisplayTurn]
   )
   const clearError = useCallback(() => setError(null), [])

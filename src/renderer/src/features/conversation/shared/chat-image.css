@@ -1,3 +1,47 @@
+.md-image-link,
+.md a.md-image-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 10px 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.4;
+  text-decoration: none;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.md a.md-image-link:hover,
+.md a.md-image-link:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.md-image-link__icon {
+  flex: 0 0 auto;
+  color: var(--fg-muted);
+}
+
+.md-image-link__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-image-link--unavailable {
+  color: var(--fg-muted);
+  cursor: default;
+}
+
 .md-image {
   display: inline-block;
   max-width: 100%;

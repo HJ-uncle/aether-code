@@ -15,7 +15,13 @@ import { registerBrowserIpc } from './browser-ipc'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { initializeNativeDiagnostics } from './native-diagnostics'
 import { configureGraphics, confirmGraphicsStartup, initializeGraphicsRecovery } from './graphics'
-import { describeRendererGoneReason, RendererRecoveryTracker } from './renderer-recovery'
+import {
+  describeRendererGoneReason,
+  forceCrashUnresponsiveRenderer,
+  reloadRendererAfterCrash,
+  RendererRecoveryTracker,
+  showUnresponsiveRecoveryDialog
+} from './renderer-recovery'
 import { workbenchEntryUrl, workbenchPreloadArguments } from './ipc-security'
 import { isTrustedWorkbenchUrl } from '../shared/workbench-url'
 import { configureLaunchInstance } from './instance-profile'
@@ -194,6 +200,7 @@ function createWindow(): void {
 
   let recoveryDialogOpen = false
   let unresponsiveTimer: NodeJS.Timeout | null = null
+  let intentionalRendererRecoveryPending = false
   const clearUnresponsiveTimer = (): void => {
     if (!unresponsiveTimer) return
     clearTimeout(unresponsiveTimer)
@@ -205,6 +212,20 @@ function createWindow(): void {
     console.error(
       `[aether-ide] renderer process exited: reason=${details.reason} exitCode=${details.exitCode}`
     )
+    if (intentionalRendererRecoveryPending) {
+      intentionalRendererRecoveryPending = false
+      console.warn('[aether-ide] renderer exit was caused by manual unresponsive recovery')
+      // Wait until Chromium has detached the crashed renderer before reloading;
+      // a reload in the forcefullyCrashRenderer call stack can be ignored.
+      setTimeout(() => {
+        if (mainWindow.isDestroyed()) return
+        const reloaded = reloadRendererAfterCrash(mainWindow, error => {
+          console.error('[aether-ide] renderer reload after manual recovery failed:', error)
+        })
+        if (!reloaded && !mainWindow.isDestroyed()) loadMainWindowEntry(mainWindow)
+      }, 100)
+      return
+    }
     const action = rendererRecovery.onRendererGone(details.reason, Date.now(), appQuitting)
     if (action === 'ignore' || mainWindow.isDestroyed()) return
     if (action === 'reload') {
@@ -246,22 +267,20 @@ function createWindow(): void {
       unresponsiveTimer = null
       if (appQuitting || recoveryDialogOpen || mainWindow.isDestroyed()) return
       recoveryDialogOpen = true
-      void dialog.showMessageBox(mainWindow, {
-        type: 'warning',
-        title: 'Aether 页面暂时无响应',
-        message: '界面长时间未响应，可能正在处理高分辨率大图或繁重渲染。',
-        detail: '可以选择继续等待，或立即重新加载界面恢复操作（后台任务会继续运行）。',
-        buttons: ['继续等待', '重新加载界面'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true
-      }).then(({ response }) => {
-        if (mainWindow.isDestroyed()) return
-        if (response === 1) {
+      void showUnresponsiveRecoveryDialog(
+        options => dialog.showMessageBox(options),
+        () => {
+          if (mainWindow.isDestroyed()) return
           rendererRecovery.reset()
-          loadMainWindowEntry(mainWindow)
+          intentionalRendererRecoveryPending = true
+          const crashed = forceCrashUnresponsiveRenderer(mainWindow, error => {
+            intentionalRendererRecoveryPending = false
+            console.error('[aether-ide] forceful renderer recovery failed:', error)
+            if (!mainWindow.isDestroyed()) loadMainWindowEntry(mainWindow)
+          })
+          if (!crashed) intentionalRendererRecoveryPending = false
         }
-      }).catch(error => {
+      ).catch(error => {
         console.error('[aether-ide] failed to present unresponsive dialog:', error)
       }).finally(() => {
         recoveryDialogOpen = false

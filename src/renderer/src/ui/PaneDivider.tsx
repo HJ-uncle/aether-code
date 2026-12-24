@@ -81,7 +81,8 @@ export function SessionPanelDivider({
   label,
   min = 20,
   defaultRatio,
-  max = 60
+  max = 60,
+  reverse = false
 }: {
   ratio: number
   setRatio: (ratio: number) => void
@@ -89,6 +90,7 @@ export function SessionPanelDivider({
   min?: number
   defaultRatio?: number
   max?: number
+  reverse?: boolean
 }): JSX.Element {
   const drag = useRef<{ element: HTMLDivElement; parent: HTMLElement; startX: number; startRatio: number; width: number; next: number } | null>(null)
   const frame = useRef<number | null>(null)
@@ -132,7 +134,7 @@ export function SessionPanelDivider({
       onKeyDown={(event) => {
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
         event.preventDefault()
-        const delta = event.key === 'ArrowLeft' ? -2 : 2
+        const delta = (event.key === 'ArrowLeft' ? -2 : 2) * (reverse ? -1 : 1)
         setRatio(Math.max(min, Math.min(max, ratio + delta)))
       }}
       onPointerDown={(event) => {
@@ -146,12 +148,16 @@ export function SessionPanelDivider({
       onPointerMove={(event) => {
         const current = drag.current
         if (!current) return
-        current.next = sessionSplitRatio(current.startRatio, current.startX, event.clientX, current.width, min, max)
+        const pointerX = reverse ? current.startX * 2 - event.clientX : event.clientX
+        current.next = sessionSplitRatio(current.startRatio, current.startX, pointerX, current.width, min, max)
         if (frame.current === null) frame.current = requestAnimationFrame(() => { frame.current = null; paint() })
       }}
       onPointerUp={(event) => {
         const current = drag.current
-        if (current) current.next = sessionSplitRatio(current.startRatio, current.startX, event.clientX, current.width, min, max)
+        if (current) {
+          const pointerX = reverse ? current.startX * 2 - event.clientX : event.clientX
+          current.next = sessionSplitRatio(current.startRatio, current.startX, pointerX, current.width, min, max)
+        }
         finish(true)
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
       }}

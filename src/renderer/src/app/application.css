@@ -101,9 +101,9 @@
 .work-sidebar__resizer {
   position: absolute;
   top: 0;
-  right: -2px;
+  right: -6px;
   bottom: 0;
-  width: 4px;
+  width: 12px;
   cursor: col-resize;
   z-index: 6;
   touch-action: none;
@@ -1285,10 +1285,6 @@
   line-height: 20px;
   user-select: none;
 }
-.work-message__processing > .ui-spinner {
-  flex: 0 0 auto;
-  color: var(--fg-muted);
-}
 .work-message__processing-text {
   display: inline-block;
   color: var(--fg-muted);
@@ -1758,6 +1754,18 @@
 .work-run-status-tray--docked {
   margin-inline: -14px;
 }
+/* The composer grows upward. Slide the row within its clip, never over the draft. */
+@media (prefers-reduced-motion: no-preference) {
+  .work-run-status-tray--docked:not(.work-run-status-tray--pending) .work-run-status {
+    transition: translate var(--motion-enter) var(--motion-ease);
+  }
+  .work-run-status-tray--docked:not(.work-run-status-tray--pending):is([data-motion-state='entering'], [data-motion-state='closing']) .work-run-status {
+    translate: 0 12px;
+  }
+  .work-run-status-tray--docked[data-motion-state='closing'] .work-run-status {
+    transition-duration: var(--motion-exit);
+  }
+}
 /* The docked tray is rendered inside the composer shell, so it must not paint a
    second surface: its own fill turned the whole band into a gray slab against
    the composer underneath, and the command box and pager then each added yet
@@ -2174,14 +2182,14 @@
   min-height: 24px;
   border-radius: var(--radius-pill);
 }
-/* 垂直面板分隔条：4px 紧贴热区骑在接缝两侧，视觉上仅保留居中 1px 细线。 */
+/* 垂直面板分隔条：12px 热区骑在接缝两侧，零额外占位，视觉上仅保留居中 1px 细线。 */
 .work-divider,
 .work-panel-divider {
   position: relative;
   z-index: 2;
-  flex: 0 0 4px;
-  width: 4px;
-  margin: 0 -2px;
+  flex: 0 0 12px;
+  width: 12px;
+  margin: 0 -6px;
   cursor: col-resize;
   touch-action: none;
   border: 0;
@@ -2192,25 +2200,25 @@
 :is(.work-sidebar__resizer, .work-divider, .work-panel-divider)::after {
   content: '';
   position: absolute;
-  inset: 0 2px 0 3px;
+  inset: 0 5px 0 6px;
   pointer-events: none;
 }
 :is(.work-divider, .work-panel-divider)::before {
-  inset: 0 1px 0 2px;
+  inset: 0 5px 0 6px;
   background-color: var(--panel-seam);
   box-shadow: 0 0 1px var(--panel-seam-glow);
 }
 :is(.work-divider, .work-panel-divider)::after {
-  inset: 0 1px 0 2px;
+  inset: 0 5px 0 6px;
 }
 .work-sidebar__resizer::after {
-  inset: 0 1px 0 2px;
+  inset: 0 5px 0 6px;
 }
 /* 侧边栏拖拽接缝保留常驻 1px 细线；上下端内缩一个圆角半径，不超出内容区弧度。 */
 .work-sidebar__resizer::before {
   content: '';
   position: absolute;
-  inset: var(--radius-panel) 1px var(--radius-panel) 2px;
+  inset: var(--radius-panel) 5px var(--radius-panel) 6px;
   pointer-events: none;
   background-color: var(--panel-seam);
   box-shadow: 0 0 1px var(--panel-seam-glow);
@@ -2556,14 +2564,19 @@ body[data-resizing="col"] webview {
 
 /* ---- 资料管理器（列表 + 预览分栏） ---- */
 .work-sources--manager {
+  container-type: inline-size;
+  container-name: work-sources-manager;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 20px 0 0;
+  padding: 0;
 }
 .work-sources--manager > h3 {
-  padding: 0 20px;
+  box-sizing: border-box;
+  min-height: var(--chrome-h);
+  padding: 0 16px;
+  margin-bottom: 0;
 }
 .work-sources__split {
   position: relative;
@@ -2572,14 +2585,32 @@ body[data-resizing="col"] webview {
   gap: 0;
   flex: 1;
   min-height: 0;
-  margin-top: 4px;
   border-top: 1px solid var(--border);
+}
+.work-sources__split[data-list-open='true'][data-split-enabled='true'] > .preview-split__list {
+  flex: 0 0 clamp(250px, var(--work-panel-split-ratio), 420px);
+}
+.work-sources__split > .preview-split__list {
+  container-type: inline-size;
+  container-name: work-sources-list;
+}
+/* 与工作区文件/Git/终端一致：侧栏偏窄时改为上下堆叠，列表和预览各自占满全宽，
+ * 列表按内容紧贴收高，既不挤成 105px 细条也不留半屏空白。 */
+@container work-sources-manager (max-width: 600px) {
+  .work-sources__split {
+    --preview-split-direction: column;
+    --preview-split-bar-display: none;
+  }
+  .work-sources__split[data-list-open='true'][data-split-enabled='true'] > .preview-split__list {
+    flex: 0 0 auto;
+    max-height: min(48%, 216px);
+  }
 }
 .work-sources__list {
   min-width: 0;
   list-style: none;
   margin: 0;
-  padding: 8px 12px;
+  padding: 6px 8px 8px;
   overflow: auto;
 }
 .work-sources__list .work-source-row {
@@ -2587,9 +2618,10 @@ body[data-resizing="col"] webview {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  min-height: 40px;
+  padding: 5px 8px;
   border-bottom: none;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-sm);
 }
 .work-sources__list .work-source-row + .work-source-row {
   margin-top: 2px;
@@ -2605,10 +2637,10 @@ body[data-resizing="col"] webview {
 .work-source-row__main {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  flex: 1;
-  padding: 2px 0;
+  flex: 1 1 0;
+  padding: 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -2618,10 +2650,10 @@ body[data-resizing="col"] webview {
 }
 .work-source-row__thumb {
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   object-fit: cover;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg-panel);
 }
@@ -2636,44 +2668,46 @@ body[data-resizing="col"] webview {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
+  line-height: 1.25;
 }
 .work-source-row__info strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.work-source-row__info > span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .work-source-row__actions {
-  /* 悬浮在行尾而不是常驻占宽：窄列表里长文件名平时能用满整行。
-   * 悬停时由 __main 让出右侧空间，按钮不压字，也不依赖底色假设。
-   * 鼠标场景下点击必先悬停显形，故保持可命中；仅触屏态禁用隐形点击。 */
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
+  /* 常驻占位但默认透明：悬停/聚焦/选中只切 opacity，文件名和大小绝对零位移、零闪烁。 */
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.12s ease;
 }
+.work-source-row__actions .ui-icon-button {
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
 .work-source-row:hover .work-source-row__actions,
-.work-source-row__actions:focus-within {
+.work-source-row:focus-within .work-source-row__actions,
+.work-source-row.is-selected .work-source-row__actions {
   opacity: 1;
-}
-.work-source-row:hover .work-source-row__main,
-.work-source-row:focus-within .work-source-row__main {
-  padding-right: 92px;
-}
-/* 触摸/窄栏没有 hover：选中行常显操作，键盘 Tab 仍靠 focus-within 显形 */
-@container (max-width: 560px) {
-  .work-source-row.is-selected .work-source-row__actions { opacity: 1; pointer-events: auto; }
-  .work-source-row.is-selected .work-source-row__main { padding-right: 92px; }
+  pointer-events: auto;
 }
 @media (hover: none) {
-  .work-source-row__actions { pointer-events: none; }
-  .work-source-row.is-selected .work-source-row__actions { opacity: 1; pointer-events: auto; }
-  .work-source-row.is-selected .work-source-row__main { padding-right: 92px; }
+  .work-source-row.is-selected .work-source-row__actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .work-source-row__remove.is-confirming {
   color: var(--danger-fg);

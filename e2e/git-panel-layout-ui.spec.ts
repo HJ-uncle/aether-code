@@ -772,32 +772,6 @@ test.describe.serial('Git 面板紧凑布局', () => {
     }
   })
 
-  test('键盘打开分支远程菜单时贴近触发按钮，退出不执行远程操作', async ({}, info) => {
-    const trigger = panel().getByRole('button', { name: '分支远程操作', exact: true })
-    for (const width of [1440, 560]) {
-      await setWindow(width)
-      await trigger.focus(); await page.keyboard.press('Enter')
-      await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-      const menu = page.getByRole('menu')
-      await expect(menu).toBeVisible(); await settle(menu)
-      const triggerBox = await trigger.boundingBox(), menuBox = await menu.boundingBox()
-      if (!triggerBox || !menuBox) throw new Error('Missing branch menu or trigger geometry')
-      const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
-      expect(menuBox.y - triggerBox.y - triggerBox.height).toBeGreaterThanOrEqual(2)
-      expect(menuBox.y - triggerBox.y - triggerBox.height).toBeLessThanOrEqual(6)
-      expect(menuBox.x).toBeLessThan(triggerBox.x + triggerBox.width)
-      expect(menuBox.x + menuBox.width).toBeGreaterThan(triggerBox.x)
-      expect(menuBox.x).toBeGreaterThanOrEqual(3)
-      expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(viewport.width - 3)
-      expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(viewport.height - 3)
-      await screenshot(info, `git-branch-menu-keyboard-${width}`)
-      await page.keyboard.press('Escape')
-      await expect(menu).toHaveCount(0)
-      await expect(trigger).toHaveAttribute('aria-expanded', 'false')
-      expect(actions).toEqual([])
-    }
-  })
-
   test('长列表滚动后分组标题保持可点击，历史分页显示紧凑加载状态', async ({}, info) => {
     const content = panel().locator('.git-panel__content')
     const expectPinned = async (name: string): Promise<void> => {

@@ -13,7 +13,7 @@
   font-family: var(--font-ui);
 }
 .document-preview__content { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-.document-preview__toolbar { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 5px 12px; flex-wrap: wrap; }
+.document-preview__toolbar { display: flex; align-items: center; gap: 8px; min-height: var(--chrome-h); padding: 0 12px; flex-wrap: wrap; }
 .document-preview__toolbar button {
   min-width: 30px; min-height: 28px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); cursor: pointer;
 }
@@ -36,10 +36,10 @@
 .document-preview__message[role='alert'] { color: var(--fg); }
 .document-preview__message button { min-height: 28px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--fg); cursor: pointer; }
 .document-preview__message button:hover { background: var(--bg-hover); }
-.document-preview__toolbar--sheets { flex-wrap: nowrap; gap: 12px; min-height: 38px; padding: 0 12px; border-top: 1px solid var(--border); font-size: 12px; }
+.document-preview__toolbar--sheets { flex-wrap: nowrap; gap: 12px; min-height: var(--chrome-h); padding: 0 12px; border-top: 1px solid var(--border); font-size: 12px; }
 .document-preview__sheet-tabs { display: flex; flex: 1; align-self: stretch; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; }
 /* 工作表只有文字，按内容展开；短名称无需预留文件标签的图标/关闭按钮空间。 */
-.document-preview__toolbar--sheets .document-preview__sheet-tabs button { flex: none; min-width: var(--horizontal-option-min-width); min-height: 30px; max-width: 180px; margin-block: 3px; padding: 3px 12px; border-bottom: 2px solid transparent; border-radius: 0; overflow: hidden; color: var(--fg-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.document-preview__toolbar--sheets .document-preview__sheet-tabs button { flex: none; min-width: var(--horizontal-option-min-width); min-height: var(--control-h); max-width: 180px; margin-block: 0; padding: 3px 12px; border-bottom: 2px solid transparent; border-radius: 0; overflow: hidden; color: var(--fg-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .document-preview__toolbar--sheets .document-preview__sheet-tabs button:hover { background: var(--bg-hover); color: var(--fg); }
 .document-preview__toolbar--sheets .document-preview__sheet-tabs button[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
 .document-preview__toolbar--sheets > span { flex: none; color: var(--fg-muted); }
@@ -84,8 +84,8 @@
 .document-preview__pdf-text[data-main-rotation='180'] { transform: rotate(180deg) translate(-100%, -100%); }
 .document-preview__pdf-text[data-main-rotation='270'] { transform: rotate(270deg) translateX(-100%); }
 .document-preview__pdf-text-notice { position: absolute; right: 8px; bottom: 8px; z-index: 2; padding: 3px 6px; border-radius: var(--radius); background: var(--bg-surface); color: var(--fg-muted); font-size: 12px; pointer-events: none; }
-.document-preview__toolbar--zoom { justify-content: flex-end; min-height: 36px; padding-block: 3px; }
-.document-preview__header { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--space-2); min-width: 0; min-height: var(--chrome-h); padding: var(--space-1) var(--space-3); border-bottom: 0.5px solid var(--border); background: var(--bg-surface); }
+.document-preview__toolbar--zoom { justify-content: flex-end; min-height: var(--chrome-h); padding-block: 0; }
+.document-preview__header { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--space-2); min-width: 0; min-height: var(--chrome-h); padding: 0 var(--space-3); border-bottom: 0.5px solid var(--border); background: var(--bg-surface); }
 .document-preview__header > .document-preview__toolbar--zoom { flex: 0 0 auto; min-height: var(--control-h); padding: 0; }
 /* Reserve the scrollbar before pages arrive so fit width does not shrink a
    second time when the document first becomes scrollable. */

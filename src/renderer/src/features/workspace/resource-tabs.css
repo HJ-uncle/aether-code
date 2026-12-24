@@ -20,8 +20,8 @@
   align-items: center;
 }
 .work-workspace__more .action-menu__trigger {
-  width: 30px;
-  height: 30px;
+  width: var(--control-h);
+  height: var(--control-h);
   border-radius: var(--radius);
 }
 .work-workspace__collapse {
@@ -33,10 +33,10 @@
   margin-inline-start: auto;
 }
 .work-workspace__collapse > .ui-icon-button {
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
-  min-height: 30px;
+  width: var(--control-h);
+  height: var(--control-h);
+  min-width: var(--control-h);
+  min-height: var(--control-h);
   border-radius: var(--radius);
 }
 .work-workspace__tabs {
@@ -53,10 +53,10 @@
 }
 .work-workspace__new-tab {
   display: inline-grid;
-  flex: 0 0 30px;
+  flex: 0 0 var(--control-h);
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: var(--control-h);
+  height: var(--control-h);
   align-self: center;
   margin: 0 4px 0 2px;
   padding: 0;
@@ -237,7 +237,7 @@
   min-width: 0;
   max-height: min(460px, calc(100vh - 24px));
   overflow: hidden;
-  padding: 10px;
+  padding: 10px 12px;
   color: var(--fg);
   font-size: 12px;
 }
@@ -260,7 +260,7 @@
 .work-workspace-card__expand:hover { background: var(--bg-hover); color: var(--fg-strong); }
 .work-workspace-card__new-tab:focus-visible,
 .work-workspace-card__expand:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.work-workspace-card__scroll { min-height: 0; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.work-workspace-card__scroll { min-height: 0; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; margin-right: -10px; padding-right: 12px; }
 .work-workspace-card__activity,
 .work-workspace-card__workspaces { display: grid; gap: 6px; min-height: 0; }
 .work-workspace-card__section { display: grid; gap: 4px; }

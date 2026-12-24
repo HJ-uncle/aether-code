@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join, normalize } from 'node:path'
 import { absoluteWindowsPathEntries, isFullyQualifiedWindowsPath } from './git/windows-git'
+import { resolveManagedFfmpegLocation } from './engine/ffmpeg-paths'
 
 function windowsPathKey(entry: string): string {
   return normalize(entry.trim().replace(/^"(.*)"$/, '$1')).replace(/[\\/]+$/, '').toLowerCase()
@@ -20,12 +21,89 @@ export function resolveBundledRipgrepPath(): string | null {
   return existsSync(rgExe) ? rgExe : null
 }
 
+export function darwinFallbackPathDirs(
+  arch: string = process.arch,
+  exists: (dir: string) => boolean = existsSync
+): string[] {
+  const candidates = arch === 'arm64'
+    ? ['/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin']
+    : ['/usr/local/bin', '/opt/homebrew/bin', '/opt/homebrew/sbin']
+  return candidates.filter(dir => {
+    try {
+      return exists(dir)
+    } catch {
+      return false
+    }
+  })
+}
+
+function normalizePosixPathKey(entry: string): string {
+  const trimmed = entry.trim()
+  if (trimmed === '/') return '/'
+  return trimmed.replace(/\/+$/, '')
+}
+
+export function assemblePosixToolchainPath(options: {
+  inherited: string
+  platform: NodeJS.Platform
+  arch: string
+  engineNode?: string
+  managedFfmpegDir?: string | null
+  exists?: (dir: string) => boolean
+}): string | null {
+  const inheritedEntries = options.inherited
+    .split(':')
+    .map(entry => entry.trim())
+    .filter(Boolean)
+  const fallbackDirs: string[] = []
+  if (options.platform === 'darwin') {
+    fallbackDirs.push(...darwinFallbackPathDirs(options.arch, options.exists))
+  }
+  if (options.managedFfmpegDir) {
+    fallbackDirs.push(options.managedFfmpegDir)
+  }
+
+  const ordered = [
+    ...(options.engineNode ? [dirname(options.engineNode)] : []),
+    ...inheritedEntries,
+    ...fallbackDirs
+  ]
+  const seen = new Set<string>()
+  const unique = ordered.filter(entry => {
+    const key = normalizePosixPathKey(entry)
+    if (!key || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+
+  // Only return an override when we actually added or reordered entries relative to inherited PATH.
+  const inheritedKeys = new Set(inheritedEntries.map(normalizePosixPathKey))
+  const hasAdded = unique.some(entry => !inheritedKeys.has(normalizePosixPathKey(entry)))
+  const prependedEngineNode = Boolean(
+    options.engineNode &&
+    unique[0] &&
+    normalizePosixPathKey(unique[0]) !== normalizePosixPathKey(inheritedEntries[0] ?? '')
+  )
+  if (!hasAdded && !prependedEngineNode) return null
+  return unique.join(':')
+}
+
 /** Only the child process sees these paths. Imported engines share the tools shipped with the desktop. */
 export function localToolchainEnvironment(consumer: 'engine' | 'terminal' | 'git', engineNode?: string): Record<string, string> {
   const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH'
   const inherited = process.env[pathKey] ?? ''
+  const managedFfmpeg = (consumer === 'engine' || consumer === 'terminal')
+    ? resolveManagedFfmpegLocation()
+    : null
   if (process.platform !== 'win32' || process.arch !== 'x64') {
-    return engineNode ? { [pathKey]: [dirname(engineNode), inherited].filter(Boolean).join(delimiter) } : {}
+    const nextPath = assemblePosixToolchainPath({
+      inherited,
+      platform: process.platform,
+      arch: process.arch,
+      engineNode,
+      managedFfmpegDir: managedFfmpeg?.dir ?? null
+    })
+    return nextPath ? { [pathKey]: nextPath } : {}
   }
 
   const resources = resolveResourcesRoot()
@@ -65,6 +143,9 @@ export function localToolchainEnvironment(consumer: 'engine' | 'terminal' | 'git
     if (consumer === 'engine' && !process.env.AETHER_RG_PATH) {
       overrides.AETHER_RG_PATH = rgExe
     }
+  }
+  if (managedFfmpeg && isFullyQualifiedWindowsPath(managedFfmpeg.dir)) {
+    fallback.push(managedFfmpeg.dir)
   }
   // Windows may search the command's working directory even before its PATH. Scope this opt-out to the child.
   overrides.NoDefaultCurrentDirectoryInExePath = '1'

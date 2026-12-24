@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { formatSize } from '@renderer/core/editor/preview'
@@ -9,7 +9,7 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 import { formatElapsedDuration } from '../conversation/shared/usage'
 import { DeliveryCaption, DeliveryGallery, DeliveryStage, DeliveryThumbnail } from './DeliveryGallery'
-import { useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail } from './useFinalResultAsset'
+import { MAX_INLINE_ORIGINAL_BYTES, acquireCachedThumbnail, useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail, useProgressiveOriginalUrl } from './useFinalResultAsset'
 
 type Size = { width: number; height: number }
 interface Props { result: FinalResult; item: FinalResultItem; active: boolean; deliveryItems?: FinalResultItem[] }
@@ -36,7 +36,7 @@ export function GeneratedImageGallery({ result, items, active }: { result: Final
     thumbnails={items.length > 1 && items.map((item, offset) => <GalleryThumbnail
       key={JSON.stringify([item.assetId, item.sha256])} result={result} item={item} active={active}
       index={offset + 1} selected={offset === index} onSelect={() => select(offset)} />)}>
-    <GeneratedImage key={JSON.stringify([selected.assetId, selected.sha256])} result={result} item={selected} active={active}
+    <GeneratedImage result={result} item={selected} active={active}
       deliveryItems={items} selectedIndex={index} position={items.length > 1 ? `${index + 1} / ${items.length}` : undefined} />
   </DeliveryGallery>
 }
@@ -88,20 +88,45 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
   const frame = useRef<HTMLElement>(null)
   const near = useImageInView(frame, active, '320px')
   const [focused, setFocused] = useState(false)
-  const [expanded, setExpanded] = useState(false)
-  const [failed, setFailed] = useState('')
+  const scopeKey = JSON.stringify([result.sessionId, result.runId])
+  const itemKey = JSON.stringify([result.sessionId, result.runId, item.assetId, item.sha256])
+  const [expandedKey, setExpandedKey] = useState('')
+  const [failedState, setFailedState] = useState<{ key: string; url: string }>()
+  const lastHold = useRef<{ scopeKey: string; url: string; release: () => void } | null>(null)
+  const expanded = expandedKey === itemKey
+  const failed = failedState?.key === itemKey ? failedState.url : ''
   const visible = active && (near || focused)
-  const { url: src, width, height, current, error, retry } = useFinalResultThumbnail(result, item, visible)
+  const { url: src, width, height, current, error, retry, source } = useFinalResultThumbnail(result, item, visible)
   const size: Size | undefined = width && height ? { width, height } : undefined
+  const eligibleOriginal = visible && current && Boolean(src) && item.size > 0 && item.size <= MAX_INLINE_ORIGINAL_BYTES
+  const originalSrc = useProgressiveOriginalUrl(result, item, eligibleOriginal)
+  const displaySrc = originalSrc ?? src
+  const showingOriginal = Boolean(originalSrc)
+  const isSingle = !deliveryItems || deliveryItems.length <= 1
   const frameDuration = formatElapsedDuration(item.imageFrame?.durationMs)
   const failure = error || (src && failed === src ? '缩略图暂时无法显示' : '')
+  useLayoutEffect(() => {
+    if (!active || !current || !src) return
+    const next = acquireCachedThumbnail(result, item, source)
+    if (!next) return
+    const previous = lastHold.current
+    lastHold.current = { scopeKey, url: next.url, release: next.release }
+    previous?.release()
+  }, [active, current, src, result, item, source, scopeKey])
+  useEffect(() => () => {
+    lastHold.current?.release()
+    lastHold.current = null
+  }, [scopeKey, active, current])
+  const heldUrl = !displaySrc && !failure && active && current && lastHold.current?.scopeKey === scopeKey ? lastHold.current.url : undefined
+  const renderSrc = displaySrc ?? heldUrl
+  const isHoldingPrevious = !displaySrc && Boolean(heldUrl)
   const openOriginal = (): void => {
     if (!current) return
-    setExpanded(true)
+    setExpandedKey(itemKey)
   }
   const retryThumbnail = (): void => {
     if (!current) return
-    setFailed('')
+    setFailedState(undefined)
     retry()
   }
   return <figure ref={frame} className="work-delivery-gallery__figure work-generated-image" data-final-result-item={item.id} data-final-result-kind="image" data-frame-index={item.imageFrame?.index}>
@@ -117,7 +142,12 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
       </div> : <button type="button" className="work-generated-image__open" disabled={!current} title="查看原图"
         aria-label={`查看原图：${item.name}`}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={openOriginal}>
-        {src ? <img src={src} alt={`生成的图片：${item.name}`} data-image-quality="thumbnail" decoding="async" onError={() => setFailed(src)} />
+        {renderSrc ? <img src={renderSrc} alt={`生成的图片：${item.name}`} data-image-quality={showingOriginal ? 'original' : 'thumbnail'} decoding={isSingle ? 'async' : 'sync'}
+          style={isSingle && size ? {
+            width: `min(${size.width}px, 100cqw, ${480 * size.width / size.height}px, ${60 * size.width / size.height}vh)`,
+            aspectRatio: `${size.width} / ${size.height}`
+          } : undefined}
+          onError={() => { if (!isHoldingPrevious && !showingOriginal && src) setFailedState({ key: itemKey, url: src }) }} />
           : <ImageSpace size={size} loading={visible} />}
       </button>) : <ImageSpace size={size} />}
     </DeliveryStage>
@@ -128,14 +158,14 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
       {size ? <span>{size.width} × {size.height}</span> : null}
       {position ? <span aria-label={`第 ${position.replace(' / ', ' 张，共 ')} 张`}>{position}</span> : null}
       <span title={`原图文件大小：${item.size.toLocaleString()} 字节`}>{formatSize(item.size)}</span>
-      {frameDuration ? <span title="从发起本帧出图请求到收齐原图并完成格式校验，不含参考图准备与写盘。">本帧请求耗时 {frameDuration}</span> : null}
+      {frameDuration ? <span title="从发起本帧出图请求到收齐原图并完成格式校验，不含参考图准备与写盘。">耗时 {frameDuration}</span> : null}
     </DeliveryCaption>
     {expanded && active && current && canvas?.sessionId === result.sessionId ? <CanvasImageViewer board={canvas.board} sessionId={result.sessionId}
       initialRef={{ runId: result.runId, assetId: item.assetId }}
       delivery={deliveryItems ? { result, items: deliveryItems, selectedIndex } : undefined}
-      onClose={() => setExpanded(false)} />
+      onClose={() => setExpandedKey('')} />
       : expanded && active && current ? <StandaloneOriginalViewer result={result} item={item}
-        deliveryItems={deliveryItems} selectedIndex={selectedIndex} placeholderSrc={src} onClose={() => setExpanded(false)} /> : null}
+        deliveryItems={deliveryItems} selectedIndex={selectedIndex} placeholderSrc={src} onClose={() => setExpandedKey('')} /> : null}
   </figure>
 }
 

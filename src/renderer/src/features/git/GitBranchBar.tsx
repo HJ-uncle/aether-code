@@ -11,8 +11,7 @@
  *   用 ref 比对前后值实现 visible-change 语义）；
  * - 本地分支当前分支置顶（sortedBranchesOf），行内显示相对时间与最新提交摘要；
  * - 远程分支排除已被本地同名分支跟踪的，检出走 checkout（主进程自动 --track）；
- * - 写操作进行中（busyOperationOf 非空）禁用切换，避免并发抢 index.lock；
- * - 右侧附 fetch/pull/push/sync 菜单（ContextMenu），与源面板工具链一致。
+ * - 写操作进行中（busyOperationOf 非空）禁用切换，避免并发抢 index.lock。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { GitWorktreeInfo } from '@shared/git-types'
@@ -29,7 +28,6 @@ import { useGitActions, useGitStore } from '@renderer/core/git/git-context'
 import { openFolderAt } from '@renderer/core/workspace/workspace-store'
 import { rememberSessionWorkspace } from '@renderer/features/workspace/workspace-history'
 import { Popover } from '../../ui/Popover'
-import { ContextMenu, type ContextMenuItem } from '../../ui/ContextMenu'
 import { PromptDialog } from '../../ui/PromptDialog'
 import { Icon } from '../../ui/icons'
 
@@ -101,11 +99,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
     loadBranches,
     loadRemoteBranches,
     checkout,
-    createBranch,
-    fetchRemote,
-    pull,
-    push,
-    sync
+    createBranch
   } = useGitActions()
   const s = useGitStore()
   const busy = busyOperationOf(s) !== ''
@@ -114,7 +108,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
   const [creatingWorktree, setCreatingWorktree] = useState(false)
   const [worktrees, setWorktrees] = useState<GitWorktreeInfo[]>([])
   const [worktreeBusy, setWorktreeBusy] = useState(false)
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [confirmingWorktree, setConfirmingWorktree] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | { error: string }>('')
   /** 上一次 Popover 的 open 值：render-prop 没有 onOpen 回调，靠渲染期比对模拟 visible-change */
   const prevOpenRef = useRef(false)
@@ -174,6 +168,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
 
   const handleRemoveWorktree = async (wt: GitWorktreeInfo): Promise<void> => {
     if (!s.cwd || worktreeBusy) return
+    setConfirmingWorktree(null)
     setWorktreeBusy(true)
     try {
       const res = await gitWorktreeRemove(s.cwd, wt.path)
@@ -219,33 +214,6 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
     )
   }
 
-  const menuItems: ContextMenuItem[] = [
-    {
-      id: 'fetch',
-      label: '获取（fetch）',
-      disabled: busy,
-      onSelect: () => void run(fetchRemote, '已获取远程更新')
-    },
-    {
-      id: 'pull',
-      label: '拉取（pull）',
-      disabled: busy || !s.upstream,
-      onSelect: () => void run(pull, '拉取完成')
-    },
-    {
-      id: 'push',
-      label: s.upstream ? '推送（push）' : '发布分支到 origin',
-      disabled: busy,
-      onSelect: () => void run(push, '推送完成')
-    },
-    {
-      id: 'sync',
-      label: '同步（先拉取再推送）',
-      disabled: busy || !s.upstream,
-      onSelect: () => void run(sync, '同步完成')
-    }
-  ]
-
   const renderOption = (row: BranchRow): JSX.Element => {
     const linkedWt = !row.remote ? worktreeByBranch.get(row.name) : undefined
     return (
@@ -286,9 +254,12 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
             if (open) {
               setKeyword('')
               setFeedback('')
+              setConfirmingWorktree(null)
               void loadBranches()
               void loadRemoteBranches()
               void loadWorktrees()
+            } else {
+              setConfirmingWorktree(null)
             }
           }
           return (
@@ -382,15 +353,36 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
                         <span className="git-branchbar__option-detail">{basenameOf(wt.path)}</span>
                       </button>
                       {canRemove ? (
-                        <button
-                          type="button"
-                          className="git-branchbar__worktree-remove"
-                          disabled={busy || worktreeBusy}
-                          title={`移除工作树 ${wt.path}`}
-                          onClick={() => void handleRemoveWorktree(wt)}
-                        >
-                          移除
-                        </button>
+                        confirmingWorktree === wt.path ? (
+                          <span className="git-branchbar__worktree-confirm" role="group" aria-label="确认移除工作树">
+                            <button
+                              type="button"
+                              className="git-branchbar__worktree-remove"
+                              disabled={busy || worktreeBusy}
+                              onClick={() => setConfirmingWorktree(null)}
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              className="git-branchbar__worktree-remove git-branchbar__worktree-remove--danger"
+                              disabled={busy || worktreeBusy}
+                              onClick={() => void handleRemoveWorktree(wt)}
+                            >
+                              确认
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="git-branchbar__worktree-remove"
+                            disabled={busy || worktreeBusy}
+                            title={`移除工作树 ${wt.path}`}
+                            onClick={() => setConfirmingWorktree(wt.path)}
+                          >
+                            移除
+                          </button>
+                        )
                       ) : null}
                     </div>
                   )
@@ -401,29 +393,9 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
         </div>
       </Popover>
 
-      <button
-        type="button"
-        className="git-branchbar__menu-btn"
-        disabled={busy}
-        title="分支操作：获取、拉取、推送与同步"
-        aria-label="分支远程操作"
-        aria-haspopup="menu"
-        aria-expanded={menu !== null}
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect()
-          setMenu({ x: rect.left, y: rect.bottom + 4 })
-        }}
-      >
-        <Icon name="dots-horizontal" size={16} />
-      </button>
-
       {feedback ? <div className="git-branchbar__feedback">
         {typeof feedback === 'string' ? feedback : <ErrorText message={feedback.error} fallback="分支操作失败。" />}
       </div> : null}
-
-      {menu ? (
-        <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
-      ) : null}
 
       {creating ? (
         <PromptDialog

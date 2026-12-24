@@ -266,22 +266,22 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
         <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} onClose={() => setMenu(null)} items={[
           { id: 'new', label: '新建终端', disabled: !canCreate || state.creating, onSelect: () => { setMenu(null); create() } },
           { id: 'rename', label: '重命名', onSelect: () => { setMenu(null); setRenaming(menuSession.id) } },
-          { id: 'add-to-chat', label: '添加到当前会话', hint: menu.selection ? '选中内容' : '保留的全部输出', disabled: attaching || !menuText.trim() || (!sessionScoped && !root) || !sessionId || menuSession.source !== source || (sessionScoped && menuSession.sessionId !== sessionId), onSelect: () => {
+          { id: 'copy', label: '复制', separatorBefore: true, hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+C' : 'Ctrl+C', disabled: !menu.selection, onSelect: () => { setMenu(null); void copyTerminalSelection(menu.selection) } },
+          { id: 'copy-all', label: '复制全部输出', onSelect: () => { setMenu(null); void copyTerminalSelection(readTerminalOutput(menuSession.term.buffer.active)) } },
+          { id: 'paste', label: '粘贴', hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+V' : 'Ctrl+V', disabled: isSessionDead(menuSession.id), onSelect: () => { setMenu(null); setActiveSession(menuSession.id); void pasteTerminalClipboard(menuSession.id) } },
+          { id: 'select-all', label: '全选', onSelect: () => { setMenu(null); setActiveSession(menuSession.id); menuSession.term.selectAll() } },
+          { id: 'add-to-chat', label: '添加到当前会话', separatorBefore: true, hint: menu.selection ? '选中内容' : '保留的全部输出', disabled: attaching || !menuText.trim() || (!sessionScoped && !root) || !sessionId || menuSession.source !== source || (sessionScoped && menuSession.sessionId !== sessionId), onSelect: () => {
             setMenu(null)
             const text = menuText
             if (!text.trim()) toast.info('终端还没有可添加的输出')
             else void addToChat(menuSession, text)
           } },
-          { id: 'copy', label: '复制', hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+C' : 'Ctrl+C', disabled: !menu.selection, onSelect: () => { setMenu(null); void copyTerminalSelection(menu.selection) } },
-          { id: 'copy-all', label: '复制全部输出', onSelect: () => { setMenu(null); void copyTerminalSelection(readTerminalOutput(menuSession.term.buffer.active)) } },
-          { id: 'paste', label: '粘贴', hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+V' : 'Ctrl+V', disabled: isSessionDead(menuSession.id), onSelect: () => { setMenu(null); setActiveSession(menuSession.id); void pasteTerminalClipboard(menuSession.id) } },
-          { id: 'select-all', label: '全选', onSelect: () => { setMenu(null); setActiveSession(menuSession.id); menuSession.term.selectAll() } },
-          { id: 'clear', label: '清屏', onSelect: () => { setMenu(null); clearSession(menuSession.id) } },
+          { id: 'clear', label: '清屏', separatorBefore: true, onSelect: () => { setMenu(null); clearSession(menuSession.id) } },
           ...(getSessionStatus(menuSession.id) === 'disconnected' || getSessionStatus(menuSession.id) === 'reconnecting' ? [
             { id: 'reconnect', label: getSessionStatus(menuSession.id) === 'reconnecting' ? '正在恢复连接…' : '恢复终端连接', disabled: !canCreate || getSessionStatus(menuSession.id) === 'reconnecting', onSelect: () => { setMenu(null); void reconnectSession(menuSession.id) } }
           ] : []),
           { id: 'restart', label: '重新启动终端', disabled: !canCreate || state.creating || getSessionStatus(menuSession.id) === 'reconnecting', onSelect: () => { setMenu(null); void restart(menuSession) } },
-          { id: 'close', label: '关闭终端', onSelect: () => { setMenu(null); closeOne(menuSession.id) } },
+          { id: 'close', label: '关闭终端', separatorBefore: true, onSelect: () => { setMenu(null); closeOne(menuSession.id) } },
           { id: 'close-others', label: '关闭其他终端', disabled: sessions.length < 2, onSelect: () => { setMenu(null); closeOtherSessions(menuSession.id, sessions.map(session => session.id)) } },
           { id: 'close-all', label: '关闭全部终端', onSelect: () => { setMenu(null); closeAll() } }
         ]} />

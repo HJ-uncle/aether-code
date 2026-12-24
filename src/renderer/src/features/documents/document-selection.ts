@@ -1,4 +1,4 @@
-import { DOCUMENT_CONTEXT_EVENT } from '../../core/editor/document-menu-events'
+import { DOCUMENT_CONTEXT_EVENT, DOCUMENT_POINTER_DOWN_EVENT } from '../../core/editor/document-menu-events'
 
 const FRAME_SELECTION = 'aether-document-selection'
 
@@ -54,9 +54,14 @@ export function bridgeFrameSelection(frame: HTMLIFrameElement): () => void {
       frame.dispatchEvent(new CustomEvent(DOCUMENT_CONTEXT_EVENT, { bubbles: true, cancelable: true,
         detail: { x: rect?.left ?? 16, y: rect?.bottom ?? 16 } }))
     }
+    const pointerDown = (): void => {
+      // Child-frame pointer events do not bubble to the parent document listener.
+      frame.dispatchEvent(new CustomEvent(DOCUMENT_POINTER_DOWN_EVENT, { bubbles: true }))
+    }
+    document.addEventListener('pointerdown', pointerDown, true)
     document.addEventListener('contextmenu', context)
     document.addEventListener('keydown', keyboard)
-    detach = () => { releaseSelection(); document.removeEventListener('contextmenu', context); document.removeEventListener('keydown', keyboard) }
+    detach = () => { releaseSelection(); document.removeEventListener('pointerdown', pointerDown, true); document.removeEventListener('contextmenu', context); document.removeEventListener('keydown', keyboard) }
   }
   frame.addEventListener('load', loaded)
   loaded()

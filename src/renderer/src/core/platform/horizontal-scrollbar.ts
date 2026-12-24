@@ -1,7 +1,7 @@
 const selector = '[data-scroll-axis="x"]'
 const scrollable = /^(auto|scroll)$/
 const clipped = /^(auto|scroll|hidden|clip)$/
-const hitHeight = 8
+const hitHeight = 12
 
 /** 按需浮在底边的轨道，不给动态标签和代码块增加布局包装层。 */
 export function installHorizontalScrollbar(): () => void {

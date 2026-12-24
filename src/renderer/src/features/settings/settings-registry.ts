@@ -34,6 +34,10 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     section: 'appearance', category: '外观 / 图形', scope: 'user', keywords: ['blur', '玻璃', '毛玻璃', '磨砂', '透明度', '卡顿', '性能']
   },
   {
+    key: 'aether.storage.cache', label: '存储与缓存', description: '查看并清理本机图片缩略图磁盘缓存、浏览器渲染缓存和当前窗口图片内存缓存。',
+    section: 'appearance', category: '外观 / 存储与缓存', scope: 'user', keywords: ['cache', 'storage', '清理', '缓存', '缩略图', '释放空间', '磁盘', '内存']
+  },
+  {
     key: 'aether.conversationUsage', label: '显示会话用量', description: '显示会话顶部与每轮回复中的 Token 和模型用量；关闭后仅保留超过 30 分钟的运行时间。',
     section: 'general', category: '引擎管理 / 会话', scope: 'user', keywords: ['usage', 'tokens', 'model', '会话用量', 'Token', '用量', '耗时']
   },
@@ -307,6 +311,24 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     category: '功能 / 源代码管理',
     scope: 'user',
     keywords: ['git', 'scm', 'interval', '间隔', '同步']
+  },
+  {
+    key: 'aether.environment.toolchains',
+    label: '本地工具链状态',
+    description: '查看本机 Node.js、Python、Git、ripgrep 与 FFmpeg 的版本、路径与来源。',
+    section: 'environment',
+    category: '高级 / 运行环境',
+    scope: 'user',
+    keywords: ['environment', 'toolchain', 'node', 'python', 'git', 'ripgrep', 'rg', 'path', '运行环境', '开发环境', '工具链']
+  },
+  {
+    key: 'aether.environment.ffmpeg',
+    label: 'FFmpeg 管理',
+    description: '一键安装托管 FFmpeg、选择已有目录或移除托管配置，自动注入集成终端与本机引擎 PATH。',
+    section: 'environment',
+    category: '高级 / 运行环境',
+    scope: 'user',
+    keywords: ['ffmpeg', 'ffprobe', 'video', 'audio', 'mp4', 'media', '运行环境', '开发环境', '音视频', '转码']
   }
 
 ]

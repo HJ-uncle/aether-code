@@ -46,7 +46,7 @@
 .work-projects__filters button[aria-pressed='true'] { background: var(--bg-elevated); color: var(--fg); box-shadow: var(--shadow-card); }
 :root .work-projects .work-projects__sort .select__trigger { border: 0; background: transparent; box-shadow: none; min-width: 0; min-height: 28px; padding: 4px 6px; font-size: 12px; color: var(--fg-muted); }
 /* The list sizes to its projects so a short list leaves no gap above the footer. */
-.work-projects__navigation-list { flex: 0 1 auto; min-height: 0; overflow: auto; overflow-x: hidden; padding: 0 8px; scrollbar-gutter: stable; scroll-padding-block: 8px; }
+.work-projects__navigation-list { flex: 0 1 auto; min-height: 0; overflow: auto; overflow-x: hidden; padding: 0 12px 0 8px; scroll-padding-block: 8px; }
 .work-projects__navigation-items { position: relative; min-width: 0; }
 .work-project-nav-item {
   display: flex;

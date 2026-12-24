@@ -260,9 +260,9 @@
   max-height: min(36vh, 300px, var(--pending-body-space, 300px));
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
   margin-top: 12px;
-  padding: 0 4px 4px 0;
+  margin-right: -14px;
+  padding: 0 14px 4px 0;
 }
 .work-permission__body:focus-visible {
   outline: 2px solid var(--focus-ring-color);

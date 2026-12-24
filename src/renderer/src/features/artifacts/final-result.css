@@ -153,7 +153,7 @@
 .work-final-deliverable button:disabled, .work-final-result button:disabled, .work-artifacts-workspace button:disabled { opacity: 0.5; cursor: default; }
 .work-final-result__status > button { padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--fg); font: inherit; cursor: pointer; }
 .work-final-result { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; background: var(--bg-surface); color: var(--fg); container: final-result / inline-size; }
-.work-final-result__toolbar { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-2); min-height: 40px; box-sizing: border-box; padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--border); }
+.work-final-result__toolbar { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-2); min-height: var(--chrome-h); box-sizing: border-box; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); }
 .work-final-result__toolbar > svg, .work-final-result__toolbar > button { flex: 0 0 auto; }
 .work-final-result__title { display: flex; flex: 1; min-width: 0; align-items: center; gap: var(--space-2); }
 .work-final-result__title > strong { min-width: 0; font-size: 13px; font-weight: 500; }
@@ -182,7 +182,7 @@
 .work-final-result--video-viewer { flex: none; height: auto; background: transparent; container-type: normal; }
 .work-final-result--audio-preview { height: auto; padding: var(--space-3); box-sizing: border-box; }
 .work-artifacts-workspace { display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; overflow: hidden; color: var(--fg); background: var(--bg-surface); font: 12px/1.5 var(--font-ui); container-type: inline-size; }
-.work-artifacts-workspace__toolbar { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-3); min-height: 40px; box-sizing: border-box; padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--border); }
+.work-artifacts-workspace__toolbar { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-3); min-height: var(--chrome-h); box-sizing: border-box; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); }
 .work-artifacts-workspace__toolbar > .select { flex: 0 1 360px; min-width: 0; }
 .work-artifacts-workspace__toolbar .select__trigger { width: 100%; }
 :root .work-artifacts-workspace .work-artifacts-workspace__toolbar .select .select__trigger { min-height: var(--control-h); height: var(--control-h); border: 0; background: transparent; box-shadow: none; font-size: 12px; }
@@ -195,7 +195,7 @@
 .work-artifacts-workspace__tab[aria-pressed='true'] { background: var(--bg-surface); color: var(--fg-strong); font-weight: 600; }
 .work-artifacts-workspace__split { flex: 1; }
 /* 宽窗仍是纵向文件列表；单轴增强按实际overflow生效，不能把纵向原生条一起隐藏。 */
-.work-artifacts-workspace__files { flex: 1; overflow-x: hidden; overflow-y: auto; scrollbar-width: auto; min-width: 0; min-height: 0; padding: var(--space-2); border-right: 1px solid var(--border); background: var(--bg-sidebar); }
+.work-artifacts-workspace__files { flex: 1; overflow-x: hidden; overflow-y: auto; scrollbar-width: auto; min-width: 0; min-height: 0; padding: var(--space-2); border-left: 1px solid var(--border); background: var(--bg-sidebar); }
 .work-artifacts-workspace__files > button { display: flex; align-items: center; width: 100%; min-height: var(--control-h-lg); gap: var(--space-2); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); text-align: left; font: inherit; cursor: pointer; }
 .work-artifacts-workspace__files > button > svg { flex: 0 0 auto; color: var(--fg-muted); }
 .work-artifacts-workspace__files > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -211,7 +211,7 @@
     --preview-split-bar-display: none;
   }
   .work-artifacts-workspace__split > .preview-split__list { flex: 0 1 auto; }
-  .work-artifacts-workspace__files { display: flex; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; max-height: 120px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .work-artifacts-workspace__files { display: flex; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; max-height: 120px; border-left: 0; border-top: 1px solid var(--border); }
   .work-artifacts-workspace__files > button { width: auto; flex: 0 0 auto; min-width: var(--horizontal-tab-min-width); max-width: 220px; }
   .work-final-result__size { display: none; }
 }

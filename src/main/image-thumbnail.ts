@@ -292,6 +292,70 @@ function cacheRoot(): string {
   }
 }
 
+async function scanCacheDirectory(root: string): Promise<{ files: string[]; bytes: number; dirs: string[] }> {
+  const files: string[] = []
+  const dirs: string[] = []
+  let bytes = 0
+  const walk = async (dir: string, isRoot: boolean): Promise<void> => {
+    let entries: import('node:fs').Dirent[]
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      const fullPath = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        await walk(fullPath, false)
+      } else if (entry.isFile()) {
+        try {
+          const stat = await fs.lstat(fullPath)
+          if (!stat.isFile() || stat.isSymbolicLink()) continue
+          files.push(fullPath)
+          bytes += stat.size
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+      }
+    }
+    if (!isRoot) dirs.push(dir)
+  }
+  await walk(root, true)
+  return { files, bytes, dirs }
+}
+
+export async function getLocalThumbnailCacheStats(): Promise<{ files: number; bytes: number }> {
+  const { files, bytes } = await scanCacheDirectory(cacheRoot())
+  return { files: files.length, bytes }
+}
+
+export async function clearLocalThumbnailCache(): Promise<{ removedFiles: number; freedBytes: number }> {
+  const root = cacheRoot()
+  const { files, bytes, dirs } = await scanCacheDirectory(root)
+  let removedFiles = 0
+  let freedBytes = 0
+  for (const filePath of files) {
+    try {
+      const stat = await fs.lstat(filePath)
+      if (!stat.isFile() || stat.isSymbolicLink()) continue
+      await fs.unlink(filePath)
+      removedFiles++
+      freedBytes += stat.size
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        // Skip locked/transient files so cleanup completes best-effort.
+      }
+    }
+  }
+  // Remove now-empty shard directories without deleting cacheRoot itself.
+  for (const dir of dirs) {
+    await fs.rmdir(dir).catch(() => {})
+  }
+  return { removedFiles, freedBytes: Math.min(freedBytes, bytes) || freedBytes }
+}
+
 const inflightLocal = new Map<string, Promise<ImageThumbnailResult>>()
 
 async function cacheFileForHash(hash: string, create = false): Promise<string> {
