@@ -141,6 +141,8 @@ export default defineConfig({
       }
     },
     build: {
+      // electron-vite v5 默认将 renderer.build.minify 设为 false，显式启用 esbuild 压缩以显著减小渲染层体积。
+      minify: 'esbuild',
       rollupOptions: {
         output: {
           manualChunks(id) {

@@ -31,7 +31,6 @@ import { ModelFormDialog } from './ModelFormDialog'
 import { GATEWAY_BATCH_TEST_CONCURRENCY, modelConnectionError, modelConnectionFeedback, runWithConcurrency, type ModelConnectionFeedback } from './model-connection-feedback'
 import { ModelGatewayImportDialog } from './ModelGatewayImportDialog'
 import { readGatewayImportFile, readPickedModelCatalog, type ModelGatewayImportFile } from './model-gateway-import-file'
-import { AgentExecutionSettings } from './AgentExecutionSettings'
 import '../settings/settings-pages.css'
 
 function imageRouteLabel(model: EngineModel): string {
@@ -815,8 +814,6 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
           />
         </SettingsRow>
       </SettingsGroup>
-
-      <AgentExecutionSettings />
 
       <SettingsGroup title="说明">
         <SettingsContent>

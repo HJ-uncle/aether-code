@@ -1,4 +1,4 @@
-import hljs from 'highlight.js'
+import hljs from './hljs-core'
 
 export interface SourceToken { text: string; className: string }
 export type SourceHighlightLines = SourceToken[][]

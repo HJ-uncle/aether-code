@@ -26,7 +26,7 @@ export function SearchExcludeSettingsView(): JSX.Element {
       hint={
         <>
           命中的文件与目录不会出现在全文搜索结果中（目录命中时整棵子树都会跳过，
-          顺带省下遍历时间）。本表与「文件」分区里的文件排除取并集，
+          顺带省下遍历时间）。本表与上方的文件排除规则取并集，
           同名模式以本表为准。取消勾选表示「显式搜索」，可用来把默认排除的{' '}
           <code>node_modules</code> 放回结果里。
         </>

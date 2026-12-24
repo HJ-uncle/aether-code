@@ -5,7 +5,8 @@
  * 会话的创建/切换/销毁由渲染层 store 决策，这里只做路由。
  * 窗口退出时统一回收（见 main/index.ts 的 before-quit）。
  */
-import { spawn, type IPty } from 'node-pty'
+import type { IPty } from 'node-pty'
+import { createRequire } from 'node:module'
 import { homedir, platform } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { dirname, delimiter, join, normalize, resolve } from 'node:path'
@@ -15,6 +16,19 @@ import type { TerminalCleanupError, TerminalCreateInput, TerminalExitInfo } from
 import { assertUpdateAdmission } from '../updates/admission'
 import { PtyLifecycle } from './pty-lifecycle'
 import { localToolchainEnvironment } from '../local-toolchains'
+
+type NodePtySpawn = typeof import('node-pty').spawn
+let cachedPtySpawn: NodePtySpawn | undefined
+
+/** 仅在首次创建内置终端时按需加载 node-pty 原生模块，避免主进程冷启动即加载 ConPTY 绑定。 */
+function loadPtySpawn(): NodePtySpawn {
+  if (!cachedPtySpawn) {
+    const base = typeof __filename === 'string' ? __filename : join(process.cwd(), 'package.json')
+    const mod = createRequire(base)('node-pty') as typeof import('node-pty')
+    cachedPtySpawn = mod.spawn
+  }
+  return cachedPtySpawn
+}
 
 interface TerminalSession { pty: IPty; lifecycle: PtyLifecycle; closing?: Promise<void> }
 const terminals = new Map<string, TerminalSession>()
@@ -137,6 +151,7 @@ export function createTerminal(
   const { file, args, env, homeDir } = pickShell()
   let pty: IPty
   try {
+    const spawn = loadPtySpawn()
     pty = spawn(file, args, {
       name: 'xterm-256color',
       cols: input.cols,
@@ -193,6 +208,7 @@ export function disposeTerminal(id: string): Promise<void> {
 
 /** 应用退出时回收全部 shell，不留孤儿进程 */
 export async function disposeAllTerminals(): Promise<void> {
+  if (terminals.size === 0) return
   const results = await Promise.allSettled([...terminals.keys()].map(disposeTerminal))
   const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
   if (failures.length) throw new AggregateError(failures.map(result => result.reason), '本地终端清理失败')

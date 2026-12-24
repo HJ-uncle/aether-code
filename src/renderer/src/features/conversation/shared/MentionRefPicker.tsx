@@ -73,12 +73,12 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   const agentOptions = useMemo<ReferenceOption[]>(() => agents.filtered
     .map(agent => ({ id: `agent:${agent.id}`, kind: 'agent', agent })), [agents.filtered])
   const toolkitOptions = useMemo<ReferenceOption[]>(() => !onSelectToolkit ? [] : toolkits.items
-    .filter(toolkit => `${toolkit.name} ${toolkit.description} ${toolkit.id} ${isPluginToolkitId(toolkit.id) ? '插件工具包' : '内置工具包'}`.toLowerCase().includes(keyword.replace(/[ \u00a0\u3000]+/g, ' ').trim().toLowerCase()))
+    .filter(toolkit => `${toolkit.name} ${toolkit.description} ${toolkit.id} ${isPluginToolkitId(toolkit.id) ? '已安装插件 插件工具包' : '平台管理能力 内置工具包'}`.toLowerCase().includes(keyword.replace(/[ \u00a0\u3000]+/g, ' ').trim().toLowerCase()))
     .map(toolkit => ({ id: `toolkit:${toolkit.id}`, kind: 'toolkit', toolkitId: toolkit.id, name: toolkit.name, description: toolkit.description,
       available: toolkit.available && toolkitSelectionReady, reason: toolkitSelectionReady ? toolkit.reason : '正在读取会话工具包选择…' })), [keyword, onSelectToolkit, toolkits.items, toolkitSelectionReady])
   const toolkitGroups = useMemo(() => [
-    { name: '内置工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && !isPluginToolkitId(option.toolkitId)) },
-    { name: '插件工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && isPluginToolkitId(option.toolkitId)) },
+    { name: '内置工具包', heading: '平台管理能力 · 内置工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && !isPluginToolkitId(option.toolkitId)) },
+    { name: '插件工具包', heading: '已安装插件 · 插件工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && isPluginToolkitId(option.toolkitId)) },
   ].filter(group => group.items.length), [toolkitOptions])
   // Keyboard traversal must follow the visible groups even if the engine interleaves sources.
   const options = useMemo(() => [...materialOptions, ...attachmentOptions, ...historyOptions, ...fileOptions, ...agentOptions, ...toolkitGroups.flatMap(group => group.items)],
@@ -194,7 +194,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
           <div className="mention-ref-picker__empty" role="alert">{agents.error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={agents.retry}>重试</button></div> : null}
       </div> : null}
       {toolkitGroups.map(group => <div key={group.name} role="group" aria-label={group.name} className="mention-ref-picker__group">
-        <div className="mention-ref-picker__heading" aria-hidden="true">{group.name}</div>{group.items.map(renderOption)}
+        <div className="mention-ref-picker__heading" aria-hidden="true">{group.heading}</div>{group.items.map(renderOption)}
       </div>)}
       {toolkits.loading ? <div className="mention-ref-picker__empty" role="status">正在加载工具包…</div> : toolkits.error ?
         <div className="mention-ref-picker__empty" role="alert">{toolkits.error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={toolkits.retry}>重试</button></div> : null}

@@ -6,7 +6,7 @@ import type { ExecutionField } from './useAgentExecutionSettings'
 
 const SETTING = 'SUBAGENT_CONCURRENCY_LIMIT'
 
-export function SubagentConcurrencySetting({ field, remote }: { field: ExecutionField; remote: boolean }): JSX.Element {
+export function SubagentConcurrencySetting({ field, remote, embedded = false }: { field: ExecutionField; remote: boolean; embedded?: boolean }): JSX.Element {
   const { settings, ready, loading, error, canManage, refresh } = field
   const capability = settings?.subagentConcurrency
   const supported = capability?.hotReload && capability.scope === 'parent-session'
@@ -36,8 +36,8 @@ export function SubagentConcurrencySetting({ field, remote }: { field: Execution
     if (value === effective && !error) return
     await refresh({ [SETTING]: limit })
   }
-  return (
-    <SettingsGroup title="子代理执行" footer={supported ? `${remote ? '适用于当前远程引擎' : '适用于当前引擎'}的所有会话。${canManage && !managed ? '调整立即生效；降低数量不会中断正在执行的任务。' : ''}` : undefined}>
+  const rows = (
+    <>
       <SettingsRow label="子代理并发数量" description={description}>
         <Select title="子代理并发数量" className="sg__select-field" width={160}
           disabled={disabled} value={effective} onChange={value => void change(value)}
@@ -48,6 +48,12 @@ export function SubagentConcurrencySetting({ field, remote }: { field: Execution
           <button type="button" className="btn btn--sm" disabled={!ready || loading} onClick={() => void refresh()}>重新读取并发设置</button>
         }>{error}</InlineNotice>
       </SettingsContent>}
+    </>
+  )
+  if (embedded) return rows
+  return (
+    <SettingsGroup title="子代理执行" footer={supported ? `${remote ? '适用于当前远程引擎' : '适用于当前引擎'}的所有会话。${canManage && !managed ? '调整立即生效；降低数量不会中断正在执行的任务。' : ''}` : undefined}>
+      {rows}
     </SettingsGroup>
   )
 }

@@ -275,6 +275,8 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [customEffortDraft, setCustomEffortDraft] = useState('')
   const [customEffortError, setCustomEffortError] = useState('')
+  const [customEffortExpanded, setCustomEffortExpanded] = useState(false)
+  const isCustomEffortActive = !['auto', 'off', 'on'].includes(thinkingMode) && !thinkingOptions.some(option => option.value === thinkingMode && !option.summary.startsWith('当前自定义档位'))
   const { mode: storedMode, loaded, loading, error, refresh } = useSecurityMode(sessionId)
   const {
     sessionOverride: memoryOverride,
@@ -493,6 +495,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
               if (!open) {
                 setCustomEffortDraft('')
                 setCustomEffortError('')
+                setCustomEffortExpanded(false)
               }
             }}
             trigger={({ open: isOpen }) => (
@@ -524,37 +527,55 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                 />
               ))}
               <div className="composer-options__custom-effort">
-                <div className="composer-options__custom-effort-row">
-                  <input
-                    type="text"
-                    className="composer-options__custom-effort-input"
-                    aria-label="自定义思考档位"
-                    placeholder="自定义档位（如 xhigh / minimal）"
-                    disabled={!ready}
-                    value={customEffortDraft}
-                    onChange={(event) => {
-                      setCustomEffortDraft(event.target.value)
-                      if (customEffortError) setCustomEffortError('')
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault()
-                        applyCustomEffort()
-                      }
-                    }}
-                  />
+                {customEffortExpanded || isCustomEffortActive ? (
+                  <>
+                    <div className="composer-options__custom-effort-row">
+                      <input
+                        type="text"
+                        className="composer-options__custom-effort-input"
+                        aria-label="自定义思考档位"
+                        placeholder="自定义档位（如 xhigh / minimal）"
+                        autoFocus={customEffortExpanded}
+                        disabled={!ready}
+                        value={customEffortDraft}
+                        onChange={(event) => {
+                          setCustomEffortDraft(event.target.value)
+                          if (customEffortError) setCustomEffortError('')
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            applyCustomEffort()
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="composer-options__custom-effort-btn"
+                        disabled={!ready || !customEffortDraft.trim()}
+                        onClick={applyCustomEffort}
+                      >
+                        应用
+                      </button>
+                    </div>
+                    {customEffortError ? (
+                      <div className="composer-options__custom-effort-error" role="alert">{customEffortError}</div>
+                    ) : null}
+                  </>
+                ) : (
                   <button
                     type="button"
-                    className="composer-options__custom-effort-btn"
-                    disabled={!ready || !customEffortDraft.trim()}
-                    onClick={applyCustomEffort}
+                    className="composer-options__dd-item"
+                    disabled={!ready}
+                    onClick={() => setCustomEffortExpanded(true)}
                   >
-                    应用
+                    <Icon name="settings" size={14} />
+                    <span className="composer-options__dd-text">
+                      <span className="composer-options__dd-label">自定义…</span>
+                      <span className="composer-options__dd-hint">手动输入模型支持的思考档位名</span>
+                    </span>
                   </button>
-                </div>
-                {customEffortError ? (
-                  <div className="composer-options__custom-effort-error" role="alert">{customEffortError}</div>
-                ) : null}
+                )}
               </div>
             </div>
           </Popover>
@@ -623,9 +644,11 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
           </Popover>
         </div>
         </div>
-        <div className="composer-options__workspace">
-          <ComposerCodegraphRow sessionId={sessionId} path={workspacePath} active={optionsOpen} />
-        </div>
+        {workspacePath?.trim() ? (
+          <div className="composer-options__workspace">
+            <ComposerCodegraphRow sessionId={sessionId} path={workspacePath} active={optionsOpen} />
+          </div>
+        ) : null}
       </div>
     </Popover>
     </>

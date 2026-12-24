@@ -51,7 +51,7 @@ export function registerContributions(): () => void {
     { id: 'aether.view.models', title: '管理模型', category: '视图', run: () => openAppSettings('models') },
     { id: 'aether.view.security', title: '安全策略', category: '视图', run: () => openAppSettings('security') },
     { id: 'aether.view.appSettings', title: '打开设置', category: '视图', run: () => openAppSettings() },
-    { id: 'aether.view.codegraph', title: '代码图索引', category: '视图', run: () => openAppSettings('codegraph') },
+    { id: 'aether.view.codegraph', title: '代码索引', category: '视图', run: () => openAppSettings('codegraph') },
     { id: 'aether.preferences.openKeybindings', title: '打开键盘快捷方式', category: '首选项',
       run: () => openAppSettings('keybindings') },
     { id: 'aether.services.activity', title: '活动与消息', category: '视图',

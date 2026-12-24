@@ -2,24 +2,22 @@ import { createContext, memo, useContext, useEffect, useMemo, useState, useSyncE
 import {
   DEFAULT_SETTINGS_SECTION,
   getSectionRequest,
+  resolveSettingsSection,
   subscribeSectionRequest
 } from './app-settings-navigation'
 import { EngineSettingsView } from './EngineSettingsView'
 import { connectionEditor } from './engine-connection-editor'
 import { AccountSettingsView } from '../account/AccountSettingsView'
+import { ConversationSettingsView } from './ConversationSettingsView'
 import { UpdateSettingsView } from './UpdateSettingsView'
 import { AppearanceSettingsView } from './AppearanceSettingsView'
-import { CodeGraphSettingsView } from './CodeGraphSettingsView'
-import { FilesExcludeSettingsView } from './FilesExcludeSettingsView'
-import { SearchExcludeSettingsView } from './SearchExcludeSettingsView'
+import { FilesAndSearchSettingsView, type FilesSearchFocusTab } from './FilesAndSearchSettingsView'
+import { KnowledgeMemorySettingsView, type KnowledgeMemoryTab } from './KnowledgeMemorySettingsView'
+import { ExtensionsServicesSettingsView, type ExtensionsServiceTab } from './ExtensionsServicesSettingsView'
 import { ModelsSettingsView } from '../models/ModelsSettingsView'
 import type { SessionController } from '../sessions/session-presentation'
 import { SecurityView } from '../security/SecurityView'
 import { KeybindingsSettingsView } from './KeybindingsSettingsView'
-import { SkillsSettingsView } from './SkillsSettingsView'
-import { KnowledgeSettingsView } from './KnowledgeSettingsView'
-import { McpSettingsView } from './McpSettingsView'
-import { MemorySettingsView } from './MemorySettingsView'
 import { RuntimeEnvironmentSettingsView } from './RuntimeEnvironmentSettingsView'
 import { EditorSettingsView } from './EditorSettingsView'
 import { TerminalSettingsView } from './TerminalSettingsView'
@@ -67,6 +65,7 @@ interface Section {
 
 // 会话流式更新会重建 controller。只有依赖会话的分区订阅它，避免连带刷新导航和其他页面。
 const ControllerContext = createContext<SessionController | null>(null)
+const SubTabContext = createContext<{ tab?: string; nonce: number }>({ nonce: 0 })
 
 function withController(View: (props: { controller: SessionController }) => JSX.Element): Section['component'] {
   return function SessionSection() {
@@ -74,6 +73,26 @@ function withController(View: (props: { controller: SessionController }) => JSX.
     if (!controller) throw new Error('Missing settings session controller')
     return <View controller={controller} />
   }
+}
+
+function FilesAndSearchSection(): JSX.Element {
+  const { tab, nonce } = useContext(SubTabContext)
+  const focusTab: FilesSearchFocusTab | undefined = tab === 'files' || tab === 'search' ? tab : undefined
+  return <FilesAndSearchSettingsView focusTab={focusTab} focusNonce={nonce} />
+}
+
+function KnowledgeMemorySection(): JSX.Element {
+  const controller = useContext(ControllerContext)
+  const { tab, nonce } = useContext(SubTabContext)
+  if (!controller) throw new Error('Missing settings session controller')
+  const initialTab: KnowledgeMemoryTab = tab === 'memory' || tab === 'codegraph' ? tab : 'knowledge'
+  return <KnowledgeMemorySettingsView controller={controller} initialTab={initialTab} tabNonce={nonce} />
+}
+
+function ExtensionsServicesSection(): JSX.Element {
+  const { tab, nonce } = useContext(SubTabContext)
+  const initialTab: ExtensionsServiceTab = tab === 'skills' ? 'skills' : 'mcp'
+  return <ExtensionsServicesSettingsView initialTab={initialTab} tabNonce={nonce} />
 }
 
 const SECTIONS: Section[] = [
@@ -90,8 +109,16 @@ const SECTIONS: Section[] = [
     label: '引擎管理',
     icon: 'engine',
     group: '基础',
-    description: '选择在哪里运行任务，查看当前连接。',
+    description: '选择在哪里运行任务，查看当前连接与引擎配置。',
     component: EngineSettingsView
+  },
+  {
+    id: 'conversation',
+    label: '对话与执行',
+    icon: 'settings',
+    group: '基础',
+    description: '调整会话显示、发送方式、自动归档与执行保护策略。',
+    component: ConversationSettingsView
   },
   {
     id: 'appearance',
@@ -130,24 +157,16 @@ const SECTIONS: Section[] = [
     label: '模型',
     icon: 'model',
     group: '工作区',
-    description: '配置模型、服务地址以及默认模型。',
+    description: '配置模型、服务地址、密钥以及按用途指派。',
     component: withController(ModelsSettingsView)
   },
   {
-    id: 'files',
-    label: '文件',
-    icon: 'file',
-    group: '工作区',
-    description: '设置资源管理器中的文件排除规则。',
-    component: FilesExcludeSettingsView
-  },
-  {
-    id: 'search',
-    label: '搜索',
+    id: 'files-search',
+    label: '文件与搜索',
     icon: 'search',
     group: '工作区',
-    description: '设置全局搜索时需要忽略的路径和文件。',
-    component: SearchExcludeSettingsView
+    description: '设置资源管理器与全局搜索的排除规则。',
+    component: FilesAndSearchSection
   },
   {
     id: 'keybindings',
@@ -175,48 +194,24 @@ const SECTIONS: Section[] = [
     label: '安全',
     icon: 'shield',
     group: '高级',
-    description: '控制当前会话的工具权限与安全模式。',
+    description: '控制当前会话的工具权限与全局安全防护策略。',
     component: SecurityView
   },
   {
-    id: 'codegraph',
-    label: '代码图',
-    icon: 'graph',
-    group: '高级',
-    description: '管理代码索引并查看代码图状态。',
-    component: withController(CodeGraphSettingsView)
-  },
-  {
-    id: 'mcp',
-    label: 'MCP',
-    icon: 'cloud-upload-outline',
-    group: '高级',
-    description: '配置可连接的 MCP 服务及其作用域。',
-    component: McpSettingsView
-  },
-  {
-    id: 'skills',
-    label: '技能',
-    icon: 'package-variant-closed',
-    group: '高级',
-    description: '导入、创建和管理可复用的技能。',
-    component: SkillsSettingsView
-  },
-  {
-    id: 'knowledge',
-    label: '知识库',
-    icon: 'folder-outline',
-    group: '高级',
-    description: '管理文档、知识库和检索内容。',
-    component: KnowledgeSettingsView
-  },
-  {
-    id: 'memory',
-    label: '记忆',
+    id: 'knowledge-memory',
+    label: '知识与记忆',
     icon: 'brain',
     group: '高级',
-    description: '管理全局记忆和指定会话的记忆条目。',
-    component: MemorySettingsView
+    description: '管理知识库文档、长期记忆与项目代码索引。',
+    component: KnowledgeMemorySection
+  },
+  {
+    id: 'extensions',
+    label: '扩展服务',
+    icon: 'package-variant-closed',
+    group: '高级',
+    description: '管理外部服务（MCP）与可复用技能。',
+    component: ExtensionsServicesSection
   },
   {
     id: 'environment',
@@ -256,14 +251,28 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
   const userKeybindings = useSyncExternalStore(onUserKeybindingsChanged, getUserKeybindingRules)
   const settingDefinitions = useSyncExternalStore(onSettingsRegistryChanged, getSettingsDefinitions)
   const { settings: browserSettings } = useBrowserState()
-  const [active, setActive] = useState(request?.section ?? DEFAULT_SETTINGS_SECTION)
+  const initialTarget = resolveSettingsSection(request?.section ?? DEFAULT_SETTINGS_SECTION, request?.tab)
+  const [active, setActive] = useState(initialTarget.section)
+  const [subTabState, setSubTabState] = useState<{ tab?: string; nonce: number }>({
+    tab: initialTarget.tab,
+    nonce: request?.nonce ?? 0
+  })
   const [consumedNonce, setConsumedNonce] = useState(request?.nonce ?? 0)
   const [query, setQuery] = useState('')
   const [modifiedOnly, setModifiedOnly] = useState(false)
   // 渲染期消费新请求（React 官方「渲染时调整 state」模式）：覆盖「已挂载时再次跳转」的场景
   if (request && request.nonce !== consumedNonce) {
+    const resolved = resolveSettingsSection(request.section, request.tab)
     setConsumedNonce(request.nonce)
-    setActive(request.section)
+    setActive(resolved.section)
+    setSubTabState({ tab: resolved.tab, nonce: request.nonce })
+  }
+  const selectSection = (sectionId: string, tab?: string): void => {
+    const resolved = resolveSettingsSection(sectionId, tab)
+    setActive(resolved.section)
+    if (resolved.tab !== undefined) {
+      setSubTabState((previous) => ({ tab: resolved.tab, nonce: previous.nonce + 1 }))
+    }
   }
   const modifiedKeys = useMemo(() => {
     const keys = getModifiedKeys(settings, editorOptions, terminalPreferences, gitPreferences, userKeybindings)
@@ -280,7 +289,7 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
   }, [modifiedKeys, modifiedOnly, query, settingDefinitions])
   const visibleSections = useMemo(() => {
     if (!query.trim() && !modifiedOnly) return sections
-    const ids = new Set(results.map((result) => result.section))
+    const ids = new Set(results.map((result) => resolveSettingsSection(result.section, result.subTab).section))
     return sections.filter((item) => ids.has(item.id) || (!modifiedOnly && item.id.startsWith('plugin:') && item.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())))
   }, [modifiedOnly, query, results, sections])
   const visibleGroups = useMemo(
@@ -293,8 +302,10 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
   const visibleSection = visibleSections.find((item) => item.id === section.id) ?? visibleSections[0] ?? section
   const SectionBody = visibleSection.component
   const selectedSectionId = visibleSection.id
-  const resultLabel = (result: SettingDefinition): string =>
-    sections.find((item) => item.id === result.section)?.label ?? result.section
+  const resultLabel = (result: SettingDefinition): string => {
+    const resolved = resolveSettingsSection(result.section, result.subTab).section
+    return sections.find((item) => item.id === resolved)?.label ?? result.section
+  }
 
   return (
     <div className="app-settings">
@@ -333,7 +344,7 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
                 className="app-settings__search-result"
                 key={result.key}
                 onClick={() => {
-                  setActive(result.section)
+                  selectSection(result.section, result.subTab)
                   setQuery('')
                 }}
               >
@@ -387,7 +398,9 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
           <h1 className="app-settings__title">{visibleSection.label}</h1>
           <p className="app-settings__subtitle">{visibleSection.description}</p>
         </header>
-        <SectionBody />
+        <SubTabContext.Provider value={subTabState}>
+          <SectionBody />
+        </SubTabContext.Provider>
       </main>
     </div>
   )

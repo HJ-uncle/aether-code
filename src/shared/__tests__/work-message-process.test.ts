@@ -108,6 +108,20 @@ test('receipt activity counts match child ownership and exclude changes hidden b
     .toMatchObject([{ kind: 'section', toolCount: 1, activityCount: 2, fileChangeCount: 2 }])
 })
 
+test('section fileChangeCount deduplicates repeated edits to the same file and merges subagent changes', () => {
+  const samePathA: EngineFileChange = { ...fileChange(0, 'work-task'), id: 'edit-1', path: 'D:/project/src/shared.ts' }
+  const samePathB: EngineFileChange = { ...fileChange(1, 'work-task'), id: 'edit-2', path: 'D:\\project\\src\\shared.ts' }
+  const editTool: ToolActivity = { id: 'edit', name: 'edit_file', args: '{}', result: 'ok', state: 'done', changes: [samePathA, samePathB] }
+  const childTool: ToolActivity = { id: 'dispatch', name: 'subagent_start', args: '{}', result: 'ok', state: 'done' }
+  const childChanges = [
+    { ...fileChange(2, 'work-task'), id: 'child-dup', path: 'D:/project/src/shared.ts', producerChildSessionId: 'child-1' },
+    { ...fileChange(3, 'work-task'), id: 'child-new', path: 'D:/project/src/child-only.ts', producerChildSessionId: 'child-1' }
+  ]
+  const extra = new Map<string, readonly EngineFileChange[]>([['dispatch', childChanges]])
+  expect(sessionProcessSections([{ kind: 'tools', key: 'stage', tools: [editTool, childTool] }], 'work-task', undefined, extra))
+    .toMatchObject([{ kind: 'section', toolCount: 2, activityCount: 3, fileChangeCount: 2 }])
+})
+
 test('child full transcript keeps every prose segment in order and folds even live command output', () => {
   const tool = command('running')
   const source = message('streaming', [tool])

@@ -53,10 +53,13 @@ it('deduplicates concurrent /changes requests across expanded goals and refreshe
   expect(r2).toHaveLength(1)
   expect(r1[0].id).toBe('c1')
 
-  // Subsequent read hits cache without another request
+  // Subsequent read hits cache without another request (even across different runIds in the same session)
   const r3 = await loadRunChanges('s1', 'run1')
+  const r3Other = await loadRunChanges('s1', 'other')
   expect(requestOrThrowMock).toHaveBeenCalledTimes(1)
   expect(r3).toHaveLength(1)
+  expect(r3Other).toHaveLength(1)
+  expect(r3Other[0].id).toBe('c2')
 
   // Forced refresh bypasses cache
   requestOrThrowMock.mockResolvedValueOnce([])

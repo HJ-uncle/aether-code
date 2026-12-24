@@ -11,6 +11,8 @@ import { getAutomationAgents, getAutomationSessionBinding, previewAutomation, sa
   type AutomationAgent, type AutomationJob, type AutomationSession, type AutomationSessionBinding } from './automation-client'
 import { AUTOMATION_TIMEOUT_OPTIONS, automationWriteBody, createAutomationDraft, draftErrors, scheduleFromDraft, type AutomationDraft } from './automation-draft'
 import { AutomationRuns } from './AutomationRuns'
+import { SettingsDisclosure } from '../settings/SettingsGroup'
+import '../settings/settings-pages.css'
 
 function toLocalInput(value: number): string {
   const date = new Date(value)
@@ -111,20 +113,30 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
   }
   const selectedAgent = agents.find(agent => agent.id === (draft.target === 'session' ? binding?.agentId : draft.agentId))
   const knownSessions = draft.sessionId && !sessions.some(session => session.id === draft.sessionId)
-    ? [{ id: draft.sessionId, title: `已绑定聊天 ${draft.sessionId}` }, ...sessions] : sessions
+    ? [{ id: draft.sessionId, title: `已绑定会话 ${draft.sessionId}` }, ...sessions] : sessions
   const workspaceSessions = sessions.filter(session => session.workspacePath)
-  if (draft.sourceSessionId && !workspaceSessions.some(session => session.id === draft.sourceSessionId)) workspaceSessions.unshift({ id: draft.sourceSessionId, title: `源聊天 ${draft.sourceSessionId}` })
+  if (draft.sourceSessionId && !workspaceSessions.some(session => session.id === draft.sourceSessionId)) workspaceSessions.unshift({ id: draft.sourceSessionId, title: `沿用目录的会话 ${draft.sourceSessionId}` })
+  const supportsLegacyCron = !capabilities || capabilities.schedules.includes('legacy')
   const repeatOptions = [
     ...(capabilities?.schedules.includes('once') ? [{ value: 'once', label: '运行一次' }] : []),
     ...(capabilities?.schedules.includes('interval') ? [{ value: 'interval', label: '按间隔' }] : []),
     ...(capabilities?.schedules.includes('calendar') ? [{ value: 'daily', label: '每天' }, { value: 'weekdays', label: '工作日' }, { value: 'weekly', label: '每周' }] : []),
-    ...(!capabilities || capabilities.schedules.includes('legacy') ? [{ value: 'legacy', label: '自定义表达式' }] : [])
+    ...(!capabilities || draft.repeat === 'legacy' ? [{ value: 'legacy', label: '自定义 Cron 表达式' }] : [])
   ]
   const targetOptions = [
-    ...(!capabilities || capabilities.targets.includes('session') ? [{ value: 'session', label: '复用已有聊天', description: '沿用聊天已固定的 Agent 与安全范围' }] : []),
-    ...(capabilities?.targets.includes('standalone') ? [{ value: 'standalone', label: '每次新建独立聊天', description: '无需项目，在独立工作目录完成任务' }] : []),
-    ...(capabilities?.targets.includes('workspace') ? [{ value: 'workspace', label: '每次新建项目聊天', description: '跟随源聊天已授权的工作目录' }] : [])
+    ...(!capabilities || capabilities.targets.includes('session') ? [{ value: 'session', label: '在已有会话中运行', description: '沿用该会话已固定的 Agent 与安全范围' }] : []),
+    ...(capabilities?.targets.includes('standalone') ? [{ value: 'standalone', label: '新建独立会话', description: '无需项目，在独立工作目录完成任务' }] : []),
+    ...(capabilities?.targets.includes('workspace') ? [{ value: 'workspace', label: '新建项目会话', description: '沿用目录的会话已授权的工作目录' }] : [])
   ]
+  const hasAdvancedConfig =
+    draft.repeat === 'legacy' ||
+    draft.toolProfile !== 'general' ||
+    draft.thinking !== 'auto' ||
+    draft.timeoutPreset !== 'unlimited' ||
+    draft.notificationPolicy !== 'all_runs' ||
+    Boolean(draft.description.trim())
+  const initialAdvancedOpen = useRef(Boolean(job) && hasAdvancedConfig).current
+  const advancedHasError = attempted && Boolean(errors.thinking || errors.timeout || (draft.repeat === 'legacy' && errors.schedule))
   const disabled = saving || changingEnabled
   return <Dialog open={show} title={savedJob ? '编辑自动化' : '新建自动化'} width={760} className="automation-editor" closeDisabled={saving} onClose={() => { if (!saving) onClose() }} footer={<>
     <div className="automation-editor__footer-status">{savedJob ? <button className="btn btn--sm" type="button" disabled={disabled || (!savedJob.enabled && capabilities?.executionSupported === false)} onClick={() => void toggleEnabled()}>{changingEnabled ? <Spinner size={13} /> : <Icon name={savedJob.enabled ? 'stop' : 'play'} size={13} />}{savedJob.enabled ? '暂停未来触发' : '恢复计划'}</button> : <label className="automation-toggle"><input type="checkbox" checked={draft.enabled} disabled={disabled || capabilities?.executionSupported === false} onChange={event => update('enabled', event.target.checked)} />保存后启用</label>}</div>
@@ -157,22 +169,53 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
       </section>
       <section className="automation-editor__section" aria-label="运行目标">
         <div className="automation-section-heading"><h3>运行目标</h3></div>
-        <div className="automation-field"><span>聊天方式</span><Select panelClassName="automation-select-panel" ariaLabel="自动化聊天方式" value={draft.target} disabled={disabled} options={targetOptions} onChange={value => update('target', value as AutomationDraft['target'])} /></div>
-        {draft.target === 'session' ? <><div className="automation-field"><span>复用聊天</span><Select panelClassName="automation-select-panel" ariaLabel="自动化复用聊天" value={draft.sessionId} disabled={disabled} triggerLabel={!draft.sessionId ? '选择已有聊天' : undefined} options={knownSessions.map(session => ({ value: session.id, label: session.title, description: session.workspacePath || '独立任务' }))} onChange={value => update('sessionId', value)} /></div><p className={bindingError ? 'automation-field-error' : 'automation-note'}>{bindingLoading ? '正在确认聊天的 Agent 绑定…' : bindingError || `Agent：${binding?.agent?.name || selectedAgent?.name || binding?.agentId || '引擎默认'}。沿用聊天当前绑定，不在自动化中切换。`}</p></> : draft.target === 'workspace' ? <><div className="automation-field"><span>项目来源</span><Select panelClassName="automation-select-panel" ariaLabel="自动化项目来源" value={draft.sourceSessionId} disabled={disabled} triggerLabel={!draft.sourceSessionId ? '选择已绑定项目的聊天' : undefined} options={workspaceSessions.map(session => ({ value: session.id, label: session.title, description: session.workspacePath || '保存时验证服务端绑定' }))} onChange={value => update('sourceSessionId', value)} /></div><p className="automation-note">每次创建新聊天，跟随源聊天已授权的目录。源聊天改选项目后，后续运行跟随；来源失效时会报告失败。</p></> : <p className="automation-note">每次创建独立聊天，无需先打开项目。新聊天使用引擎默认安全范围。</p>}
+        <div className="automation-field"><span>会话方式</span><Select panelClassName="automation-select-panel" ariaLabel="自动化会话方式" value={draft.target} disabled={disabled} options={targetOptions} onChange={value => update('target', value as AutomationDraft['target'])} /></div>
+        {draft.target === 'session' ? <><div className="automation-field"><span>目标会话</span><Select panelClassName="automation-select-panel" ariaLabel="自动化目标会话" value={draft.sessionId} disabled={disabled} triggerLabel={!draft.sessionId ? '选择已有会话' : undefined} options={knownSessions.map(session => ({ value: session.id, label: session.title, description: session.workspacePath || '独立任务' }))} onChange={value => update('sessionId', value)} /></div><p className={bindingError ? 'automation-field-error' : 'automation-note'}>{bindingLoading ? '正在确认会话的 Agent 绑定…' : bindingError || `Agent：${binding?.agent?.name || selectedAgent?.name || binding?.agentId || '引擎默认'}。沿用会话当前绑定，不在自动化中切换。`}</p></> : draft.target === 'workspace' ? <><div className="automation-field"><span>沿用目录的会话</span><Select panelClassName="automation-select-panel" ariaLabel="自动化沿用目录的会话" value={draft.sourceSessionId} disabled={disabled} triggerLabel={!draft.sourceSessionId ? '选择已绑定项目的会话' : undefined} options={workspaceSessions.map(session => ({ value: session.id, label: session.title, description: session.workspacePath || '保存时验证服务端绑定' }))} onChange={value => update('sourceSessionId', value)} /></div><p className="automation-note">每次创建新项目会话，沿用该会话已授权的工作目录。该会话改选项目后，后续运行随之同步；来源失效时会报告失败。</p></> : <p className="automation-note">每次创建独立会话，无需先打开项目。新会话使用引擎默认安全范围。</p>}
         {draft.target !== 'session' ? <div className="automation-field"><span>Agent</span><Select panelClassName="automation-select-panel" ariaLabel="自动化使用的 Agent" value={draft.agentId} disabled={disabled} options={[{ value: '', label: '引擎默认 Agent' }, ...(draft.agentId && !agents.some(agent => agent.id === draft.agentId) ? [{ value: draft.agentId, label: draft.agentId, description: '当前配置，未在列表中找到' }] : []), ...agents.map(agent => ({ value: agent.id, label: agent.name, description: agent.model || '跟随引擎模型' }))]} onChange={value => update('agentId', value)} /><button className="automation-link" type="button" onClick={() => setConfirmManage(true)}>管理 Agent 配置</button>{confirmManage ? <p className="automation-note">打开管理会放弃当前未保存的草稿。<button type="button" className="btn btn--sm" onClick={onManageAgent}>放弃草稿并打开</button><button type="button" className="btn btn--sm" onClick={() => setConfirmManage(false)}>继续编辑</button></p> : null}{agentError ? <p className="automation-field-error"><ErrorText message={agentError} /></p> : null}</div> : null}
         <p className="automation-note">模型：{selectedAgent?.model ? `${selectedAgent.model} · Agent 配置` : '运行时由引擎解析'}。实际使用的模型在运行记录中显示。</p>
         {attempted && errors.target ? <p className="automation-field-error">{errors.target}</p> : null}
       </section>
-      <details className="automation-advanced"><summary>高级选项</summary><div className="automation-advanced__body">
-        {capabilities ? <><div className="automation-field"><span>通知</span><Select panelClassName="automation-select-panel" ariaLabel="自动化通知策略" value={draft.notificationPolicy} disabled={disabled} options={capabilities.notificationPolicies.map(value => ({ value, label: value === 'all_runs' ? '每次运行都提醒' : value === 'on_alert' ? '仅异常或有更新时提醒（Heartbeat）' : '静默 · 只保留运行记录' }))} onChange={value => update('notificationPolicy', value as AutomationDraft['notificationPolicy'])} /></div>{draft.notificationPolicy === 'on_alert' ? <p className="automation-note">巡检一切正常时模型回复 HEARTBEAT_OK 自动保持静默，仅发现异常、执行失败或需要你回复时推送通知。</p> : null}</> : null}
-        <div className="automation-field-grid"><div className="automation-field"><span>思考档位</span><Select panelClassName="automation-select-panel" ariaLabel="自动化思考档位" value={['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'on'].includes(draft.thinking) ? draft.thinking : '__custom__'} disabled={disabled} options={[{ value: 'auto', label: '自动 · 模型默认' }, { value: 'off', label: '关闭 · 不启用思考' }, { value: 'minimal', label: '极简 (minimal)' }, { value: 'low', label: '低 (low)' }, { value: 'medium', label: '中 (medium)' }, { value: 'high', label: '高 (high)' }, { value: 'xhigh', label: '超高 (xhigh)' }, ...(draft.thinking === 'on' ? [{ value: 'on', label: '开启思考' }] : []), { value: '__custom__', label: '自定义档位…' }]} onChange={value => update('thinking', value === '__custom__' ? (['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'on'].includes(draft.thinking) ? '' : draft.thinking) : value)} /></div>
-          <div className="automation-field"><span>单次最长运行时间</span><Select panelClassName="automation-select-panel" ariaLabel="自动化最长运行时间" value={draft.timeoutPreset} disabled={disabled} options={AUTOMATION_TIMEOUT_OPTIONS} onChange={value => setDraft(previous => ({ ...previous, timeoutPreset: value, timeoutChanged: true, customTimeout: value === 'custom' && previous.timeoutPreset !== 'custom' ? previous.timeoutPreset === 'unlimited' ? '0' : previous.timeoutPreset : previous.customTimeout }))} /></div></div>
-        {!['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'on'].includes(draft.thinking) ? <label className="automation-field"><span id={`${id}-thinking-label`}>自定义思考档位</span><input className="ui-input" value={draft.thinking} disabled={disabled} placeholder="例如 max、turbo" aria-labelledby={`${id}-thinking-label`} aria-describedby={errors.thinking ? `${id}-thinking-error` : undefined} aria-invalid={Boolean(errors.thinking)} onChange={event => update('thinking', event.target.value)} />{errors.thinking ? <small id={`${id}-thinking-error`} className="automation-field-error">{errors.thinking}</small> : null}</label> : null}
-        {draft.timeoutPreset === 'custom' ? <label className="automation-field"><span id={`${id}-timeout-label`}>自定义时长（秒）</span><input className="ui-input" type="number" min={0} step={1} value={draft.customTimeout} disabled={disabled} aria-labelledby={`${id}-timeout-label`} aria-describedby={errors.timeout ? `${id}-timeout-error` : undefined} aria-invalid={Boolean(errors.timeout)} onChange={event => setDraft(previous => ({ ...previous, customTimeout: event.target.value, timeoutChanged: true }))} />{errors.timeout ? <small id={`${id}-timeout-error`} className="automation-field-error">{errors.timeout}</small> : null}</label> : null}
-        <p className="automation-note">0 或“不限”表示没有单次时限。修改从下一次运行生效；暂停计划不会停止当前运行。</p>
-        {capabilities ? <div className="automation-field"><span>工作工具</span><Select panelClassName="automation-select-panel" ariaLabel="自动化工具配置" value={draft.toolProfile} disabled={disabled} options={[{ value: 'general', label: '通用工具' }, { value: 'code', label: '开发工具' }]} onChange={value => update('toolProfile', value as AutomationDraft['toolProfile'])} /></div> : null}
-        <label className="automation-field"><span>说明（可选）</span><input className="ui-input" value={draft.description} disabled={disabled} onChange={event => update('description', event.target.value)} /></label>
-      </div></details>
+      <SettingsDisclosure
+        title="高级执行选项"
+        description="可用工具范围、思考档位覆盖、最长运行时间与自定义 Cron"
+        badge={hasAdvancedConfig ? '已自定义' : undefined}
+        defaultOpen={initialAdvancedOpen || advancedHasError}
+        className="automation-advanced"
+      >
+        <div className="automation-advanced__body">
+          {capabilities ? <><div className="automation-field"><span>通知</span><Select panelClassName="automation-select-panel" ariaLabel="自动化通知策略" value={draft.notificationPolicy} disabled={disabled} options={capabilities.notificationPolicies.map(value => ({ value, label: value === 'all_runs' ? '每次运行都提醒' : value === 'on_alert' ? '仅异常或有更新时提醒（Heartbeat）' : '静默 · 只保留运行记录' }))} onChange={value => update('notificationPolicy', value as AutomationDraft['notificationPolicy'])} /></div>{draft.notificationPolicy === 'on_alert' ? <p className="automation-note">巡检一切正常时模型回复 HEARTBEAT_OK 自动保持静默，仅发现异常、执行失败或需要你回复时推送通知。</p> : null}</> : null}
+          <div className="automation-field-grid"><div className="automation-field"><span>思考档位</span><Select panelClassName="automation-select-panel" ariaLabel="自动化思考档位" value={['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'on'].includes(draft.thinking) ? draft.thinking : '__custom__'} disabled={disabled} options={[{ value: 'auto', label: '自动 · 模型默认' }, { value: 'off', label: '关闭 · 不启用思考' }, { value: 'minimal', label: '极简 (minimal)' }, { value: 'low', label: '低 (low)' }, { value: 'medium', label: '中 (medium)' }, { value: 'high', label: '高 (high)' }, { value: 'xhigh', label: '超高 (xhigh)' }, ...(draft.thinking === 'on' ? [{ value: 'on', label: '开启思考' }] : []), { value: '__custom__', label: '自定义档位…' }]} onChange={value => update('thinking', value === '__custom__' ? (['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'on'].includes(draft.thinking) ? '' : draft.thinking) : value)} /></div>
+            <div className="automation-field"><span>单次最长运行时间</span><Select panelClassName="automation-select-panel" ariaLabel="自动化最长运行时间" value={draft.timeoutPreset} disabled={disabled} options={AUTOMATION_TIMEOUT_OPTIONS} onChange={value => setDraft(previous => ({ ...previous, timeoutPreset: value, timeoutChanged: true, customTimeout: value === 'custom' && previous.timeoutPreset !== 'custom' ? previous.timeoutPreset === 'unlimited' ? '0' : previous.timeoutPreset : previous.customTimeout }))} /></div></div>
+          {!['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'on'].includes(draft.thinking) ? <label className="automation-field"><span id={`${id}-thinking-label`}>自定义思考档位</span><input className="ui-input" value={draft.thinking} disabled={disabled} placeholder="例如 max、turbo" aria-labelledby={`${id}-thinking-label`} aria-describedby={errors.thinking ? `${id}-thinking-error` : undefined} aria-invalid={Boolean(errors.thinking)} onChange={event => update('thinking', event.target.value)} />{errors.thinking ? <small id={`${id}-thinking-error`} className="automation-field-error">{errors.thinking}</small> : null}</label> : null}
+          {draft.timeoutPreset === 'custom' ? <label className="automation-field"><span id={`${id}-timeout-label`}>自定义时长（秒）</span><input className="ui-input" type="number" min={0} step={1} value={draft.customTimeout} disabled={disabled} aria-labelledby={`${id}-timeout-label`} aria-describedby={errors.timeout ? `${id}-timeout-error` : undefined} aria-invalid={Boolean(errors.timeout)} onChange={event => setDraft(previous => ({ ...previous, customTimeout: event.target.value, timeoutChanged: true }))} />{errors.timeout ? <small id={`${id}-timeout-error`} className="automation-field-error">{errors.timeout}</small> : null}</label> : null}
+          <p className="automation-note">0 或“不限”表示没有单次时限。修改从下一次运行生效；暂停计划不会停止当前运行。</p>
+          {capabilities ? <div className="automation-field"><span>可用工具范围</span><Select panelClassName="automation-select-panel" ariaLabel="自动化工具配置" value={draft.toolProfile} disabled={disabled} options={[{ value: 'general', label: '全部常用工具' }, { value: 'code', label: '仅代码开发工具' }]} onChange={value => update('toolProfile', value as AutomationDraft['toolProfile'])} /></div> : null}
+          {supportsLegacyCron && capabilities ? (
+            <div className="automation-field">
+              <label className="automation-toggle">
+                <input
+                  type="checkbox"
+                  checked={draft.repeat === 'legacy'}
+                  disabled={disabled}
+                  onChange={event => update('repeat', event.target.checked ? 'legacy' : 'daily')}
+                />
+                使用自定义 Cron 表达式
+              </label>
+              {draft.repeat === 'legacy' ? (
+                <input
+                  className="ui-input"
+                  aria-label="自定义 Cron 表达式"
+                  value={draft.expression}
+                  disabled={disabled}
+                  placeholder="分 时 日 月 周（例如 0 9 * * 1-5）"
+                  onChange={event => update('expression', event.target.value)}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          <label className="automation-field"><span>说明（可选）</span><input className="ui-input" value={draft.description} disabled={disabled} onChange={event => update('description', event.target.value)} /></label>
+        </div>
+      </SettingsDisclosure>
       {attempted && errors.capabilities ? <p className="automation-field-error" role="alert">{errors.capabilities}</p> : null}
     </form>}
   </Dialog>

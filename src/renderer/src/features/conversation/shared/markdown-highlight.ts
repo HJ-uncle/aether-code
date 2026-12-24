@@ -1,4 +1,4 @@
-import hljs from 'highlight.js'
+import hljs from '@renderer/core/editor/hljs-core'
 
 /** 语言别名归一：模型常写 js/ts/shell 这类短名，highlight.js 需要规范名 */
 const LANG_ALIAS: Record<string, string> = {

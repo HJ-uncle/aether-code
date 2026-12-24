@@ -6,9 +6,7 @@ import { FileChangeRow } from '../artifacts/FileChangeRow'
 import { Icon } from '@renderer/ui/icons'
 import { ToolActivity as ToolActivityRow } from './ToolActivity'
 import { getSubagentRuns, subscribeSubagents } from '@renderer/core/engine/subagent-store'
-import { requestOrThrow } from '@renderer/core/engine/client'
-import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
-import { ownedArtifactChanges } from '../artifacts/session-artifacts'
+import { loadSessionChanges, resetSessionChangesCache } from '@renderer/core/engine/session-changes-cache'
 import { sessionToolChanges } from './tool-presentation'
 
 import { SessionSubagentCompactContext, SubagentCard } from '../collaboration/SubagentCard'
@@ -64,49 +62,12 @@ const states: Record<string, string> = {
   waiting: '等待', interrupted: '中断', queued: '排队中', unknown: '未确认'
 }
 
-interface ChangeCacheEntry {
-  data?: EngineFileChange[]
-  promise?: Promise<EngineFileChange[]>
-  error?: boolean
-}
-
-const MAX_CACHE_ENTRIES = 32
-const changeCache = new Map<string, ChangeCacheEntry>()
-
 export function resetGoalChangesCache(): void {
-  changeCache.clear()
+  resetSessionChangesCache()
 }
 
 export function loadRunChanges(sessionId: string, runId: string, force = false): Promise<EngineFileChange[]> {
-  const source = typeof getEngineSource === 'function' ? getEngineSource() : 'default'
-  const key = `${source}:${sessionId}:${runId}`
-  const existing = changeCache.get(key)
-  if (!force) {
-    if (existing?.promise) return existing.promise
-    if (existing?.data) return Promise.resolve(existing.data)
-  }
-  if (changeCache.size >= MAX_CACHE_ENTRIES && !changeCache.has(key)) {
-    const oldest = changeCache.keys().next().value
-    if (oldest) changeCache.delete(oldest)
-  }
-  const entry: ChangeCacheEntry = existing ? { ...existing, error: false } : {}
-  const promise = requestOrThrow<unknown>({
-    method: 'GET',
-    path: '/changes',
-    query: { sessionId, initialDisplay: '1' },
-    expectedEngine: getExpectedEngine()
-  }).then(rows => {
-    const filtered = ownedArtifactChanges(sessionId, rows).filter(row => row.runId === runId)
-    changeCache.set(key, { data: filtered })
-    return filtered
-  }).catch(err => {
-    const latest = changeCache.get(key)
-    if (latest?.promise === promise) changeCache.set(key, { data: latest.data, error: true })
-    throw err
-  })
-  entry.promise = promise
-  changeCache.set(key, entry)
-  return promise
+  return loadSessionChanges(sessionId, force).then(rows => rows.filter(row => row.runId === runId))
 }
 
 function dispatchIds(tools: ToolActivity[]): Set<string> {

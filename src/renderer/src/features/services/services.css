@@ -28,6 +28,9 @@
 .service-tray--activity .service-tray__row-label { font-size: 12px; font-weight: 500; }
 .service-tray__status { flex: 0 0 auto; color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
 .service-tray__status[data-tone='active'], .service-tray__glyph[data-tone='active'] { color: var(--ok-fg); }
+.service-tray__row[data-service-id^='subagent:'] .service-tray__glyph[data-tone='active'],
+.service-tray__row[data-service-id^='subagent:'] .service-tray__status[data-tone='active'],
+.service-tray__detail[data-service-id^='subagent:'] .service-tray__status[data-tone='active'] { color: var(--accent); }
 .service-tray__status[data-tone='warning'], .service-tray__glyph[data-tone='warning'] { color: var(--accent); }
 .service-tray__status[data-tone='error'], .service-tray__glyph[data-tone='error'] { color: var(--danger-fg); }
 .service-tray__more { margin-right: var(--space-1); opacity: .65; }

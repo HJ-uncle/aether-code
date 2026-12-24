@@ -94,8 +94,17 @@ export function ContextUsageIndicator({
   const circumference = 2 * Math.PI * radius
   const offset = circumference * (1 - ratio)
   const warn = ratio >= 0.85
+  const validRequestEstimate =
+    typeof requestEstimate === 'number' && Number.isFinite(requestEstimate) && requestEstimate >= 0
+      ? requestEstimate
+      : undefined
   const status = busy
-    ? '正在自动压缩上下文'
+    ? '正在自动压缩上下文' +
+      (compaction?.beforeTokens !== undefined &&
+      Number.isFinite(compaction.beforeTokens) &&
+      compaction.beforeTokens >= 0
+        ? '（历史估算 ' + formatTokens(compaction.beforeTokens) + '）'
+        : '')
     : phase === 'succeeded'
       ? '自动压缩完成' +
         (compaction?.beforeTokens !== undefined && compaction.afterTokens !== undefined
@@ -199,6 +208,7 @@ export function ContextUsageIndicator({
           used={used}
           limit={limit}
           usageKnown={usageKnown}
+          requestEstimate={validRequestEstimate}
           compactionPhase={phase}
           status={status}
           streaming={streaming}
@@ -214,6 +224,7 @@ type ContextRingCardProps = {
   anchorElement: HTMLDivElement | null
   used: number
   limit: number
+  requestEstimate?: number
   usageKnown: boolean
   compactionPhase?: RootRunCompaction['phase']
   status?: string
@@ -241,6 +252,7 @@ function ContextRingCard({
   anchorElement,
   used,
   limit,
+  requestEstimate,
   usageKnown,
   compactionPhase,
   status,
@@ -378,6 +390,11 @@ function ContextRingCard({
             '按需自动压缩 · 非累计计费用量'
           )}
         </div>
+        {requestEstimate !== undefined ? (
+          <p className="ctx-card__hint ctx-card__estimate-hint" data-testid="context-request-estimate">
+            本轮请求估算 {formatTokens(requestEstimate)}（{requestEstimate.toLocaleString('en-US')} tokens）
+          </p>
+        ) : null}
         {status || streaming ? <p className="ctx-card__hint ctx-card__billing-hint">
           单次请求占用 · 非累计计费用量
         </p> : null}

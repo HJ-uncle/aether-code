@@ -111,7 +111,7 @@ export function ProcessSection({
       data-running={showRunningIndicator ? 'true' : undefined}
       aria-label={showRunningIndicator
         ? `${open ? '收起' : '展开'}阶段过程，正在运行：${runningText}`
-        : `${open ? '收起' : '展开'}阶段过程，${section.toolCount} 次工具调用${section.fileChangeCount ? `，${section.fileChangeCount} 条文件变更` : ''}${standalone && !open && outcome ? `，${outcome}` : ''}`}
+        : `${open ? '收起' : '展开'}阶段过程，${section.toolCount} 次工具调用${section.fileChangeCount ? `，${section.fileChangeCount} 个文件变更` : ''}${standalone && !open && outcome ? `，${outcome}` : ''}`}
       onClick={toggleSection}>
       {showRunningIndicator ? (
         <>

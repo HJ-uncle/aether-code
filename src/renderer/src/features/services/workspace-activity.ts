@@ -6,7 +6,7 @@ import { commandJobDisplayLabel, commandJobInvocation } from '@renderer/core/eng
 import { subscribeSubagents, getSubagentRuns } from '@renderer/core/engine/subagent-store'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { getGitActivity, subscribeGitActivity } from '@renderer/core/git/git-activity'
-import { sessionSubagentGroups, sessionSubagentStats, formatSessionSubagentDuration } from '../collaboration/subagents'
+import { sessionSubagentGroups, sessionSubagentIcon, sessionSubagentStats, formatSessionSubagentDuration } from '../collaboration/subagents'
 import { useExtensionServices } from '../extensions'
 import { buildServiceItems, getHistoryServiceItems, getSessionServiceItems, type ServiceItem } from './service-model'
 import { getActivityHistory, rememberServiceHistory, subscribeActivityHistory } from './activity-history'
@@ -165,7 +165,7 @@ export function useWorkspaceActivity(sessionId: string | null): {
       label: group.label,
       detail: stats.latestTool ? `正在${toolDisplayName(stats.latestTool.name)}` : '正在执行任务',
       statusLabel: formatSessionSubagentDuration(stats.durationMs) ?? '进行中',
-      icon: 'account-outline',
+      icon: sessionSubagentIcon(group.latest),
       updatedAt: stats.updatedAt ?? stats.startedAt ?? Date.now(),
       open: tray.onOpenSubagents
     })

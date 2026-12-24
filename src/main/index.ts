@@ -52,11 +52,19 @@ import {
   pickNearestDisplayWorkArea
 } from './desktop-ux'
 
-// An explicit instance profile is opt-in. It is applied before settings,
-// graphics recovery, or engine state are read so each desktop process gets an
-// independent Chromium profile and SQLite database.
+// An explicit instance profile is opt-in. It is applied before single-instance
+// locking, settings, graphics recovery, or engine state are read so each desktop
+// process gets an independent Chromium profile and SQLite database.
 const launchInstance = configureLaunchInstance()
-configureGraphics()
+// The default profile remains single-instance. Pass --new-instance for a fresh
+// isolated profile (or --aether-instance=<id> for a repeatable one); the
+// engine then reserves the first available port starting at the preferred port.
+// Acquiring the lock before configureGraphics avoids unnecessary disk I/O and
+// graphics-recovery contention when a second instance exits immediately.
+const gotTheLock = app.requestSingleInstanceLock()
+if (gotTheLock) {
+  configureGraphics()
+}
 
 // ==================== 窗口尺寸/位置记忆 ====================
 
@@ -359,10 +367,6 @@ export function quitApplication(): void {
   app.quit()
 }
 
-// The default profile remains single-instance. Pass --new-instance for a fresh
-// isolated profile (or --aether-instance=<id> for a repeatable one); the
-// engine then reserves the first available port starting at the preferred port.
-const gotTheLock = app.requestSingleInstanceLock()
 if (!gotTheLock) {
   app.quit()
 } else {

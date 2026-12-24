@@ -14,6 +14,7 @@ export interface SettingDefinition {
   label: string
   description: string
   section: string
+  subTab?: string
   category: string
   scope: SettingsScope
   keywords?: string[]
@@ -39,11 +40,23 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'aether.conversationUsage', label: '显示会话用量', description: '显示会话顶部与每轮回复中的 Token 和模型用量；关闭后仅保留超过 30 分钟的运行时间。',
-    section: 'general', category: '引擎管理 / 会话', scope: 'user', keywords: ['usage', 'tokens', 'model', '会话用量', 'Token', '用量', '耗时']
+    section: 'conversation', category: '基础 / 对话与执行', scope: 'user', keywords: ['usage', 'tokens', 'model', '会话用量', 'Token', '用量', '耗时', '对话']
   },
   {
     key: 'aether.nextStepRecommendations', label: '下一步建议', description: '回答结束后自动生成 0-3 条下一步建议，支持悬停预览、直接发送或填入输入框编辑。',
-    section: 'general', category: '引擎管理 / 会话', scope: 'user', keywords: ['recommendation', 'suggestion', 'follow-up', '下一步建议', '追问', '推荐', '后续建议']
+    section: 'conversation', category: '基础 / 对话与执行', scope: 'user', keywords: ['recommendation', 'suggestion', 'follow-up', '下一步建议', '追问', '推荐', '后续建议', '对话']
+  },
+  {
+    key: 'aether.sendKeyMode', label: '发送快捷键', description: '选择输入框发送消息使用 Enter 或 Ctrl+Enter。',
+    section: 'conversation', category: '基础 / 对话与执行', scope: 'user', keywords: ['send', 'enter', 'shortcut', '发送快捷键', '回车', '快捷键', '对话']
+  },
+  {
+    key: 'aether.autoArchiveInactiveDays', label: '自动归档不活跃会话', description: '启动或切换引擎时自动归档超过指定天数未活跃的会话。',
+    section: 'conversation', category: '基础 / 对话与执行', scope: 'user', keywords: ['archive', 'inactive', '自动归档', '不活跃', '归档', '会话']
+  },
+  {
+    key: 'aether.loopGovernance', label: '防死循环保护', description: '检测到重复操作没有进展时提醒换思路或自动限制重复操作。',
+    section: 'conversation', category: '基础 / 对话与执行', scope: 'user', keywords: ['governance', 'loop', '循环', '死循环', '智能循环保护', '防死循环', '执行策略']
   },
   {
     key: 'aether.account.profile', label: '个人账号与登录',
@@ -163,19 +176,21 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     key: 'files.exclude',
     label: '资源管理器排除规则',
     description: '控制哪些文件和目录不显示在资源管理器中。',
-    section: 'files',
-    category: '文件',
+    section: 'files-search',
+    subTab: 'files',
+    category: '工作区 / 文件与搜索',
     scope: 'workspace',
-    keywords: ['explorer', 'exclude', '文件', '排除']
+    keywords: ['explorer', 'exclude', '文件', '排除', '文件排除']
   },
   {
     key: 'search.exclude',
     label: '搜索排除规则',
     description: '控制全文搜索跳过哪些文件和目录。',
-    section: 'search',
-    category: '搜索',
+    section: 'files-search',
+    subTab: 'search',
+    category: '工作区 / 文件与搜索',
     scope: 'workspace',
-    keywords: ['search', 'exclude', '搜索', '排除']
+    keywords: ['search', 'exclude', '搜索', '排除', '搜索排除']
   },
   {
     key: 'aether.engine.mode',
@@ -217,10 +232,10 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     key: 'aether.subagents.concurrency',
     label: '子代理并发数量',
     description: '每个主会话同时执行的子代理数量，默认 5 个，超出后排队。',
-    section: 'models',
-    category: '工作区 / 模型',
+    section: 'conversation',
+    category: '基础 / 对话与执行',
     scope: 'user',
-    keywords: ['subagent', 'concurrency', 'parallel', '子代理', '并发', '并行', '排队', '上限']
+    keywords: ['subagent', 'concurrency', 'parallel', '子代理', '并发', '并行', '排队', '上限', '执行策略']
   },
   {
     key: 'aether.models.default',
@@ -233,37 +248,40 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
   },
   {
     key: 'aether.security.mode',
-    label: '安全模式',
-    description: '控制引擎工具调用的权限策略。',
+    label: '安全模式与防护策略',
+    description: '控制当前会话的工具权限、低风险命令自动审查、多会话防覆盖保护与联网白名单。',
     section: 'security',
-    category: '安全',
+    category: '高级 / 安全',
     scope: 'user',
-    keywords: ['security', 'permission', '安全', '权限']
+    keywords: ['security', 'permission', '安全', '权限', 'Guardian', '语义自动审批', '低风险命令自动审查', '源码变更保护', '多会话防覆盖保护', '沙箱域名出网代理', '联网白名单', 'proxy-only', '策略规则']
   },
   {
     key: 'aether.codegraph.index',
-    label: '代码图索引',
-    description: '管理当前工作区的代码图符号索引并查看索引状态。',
-    section: 'codegraph',
-    category: '高级 / 代码图',
+    label: '代码索引',
+    description: '管理当前工作区的代码符号索引并查看索引状态。',
+    section: 'knowledge-memory',
+    subTab: 'codegraph',
+    category: '高级 / 知识与记忆',
     scope: 'workspace',
-    keywords: ['codegraph', 'graph', 'index', 'symbol', '代码图', '代码索引', '符号', '调用链']
+    keywords: ['codegraph', 'graph', 'index', 'symbol', '代码图', '代码图索引', '代码索引', '符号', '调用链']
   },
   {
     key: 'aether.mcp.servers',
-    label: 'MCP 服务',
-    description: '管理可供智能体使用的 MCP 服务。',
-    section: 'mcp',
-    category: '扩展 / MCP',
+    label: '外部服务（MCP）',
+    description: '管理可供智能体使用的外部工具与数据源服务（MCP）。',
+    section: 'extensions',
+    subTab: 'mcp',
+    category: '高级 / 扩展服务',
     scope: 'user',
-    keywords: ['mcp', 'server', 'extension', '服务', '扩展']
+    keywords: ['mcp', 'Model Context Protocol', 'server', 'extension', '外部服务', '服务', '扩展']
   },
   {
     key: 'aether.skills.registry',
     label: '技能注册表',
     description: '导入、创建和启用可复用的技能。',
-    section: 'skills',
-    category: '扩展 / 技能',
+    section: 'extensions',
+    subTab: 'skills',
+    category: '高级 / 扩展服务',
     scope: 'user',
     keywords: ['skill', 'extension', '技能', '扩展']
   },
@@ -271,19 +289,21 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     key: 'aether.knowledge.bases',
     label: '知识库',
     description: '管理文档索引和检索知识库。',
-    section: 'knowledge',
-    category: '扩展 / 知识库',
+    section: 'knowledge-memory',
+    subTab: 'knowledge',
+    category: '高级 / 知识与记忆',
     scope: 'user',
     keywords: ['knowledge', 'search', '知识库', '检索']
   },
   {
     key: 'aether.memory.scope',
-    label: '记忆范围',
+    label: '长期记忆',
     description: '管理全局记忆和会话记忆的作用范围。',
-    section: 'memory',
-    category: '扩展 / 记忆',
+    section: 'knowledge-memory',
+    subTab: 'memory',
+    category: '高级 / 知识与记忆',
     scope: 'user',
-    keywords: ['memory', '记忆', 'session', '会话']
+    keywords: ['memory', '记忆', '长期记忆', 'session', '会话']
   },
   {
     key: 'aether.keybindings',

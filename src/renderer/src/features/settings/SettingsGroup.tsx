@@ -109,6 +109,7 @@ export function SettingsContent({
 export function SettingsDisclosure({
   title,
   description,
+  badge,
   children,
   defaultOpen = false,
   layout = 'compact',
@@ -117,6 +118,7 @@ export function SettingsDisclosure({
 }: {
   title: string
   description?: string
+  badge?: ReactNode
   children: ReactNode
   defaultOpen?: boolean
   /** Use the regular settings row when a disclosure is a peer of ordinary settings. */
@@ -142,7 +144,10 @@ export function SettingsDisclosure({
           <span className={layout === 'row' ? 'sg__row-label' : 'sg__disclosure-title'}>{title}</span>
           {description ? <span className={layout === 'row' ? 'sg__row-desc' : 'sg__disclosure-description'}>{description}</span> : null}
         </span>
-        <span className="sg__disclosure-chevron" aria-hidden="true" />
+        <span className="sg__disclosure-end">
+          {badge ? <span className="sg__disclosure-badge">{badge}</span> : null}
+          <span className="sg__disclosure-chevron" aria-hidden="true" />
+        </span>
       </summary>
       <div className="sg__disclosure-body">{children}</div>
     </details>

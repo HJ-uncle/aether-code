@@ -110,8 +110,24 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
     setTestSummaries(current => { const next = { ...current }; delete next[change.id]; return next })
     void refresh()
   }), [refresh, source])
+  const hasAdvancedFields = useMemo(() => {
+    const hasObjectEntries = (raw: string): boolean => {
+      const trimmed = raw.trim()
+      if (!trimmed || trimmed === '{}') return false
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length > 0)
+      } catch {
+        return true
+      }
+    }
+    return hasObjectEntries(form.transportType === 'stdio' ? form.env : form.headers)
+      || Boolean(form.disabledTools.trim())
+      || Boolean(form.timeoutMs.trim())
+  }, [form.disabledTools, form.env, form.headers, form.timeoutMs, form.transportType])
+  const [advancedDefaultOpen, setAdvancedDefaultOpen] = useState(false)
   const update = (key: keyof FormState, value: string): void => setForm(prev => ({ ...prev, [key]: value }))
-  const reset = (): void => { setForm(initialForm); setEditing(null); setFormOpen(false) }
+  const reset = (): void => { setForm(initialForm); setEditing(null); setFormOpen(false); setAdvancedDefaultOpen(false) }
   const save = async (): Promise<void> => {
     if (!isCurrent() || !form.id.trim() || !form.name.trim() || busy || (form.scope === 'project' && !projectRoot)) return
     setBusy(true); setError(''); setNotice('')
@@ -138,7 +154,17 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   // JSON preserves empty arguments and significant whitespace when an existing command is edited.
-  const edit = (server: McpServer): void => { setEditing(server.id); setFormOpen(true); setForm({ id: server.id, name: server.name, description: server.description ?? '', transportType: server.transportType, url: server.url ?? '', command: server.command ?? '', args: JSON.stringify(server.args ?? [], null, 2), env: JSON.stringify(server.env ?? {}, null, 2), headers: JSON.stringify(server.headers ?? {}, null, 2), disabledTools: (server.disabledTools ?? []).join('\n'), scope: server.scope ?? 'project', timeoutMs: server.timeoutMs === undefined ? '' : String(server.timeoutMs) }) }
+  const edit = (server: McpServer): void => {
+    const hasServerAdvanced =
+      Object.keys(server.env ?? {}).length > 0 ||
+      Object.keys(server.headers ?? {}).length > 0 ||
+      (server.disabledTools?.length ?? 0) > 0 ||
+      server.timeoutMs !== undefined
+    setEditing(server.id)
+    setAdvancedDefaultOpen(hasServerAdvanced)
+    setFormOpen(true)
+    setForm({ id: server.id, name: server.name, description: server.description ?? '', transportType: server.transportType, url: server.url ?? '', command: server.command ?? '', args: JSON.stringify(server.args ?? [], null, 2), env: JSON.stringify(server.env ?? {}, null, 2), headers: JSON.stringify(server.headers ?? {}, null, 2), disabledTools: (server.disabledTools ?? []).join('\n'), scope: server.scope ?? 'project', timeoutMs: server.timeoutMs === undefined ? '' : String(server.timeoutMs) })
+  }
   const toggle = async (server: McpServer, enabled: boolean): Promise<void> => { setBusy(true); setError(''); try { await requestOrThrow({ method: 'POST', path: `/mcp/servers/${encodeURIComponent(server.id)}/${enabled ? 'enable' : 'disable'}`, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); await refresh() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
   const remove = async (server: McpServer): Promise<void> => { if (busy || !isCurrent()) return; const confirmed = await confirmDialog({ title: '删除 MCP 配置', body: `确定删除「${server.name || server.id}」吗？`, confirmText: '删除', danger: true }); if (!confirmed || !isCurrent()) return; setBusy(true); setError(''); try { await requestOrThrow({ method: 'DELETE', path: `/mcp/servers/${encodeURIComponent(server.id)}`, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); await refresh(); setNotice('MCP 配置已删除') } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
   const test = async (server: McpServer): Promise<void> => { setBusy(true); setError(''); setNotice(''); try { const result = await requestOrThrow<McpTestResponse>({ method: 'POST', path: `/mcp/servers/${encodeURIComponent(server.id)}/test`, timeoutMs: server.timeoutMs, query: { ...(query ?? {}), scope: server.scope ?? 'project' } }); setDiscoveredTools(current => ({ ...current, [server.id]: result.tools ?? [] })); setTestSummaries(current => ({ ...current, [server.id]: { toolCount: result.toolCount, resourceCount: typeof result.resourceCount === 'number' ? result.resourceCount : undefined, promptCount: typeof result.promptCount === 'number' ? result.promptCount : undefined, capabilities: normalizeMcpCapabilities(result.capabilities) } })); const parts = [`发现 ${result.toolCount} 个工具`]; if (typeof result.resourceCount === 'number') parts.push(`${result.resourceCount} 个资源`); if (typeof result.promptCount === 'number') parts.push(`${result.promptCount} 个提示词`); setNotice(`${server.name} 连接成功，${parts.join('、')}`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
@@ -252,7 +278,14 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
         </McpFormField> : null}
         <McpFormField label="描述 · 可选" wide><input className="ui-input" value={form.description} disabled={busy}
           onChange={event => update('description', event.target.value)} placeholder="简要说明这个服务器的用途" aria-label="MCP 描述" /></McpFormField>
-        <SettingsDisclosure title="高级选项" description={form.transportType === 'stdio' ? '环境变量、工具与超时' : '请求头、工具与超时'} className="mcp-form__advanced">
+        <SettingsDisclosure
+          key={editing ?? '__new__'}
+          title="高级连接选项"
+          description={form.transportType === 'stdio' ? '环境变量、禁用工具与请求超时' : '请求头、禁用工具与请求超时'}
+          badge={hasAdvancedFields ? '已配置' : undefined}
+          defaultOpen={advancedDefaultOpen}
+          className="mcp-form__advanced"
+        >
           <McpFormField label={form.transportType === 'stdio' ? '环境变量（JSON）' : '请求头（JSON）'}>
             <textarea className="ui-input mcp-form__code" value={form.transportType === 'stdio' ? form.env : form.headers} disabled={busy}
               onChange={event => update(form.transportType === 'stdio' ? 'env' : 'headers', event.target.value)}

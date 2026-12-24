@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { EngineFileChange } from '@shared/ipc'
 import type { ChatMessage } from '../useChat'
 import { reducePayload } from '../chat-payload'
-import { collectTurnFileChanges } from '../tool-file-changes'
+import { collectTurnFileChanges, mergeFileChanges } from '../tool-file-changes'
 
 function createAssistantMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
@@ -158,5 +158,122 @@ describe('collectTurnFileChanges and fileChange SSE aggregation', () => {
     expect(summary.totalFiles).toBe(1)
     expect(summary.createdCount).toBe(1)
     expect(summary.files).toEqual([{ path: 'src/generated.ts', kind: 'created', count: 1 }])
+  })
+
+  it('includes parent-owned child producer changes in child transcripts and respects isNew/deferredContent', () => {
+    const summary = collectTurnFileChanges({
+      sessionId: 'child',
+      receiptParentSessionId: 'parent',
+      fileChanges: [
+        makeChange({
+          id: 'fc-child-new',
+          sessionId: 'parent',
+          producerChildSessionId: 'child',
+          path: 'src/new-helper.ts',
+          oldContent: null,
+          newContent: 'export const a = 1',
+          isNew: true
+        }),
+        makeChange({
+          id: 'fc-child-deferred-mod',
+          sessionId: 'parent',
+          producerChildSessionId: 'child',
+          path: 'src/existing.ts',
+          oldContent: null,
+          newContent: null,
+          deferredContent: true,
+          isNew: false
+        }),
+        makeChange({
+          id: 'fc-child-deferred-new',
+          sessionId: 'parent',
+          producerChildSessionId: 'child',
+          path: 'src/large-new.ts',
+          oldContent: null,
+          newContent: null,
+          deferredContent: true,
+          isNew: true
+        }),
+        makeChange({
+          id: 'fc-sibling',
+          sessionId: 'parent',
+          producerChildSessionId: 'sibling',
+          path: 'src/sibling.ts',
+          oldContent: null,
+          newContent: 'no',
+          isNew: true
+        }),
+        makeChange({
+          id: 'fc-parent',
+          sessionId: 'parent',
+          path: 'src/parent.ts',
+          oldContent: 'a',
+          newContent: 'b'
+        })
+      ],
+      tools: [
+        {
+          id: 'cmd-child',
+          name: 'execute_cmd',
+          args: '{}',
+          state: 'done',
+          commandJob: {
+            sessionId: 'parent',
+            changes: [
+              makeChange({
+                id: 'fc-cmd-child',
+                sessionId: 'parent',
+                producerChildSessionId: 'child',
+                path: 'src/cmd-out.ts',
+                oldContent: null,
+                newContent: 'ok',
+                isNew: true
+              }),
+              makeChange({
+                id: 'fc-cmd-sibling',
+                sessionId: 'parent',
+                producerChildSessionId: 'sibling',
+                path: 'src/cmd-sibling.ts',
+                oldContent: null,
+                newContent: 'nope',
+                isNew: true
+              })
+            ]
+          }
+        }
+      ]
+    })
+
+    expect(summary.totalFiles).toBe(4)
+    expect(summary.createdCount).toBe(3)
+    expect(summary.modifiedCount).toBe(1)
+    expect(summary.files).toEqual([
+      { path: 'src/new-helper.ts', kind: 'created', count: 1 },
+      { path: 'src/existing.ts', kind: 'modified', count: 1 },
+      { path: 'src/large-new.ts', kind: 'created', count: 1 },
+      { path: 'src/cmd-out.ts', kind: 'created', count: 1 }
+    ])
+  })
+
+  it('preserves existing full snapshot when merged with a deferredContent summary', () => {
+    const full = makeChange({
+      id: 'fc-1',
+      path: 'src/a.ts',
+      oldContent: 'old',
+      newContent: 'new',
+      deferredContent: false
+    })
+    const deferred = makeChange({
+      id: 'fc-1',
+      path: 'src/a.ts',
+      oldContent: null,
+      newContent: null,
+      deferredContent: true
+    })
+    const merged = mergeFileChanges(full, deferred)
+    expect(merged).toHaveLength(1)
+    expect(merged[0].oldContent).toBe('old')
+    expect(merged[0].newContent).toBe('new')
+    expect(merged[0].deferredContent).toBe(false)
   })
 })

@@ -15,8 +15,15 @@ export function mergeFileChanges(...values: unknown[]): EngineFileChange[] {
       (previous.sessionId && item.sessionId && previous.sessionId !== item.sessionId))) return
     // Late job snapshots carry pending receipts; they cannot undo an acknowledged decision.
     const status = previous && previous.status !== 'pending' && item.status === 'pending' ? previous.status : item.status
-    changes.set(item.id, { ...previous, ...item, status, oldContent: item.oldContent ?? previous?.oldContent ?? null,
-      newContent: item.newContent ?? previous?.newContent ?? null,
+    const oldContent = item.oldContent ?? previous?.oldContent ?? null
+    const newContent = item.newContent ?? previous?.newContent ?? null
+    // 轻量摘要（initialDisplay=1）会带 deferredContent=true 与 null 内容，不能覆盖已有完整快照。
+    const hasPreviousSnapshot = Boolean(previous && !previous.deferredContent && (previous.oldContent !== null || previous.newContent !== null))
+    const deferredContent = item.deferredContent === false ? false
+      : item.deferredContent === true && hasPreviousSnapshot ? false
+      : item.deferredContent ?? previous?.deferredContent
+    changes.set(item.id, { ...previous, ...item, status, oldContent, newContent,
+      ...(deferredContent !== undefined ? { deferredContent } : {}),
       truncated: previous?.truncated === false ? false : item.truncated ?? previous?.truncated ?? true } as EngineFileChange)
   }
   for (const value of values) visit(value)
@@ -50,13 +57,23 @@ interface TurnToolFileSource {
 
 const FILE_MUTATION_TOOLS = new Set(['write_file', 'edit_file', 'delete_file'])
 
-function normalizeFilePathKey(filePath: string): string {
+export function normalizeFilePathKey(filePath: string): string {
   return filePath.trim().replace(/\\/g, '/')
+}
+
+/** 父会话聚合记录只有在显式标注 producerChildSessionId 指向该子会话时才属于子会话。 */
+export function ownsFileChange(change: EngineFileChange, sessionId?: string, receiptParentSessionId?: string): boolean {
+  if (!sessionId) return true
+  return !change.sessionId || change.sessionId === sessionId ||
+    Boolean(receiptParentSessionId && change.sessionId === receiptParentSessionId && change.producerChildSessionId === sessionId)
 }
 
 function classifyEngineFileChange(change: EngineFileChange): TurnFileChangeKind {
   if (change.kind === 'delete') return 'deleted'
-  if (change.oldContent === null) return 'created'
+  if (change.isNew === true) return 'created'
+  if (change.isNew === false) return 'modified'
+  if (change.oldHash === 'missing') return 'created'
+  if (!change.deferredContent && change.oldContent === null && !change.truncated && !change.oldHash) return 'created'
   return 'modified'
 }
 
@@ -93,11 +110,12 @@ export function collectTurnFileChanges(source: {
   fileChanges?: EngineFileChange[]
   tools?: TurnToolFileSource[]
   sessionId?: string
+  receiptParentSessionId?: string
 }): TurnFileChangeSummary {
   const byPath = new Map<string, TurnFileChangeEntry>()
   const seenIds = new Set<string>()
   const belongsToSession = (change: EngineFileChange): boolean =>
-    !source.sessionId || !change.sessionId || change.sessionId === source.sessionId
+    ownsFileChange(change, source.sessionId, source.receiptParentSessionId)
 
   const recordChange = (change: EngineFileChange): void => {
     if (!change || !belongsToSession(change) || typeof change.path !== 'string' || !change.path.trim()) return
@@ -120,7 +138,9 @@ export function collectTurnFileChanges(source: {
   }
 
   for (const tool of source.tools ?? []) {
-    const commandChanges = !source.sessionId || tool.commandJob?.sessionId === source.sessionId ? tool.commandJob?.changes : undefined
+    const commandChanges = !source.sessionId || tool.commandJob?.sessionId === source.sessionId ||
+      Boolean(source.receiptParentSessionId && tool.commandJob?.sessionId === source.receiptParentSessionId)
+      ? tool.commandJob?.changes : undefined
     const toolChanges = mergeFileChanges(tool.change, tool.changes, commandChanges).filter(belongsToSession)
     if (toolChanges.length > 0) {
       for (const change of toolChanges) recordChange(change)

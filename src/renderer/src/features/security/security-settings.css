@@ -120,3 +120,64 @@
   font-size: 11px;
   line-height: 1.55;
 }
+.security-scope-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 4px -4px;
+}
+.security-scope-heading--global {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.security-scope-heading > span {
+  color: var(--fg-strong);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.security-scope-heading > small {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+.security-disclosure-card {
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-card, 0 1px 2px color-mix(in srgb, var(--fg) 6%, transparent));
+}
+.security-advanced-stack {
+  display: grid;
+  gap: 20px;
+  padding-top: 6px;
+}
+.security-guardian-disclosure {
+  border-top: 1px solid var(--border);
+}
+.security-guardian-disclosure > .sg__disclosure-summary {
+  padding-inline: 16px;
+}
+.security-guardian-disclosure > .sg__disclosure-body {
+  padding: 0;
+}
+.security-rules-inner {
+  padding-top: 4px;
+}
+.security-rules-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.security-rules-toolbar__meta {
+  color: var(--fg-muted);
+  font-size: 11.5px;
+}
+.security-rules-toolbar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

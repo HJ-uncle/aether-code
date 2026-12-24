@@ -19,14 +19,18 @@ import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { IconButton, SectionHeading } from '@renderer/ui/ui-primitives'
 import { openAppSettings } from '../features/settings/app-settings-navigation'
 import { useSessionController } from '../features/sessions/runtime'
-import { Browser } from '../features/browser/Browser'
 import { SessionReferenceProvider } from '../features/conversation/ReferenceNavigation'
 import { ImageConversationProvider } from '../features/conversation/shared/image-conversation'
 import { ToolImageGalleryProvider } from '../features/conversation/shared/ToolImageGalleryProvider'
 import { TaskActions } from '../features/sessions/TaskActions'
 import { SidebarHistory } from '../features/sessions/SidebarHistory'
-import { SessionPortabilityHost } from '../features/sessions/SessionPortabilityHost'
-import { PeerMeshDrawer } from '../features/mesh/PeerMeshDrawer'
+import {
+  requestSessionExportDialog,
+  requestSessionImportDialog,
+  subscribeSessionPortabilityRequests,
+  type SessionPortabilityDialogRequest
+} from '../features/sessions/session-portability'
+import { requestPeerMeshDrawer, subscribePeerMeshDrawer } from '../features/mesh/peer-mesh-client'
 import { type SessionFileRevealRequest } from '../features/workspace/WorkspacePanel'
 import { sessionFinalResultCatalog } from '../features/artifacts/final-results'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
@@ -65,7 +69,7 @@ import { ResourceTabs } from '../features/workspace/ResourceTabs'
 import { CanvasSessionProvider } from '../features/canvas/CanvasSessionProvider'
 import { workspaceSurfaceTabs } from '../features/workspace/workspace-tabs'
 import { useWorkspaceTabs } from '../features/workspace/useWorkspaceTabs'
-import { useSyncExternalStore, Suspense } from 'react'
+import { lazy, useSyncExternalStore, Suspense } from 'react'
 import { AgentManager, PluginManager, AutomationsView, EngineMonitorView, Projects, SkillsPage, McpPage } from './pages'
 import { ExtensionPage, useExtensionContributions, getExtensionNavigationRequest, subscribeExtensionNavigation, getExtensionHostSnapshot, subscribeExtensionHost, publishExtensionEvent } from '@renderer/features/extensions'
 import { isExtensionDestination, extensionIcon } from './navigation'
@@ -83,6 +87,93 @@ const EMPTY_MENU_TASK: SessionTask = {
   workspacePath: null, modelId: '', agentId: '', agentLocked: false, attachments: [], sources: []
 }
 const EMPTY_MENU_ITEMS: ContextMenuItem[] = []
+
+const Browser = lazy(() => import('../features/browser/Browser').then(m => ({ default: m.Browser })))
+const LazySessionPortabilityHost = lazy(() =>
+  import('../features/sessions/SessionPortabilityHost').then(m => ({ default: m.SessionPortabilityHost }))
+)
+const LazyPeerMeshDrawer = lazy(() =>
+  import('../features/mesh/PeerMeshDrawer').then(m => ({ default: m.PeerMeshDrawer }))
+)
+
+function ReplayOnMount({ action }: { action: () => void }): null {
+  const ranRef = useRef(false)
+  useEffect(() => {
+    if (ranRef.current) return
+    ranRef.current = true
+    action()
+  }, [action])
+  return null
+}
+
+function PeerMeshDrawerHost({ onOpenSession }: { onOpenSession: (sessionId: string) => void }): JSX.Element | null {
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => {
+    if (mounted) return
+    return subscribePeerMeshDrawer(() => {
+      setMounted(true)
+    })
+  }, [mounted])
+  const replay = useCallback(() => { requestPeerMeshDrawer() }, [])
+  if (!mounted) return null
+  return (
+    <Suspense fallback={null}>
+      <LazyPeerMeshDrawer onOpenSession={onOpenSession} />
+      <ReplayOnMount action={replay} />
+    </Suspense>
+  )
+}
+
+function hasSessionBundleDrag(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false
+  if (dataTransfer.files) {
+    for (let i = 0; i < dataTransfer.files.length; i++) {
+      if (dataTransfer.files.item(i)?.name.toLowerCase().endsWith('.aether-session')) return true
+    }
+  }
+  if (dataTransfer.items) {
+    for (let i = 0; i < dataTransfer.items.length; i++) {
+      const item = dataTransfer.items[i]
+      if (item.kind === 'file' && item.getAsFile()?.name?.toLowerCase().endsWith('.aether-session')) return true
+    }
+  }
+  return false
+}
+
+function SessionPortabilityLazyHost({ onOpenSession }: { onOpenSession: (sessionId: string) => void }): JSX.Element | null {
+  const [mounted, setMounted] = useState(false)
+  const pendingRequestRef = useRef<SessionPortabilityDialogRequest | null>(null)
+  useEffect(() => {
+    if (mounted) return
+    const disposeReq = subscribeSessionPortabilityRequests(req => {
+      pendingRequestRef.current = req
+      setMounted(true)
+    })
+    const onDragEnter = (event: DragEvent): void => {
+      if (!hasSessionBundleDrag(event.dataTransfer)) return
+      setMounted(true)
+    }
+    window.addEventListener('dragenter', onDragEnter)
+    return () => {
+      disposeReq()
+      window.removeEventListener('dragenter', onDragEnter)
+    }
+  }, [mounted])
+  const replay = useCallback(() => {
+    const req = pendingRequestRef.current
+    pendingRequestRef.current = null
+    if (!req) return
+    if (req.kind === 'export') requestSessionExportDialog(req.sessionId)
+    else requestSessionImportDialog(req.file)
+  }, [])
+  if (!mounted) return null
+  return (
+    <Suspense fallback={null}>
+      <LazySessionPortabilityHost onOpenSession={onOpenSession} />
+      <ReplayOnMount action={replay} />
+    </Suspense>
+  )
+}
 
 /** Application assembly owns navigation; domain views retain their own session state. */
 export function ApplicationView({ renderSettings }: {
@@ -1660,8 +1751,8 @@ export function ApplicationView({ renderSettings }: {
     </ToolImageGalleryProvider></ImageConversationProvider>
     {renderSettings(controller)}
     {menuDialogsHost}
-    <SessionPortabilityHost onOpenSession={openTask} />
-    <PeerMeshDrawer onOpenSession={openTask} />
+    <SessionPortabilityLazyHost onOpenSession={openTask} />
+    <PeerMeshDrawerHost onOpenSession={openTask} />
     <UnsavedPreviewDialog />
     {workspaceDialog?.scope === workspaceOpenScope && controller.ready && <WorkspacePathDialog
       key={workspaceDialog.id} action="打开新工作区" history={controller.workspaceHistory}

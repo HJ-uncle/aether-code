@@ -17,8 +17,8 @@ const PAGE_META: Record<CapabilityPageKind, { title: string; subtitle: string }>
     subtitle: '管理全局与项目级技能，按需扩展 Agent 的专业流程与脚本能力。'
   },
   mcp: {
-    title: 'MCP',
-    subtitle: '连接并管理 Model Context Protocol 服务，为会话提供外部工具与数据源。'
+    title: '外部服务（MCP）',
+    subtitle: '连接并管理外部工具与数据源服务（MCP），按需扩展对话能力。'
   }
 }
 

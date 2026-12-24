@@ -122,4 +122,5 @@
 }
 
 .ctx-card__hint.ctx-card__status-hint { color: var(--fg); }
+.ctx-card__estimate-hint { font-variant-numeric: tabular-nums; }
 .ctx-card__error { color: var(--danger-fg); overflow-wrap: anywhere; }

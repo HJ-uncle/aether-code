@@ -104,8 +104,8 @@ export function draftErrors(draft: AutomationDraft, capabilities: CronCapabiliti
     const schedule = scheduleFromDraft(draft)
     if (capabilities && !capabilities.schedules.includes(schedule.kind)) errors.schedule = '当前引擎不支持这种执行规则。'
   } catch (error) { errors.schedule = error instanceof Error ? error.message : '执行规则无效。' }
-  if (draft.target === 'session' && !draft.sessionId) errors.target = '请选择要复用的聊天。'
-  if (draft.target === 'workspace' && !draft.sourceSessionId) errors.target = '请选择一个已经绑定项目的聊天。'
+  if (draft.target === 'session' && !draft.sessionId) errors.target = '请选择要在其中运行的已有会话。'
+  if (draft.target === 'workspace' && !draft.sourceSessionId) errors.target = '请选择一个已绑定项目的会话。'
   if (capabilities && !capabilities.targets.includes(draft.target)) errors.target = '当前引擎不支持这个运行目标。'
   if (draft.thinking !== 'auto' && draft.thinking !== 'off' && draft.thinking !== 'on' && !isValidReasoningEffort(draft.thinking)) {
     errors.thinking = '思考档位须为 1–64 位字母、数字或 . _ : - 组成的标识。'

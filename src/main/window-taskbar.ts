@@ -1,7 +1,21 @@
 import { app, type BrowserWindow, nativeImage, screen } from 'electron'
-import { createCanvas } from '@napi-rs/canvas'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { normalizeTaskbarBadgeCount, taskbarBadgeText, type TaskbarBadgeAppearance } from '../shared/taskbar'
 import type { UpdateSnapshot } from '../shared/updates'
+
+type CreateCanvasFn = typeof import('@napi-rs/canvas').createCanvas
+let cachedCreateCanvas: CreateCanvasFn | undefined
+
+/** 按需加载 @napi-rs/canvas，避免冷启动即加载原生 Skia 绑定，同时保持任务栏角标同步更新语义。 */
+function loadCreateCanvas(): CreateCanvasFn {
+  if (!cachedCreateCanvas) {
+    const base = typeof __filename === 'string' ? __filename : join(process.cwd(), 'package.json')
+    const mod = createRequire(base)('@napi-rs/canvas') as typeof import('@napi-rs/canvas')
+    cachedCreateCanvas = mod.createCanvas
+  }
+  return cachedCreateCanvas
+}
 
 export interface TaskbarDownloadProgress {
   progress: number
@@ -116,6 +130,7 @@ function setWindowsBadge(window: BrowserWindow, count: number, appearance: Taskb
 }
 
 function createBadgePng(label: string, size: number, appearance: TaskbarBadgeAppearance): Buffer {
+  const createCanvas = loadCreateCanvas()
   const canvas = createCanvas(size, size)
   const ctx = canvas.getContext('2d')
   const center = size / 2

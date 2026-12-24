@@ -1,4 +1,4 @@
-import hljs from 'highlight.js'
+import hljs from '@renderer/core/editor/hljs-core'
 import type { EngineFileChange } from '@shared/ipc'
 import type { DiffRow } from './diff'
 

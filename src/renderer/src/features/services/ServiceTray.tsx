@@ -13,7 +13,7 @@ import { extensionIcon } from '@renderer/app/navigation'
 import { useServiceTrayContext } from './tray-context'
 import { toast } from '../../core/toast'
 import { subscribeSubagents, getSubagentRuns } from '@renderer/core/engine/subagent-store'
-import { sessionSubagentGroups, sessionSubagentStats, formatSessionSubagentDuration } from '../collaboration/subagents'
+import { sessionSubagentGroups, sessionSubagentIcon, sessionSubagentStats, formatSessionSubagentDuration } from '../collaboration/subagents'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { getGitActivity, subscribeGitActivity } from '@renderer/core/git/git-activity'
 import { buildServiceItems, getActiveServiceItems, getHistoryServiceItems, getNotificationServiceItems, getSessionServiceItems, readAllServiceNotifications, reconcileServiceNotifications, SERVICE_NOTIFICATION_LIMIT, serviceNotificationToItem, setServiceNotificationRead, type ServiceItem, type ServiceNotification, type ServiceNotificationState } from './service-model'
@@ -91,7 +91,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
         updatedAt: stats.updatedAt ?? stats.startedAt ?? Date.now(),
         revision: 0,
         openDirect: true,
-        icon: 'account-outline' as const,
+        icon: sessionSubagentIcon(group.latest),
         contribution: { id: `subagent:${group.key}`, pluginId: 'aether-live', instanceId: contextSessionId, revision: 0,
           label: group.label, status: 'running' as const, detail: stats.latestTool ? `正在${toolDisplayName(stats.latestTool.name)}` : '正在执行任务',
           updatedAt: stats.updatedAt ?? stats.startedAt ?? Date.now(), sessionId: contextSessionId,

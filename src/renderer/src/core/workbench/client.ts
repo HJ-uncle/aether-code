@@ -5,7 +5,6 @@ import type { ClientSurfaceScope } from '../platform/surface-scope'
 import { getTerminalState, getSessionStatus } from '../../features/terminal/terminal-store'
 import { PREVIEW_FORMATS, WORKBENCH_ACTIONS, setWorkbenchConnected } from './capabilities'
 import { isWorkbenchOwnerCurrent } from './connection-scope'
-import { renderWorkbenchPage } from './render'
 
 export interface WorkbenchCommand {
   requestId: string; sessionId: string; action: typeof WORKBENCH_ACTIONS[number]; args: { path?: string; line?: number; terminalId?: string; maxLines?: number; page?: number; expectedHash?: string }
@@ -136,7 +135,7 @@ export function useWorkbenchClient(sessionId: string | null, enabled: boolean, m
                 ? { ...await latest.current.adapter.context(), foreground: true, ...terminalSnapshot(sessionId), previewFormats: PREVIEW_FORMATS, actions }
                 : command.action === 'terminal.read'
                   ? terminalSnapshot(sessionId, command.args.terminalId, command.args.maxLines)
-                  : command.action === 'artifact.render' ? await renderWorkbenchPage(sessionId, command.args, commandCurrent)
+                  : command.action === 'artifact.render' ? await (await import('./render')).renderWorkbenchPage(sessionId, command.args, commandCurrent)
                   : command.action === 'artifact.open' && typeof command.args.path === 'string'
                     ? await latest.current.adapter.open(command.args.path, command.args.line, commandCurrent)
                     : (() => { throw new Error('工作台不支持此操作。') })()

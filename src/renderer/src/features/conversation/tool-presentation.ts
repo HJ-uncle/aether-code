@@ -1,7 +1,7 @@
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import type { ImageBatch } from '@shared/root-run'
 import type { EngineFileChange } from '@shared/ipc'
-import { mergeFileChanges } from '@renderer/core/engine/tool-file-changes'
+import { mergeFileChanges, ownsFileChange } from '@renderer/core/engine/tool-file-changes'
 import { toolPresentation } from './shared/tool-presentation'
 
 export type SessionToolKind = 'subagent' | 'command' | 'file-change' | 'visual' | 'compact'
@@ -82,8 +82,7 @@ export function isSessionStandaloneTool(tool: ToolActivity, _turnRunning = true)
 export function sessionToolChanges(tool: Pick<ToolActivity, 'change' | 'changes'>, sessionId: string, receiptParentSessionId?: string): EngineFileChange[] {
   if (!sessionId) return []
   return mergeFileChanges([...(tool.change ? [tool.change] : []), ...(tool.changes ?? [])]
-    .filter(change => !change.sessionId || change.sessionId === sessionId ||
-      Boolean(receiptParentSessionId && change.sessionId === receiptParentSessionId && change.producerChildSessionId === sessionId)))
+    .filter(change => ownsFileChange(change, sessionId, receiptParentSessionId)))
 }
 
 /** Keep exact wire text separate from readable previews, including invalid/partial JSON. */

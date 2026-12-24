@@ -10,7 +10,8 @@ import { getMessageBody } from '@renderer/core/engine/client'
 import { extractText } from '@renderer/core/engine/chat-history'
 import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
 import { finalAnswerForMessage, getMessageFinalResult } from '@renderer/core/engine/final-result'
-import { collectTurnFileChanges, mergeFileChanges, type TurnFileChangeKind } from '@renderer/core/engine/tool-file-changes'
+import { collectTurnFileChanges, mergeFileChanges, ownsFileChange, type TurnFileChangeKind } from '@renderer/core/engine/tool-file-changes'
+import { filterTurnSessionChanges, loadSessionChanges } from '@renderer/core/engine/session-changes-cache'
 import { getEngineSource, getExpectedEngine, isEngineReady } from '@renderer/core/engine/source'
 import { loadDeferredMessageContent } from '@renderer/core/engine/deferred-body-cache'
 import { toast } from '@renderer/core/toast'
@@ -41,7 +42,7 @@ import { sessionProcessSections, type ProcessItem } from './process-sections'
 import { ToolActivity } from './ToolActivity'
 import { SESSION_THINKING_LABEL, captureSessionCollaborationMembership, sessionMessageThinking, sessionMessageTimeline, sessionMessagePresentation, sessionTranscriptPresentation, type SessionCollaborationMembership, type SessionMessageSegment, type SessionPresentationSegment } from './message-timeline'
 import { replaceLastAssistantSegments } from './conversation-turns'
-import { imageProcessOutcome, sessionMessageRunning } from './tool-presentation'
+import { imageProcessOutcome, sessionMessageRunning, sessionToolKind } from './tool-presentation'
 import './followup-disclosure.css'
 import { sessionDeliveryProse } from './delivery-prose'
 import { parseMentionContent, type Mention } from './shared/mention-context'
@@ -63,10 +64,18 @@ function TurnFileDetails({ files, fileChanges, processTools, sessionId, fileCont
     turnRunning: boolean
   }): JSX.Element {
   const root = fileContext.workspaceRoot
+  const parentSessionId = fileContext.receiptParentSessionId
   const changes = useMemo(() => mergeFileChanges(
     fileChanges,
-    processTools.flatMap(tool => [tool.change, tool.changes, tool.commandJob?.sessionId === sessionId ? tool.commandJob.changes : undefined])
-  ).filter(change => !change.sessionId || change.sessionId === sessionId).map(change => change.sessionId ? change : { ...change, sessionId }), [fileChanges, processTools, sessionId])
+    processTools.flatMap(tool => [
+      tool.change,
+      tool.changes,
+      tool.commandJob?.sessionId === sessionId || (parentSessionId && tool.commandJob?.sessionId === parentSessionId)
+        ? tool.commandJob.changes
+        : undefined
+    ])
+  ).filter(change => ownsFileChange(change, sessionId, parentSessionId))
+    .map(change => change.sessionId ? change : { ...change, sessionId }), [fileChanges, processTools, sessionId, parentSessionId])
   const statsByPath = useMemo(() => {
     const grouped = new Map<string, EngineFileChange[]>()
     for (const change of changes) {
@@ -363,10 +372,88 @@ export const MessageContent = memo(function MessageContent({
   const inlineProcess = turnRunning && !showAllContent
   const showProcessToggle = hasProcess && !inlineProcess
   const [fileSummaryOpen, setFileSummaryOpen] = useState(false)
-  const effectiveFileChanges = turnFileChangesProp ?? message.fileChanges
+  const subagentTools = useMemo(
+    () => !fileContext.receiptParentSessionId && message.role === 'assistant'
+      ? processTools.filter(tool => sessionToolKind(tool) === 'subagent')
+      : [],
+    [fileContext.receiptParentSessionId, message.role, processTools]
+  )
+  const hasSubagentTool = subagentTools.length > 0
+  const turnRunId = message.run?.runId ?? message.runId
+  const turnId = message.run?.turnId ?? message.conversationId
+  const engineSource = getEngineSource()
+  const engineReady = active && isEngineReady()
+  const subagentMatchKey = useSyncExternalStore(subscribeSubagents, () => {
+    if (!hasSubagentTool || !sessionId) return ''
+    const runs = getSubagentRuns(sessionId)
+    const toolIds = new Set(subagentTools.map(tool => tool.id))
+    const childIds = new Set(subagentTools.map(tool => tool.subagent?.childSessionId ?? tool.subagentRef?.identity.childSessionId).filter((id): id is string => Boolean(id)))
+    return runs
+      .filter(run => toolIds.has(run.parentToolCallId) || childIds.has(run.childSessionId))
+      .map(run => `${run.parentToolCallId}=${run.childSessionId}:${run.runId}:${run.status}:${run.finishedAt ?? ''}`)
+      .sort()
+      .join('|')
+  })
+  const ledgerScope = `${engineSource}:${sessionId}:${turnRunId ?? ''}:${turnId ?? ''}`
+  const [ledgerState, setLedgerState] = useState<{ scope: string; changes: EngineFileChange[] }>({ scope: '', changes: [] })
+  const lastLedgerRefreshRef = useRef<{ scope: string; signature: string; running: boolean } | null>(null)
+  useEffect(() => {
+    if (!hasSubagentTool || !sessionId || !engineReady || (!turnRunId && !turnId)) return
+    const previous = lastLedgerRefreshRef.current
+    const sameScope = previous?.scope === ledgerScope
+    const signatureChanged = sameScope && previous.signature !== subagentMatchKey
+    const turnSettled = sameScope && previous.running && !turnRunning
+    const force = signatureChanged || turnSettled
+    lastLedgerRefreshRef.current = { scope: ledgerScope, signature: subagentMatchKey, running: turnRunning }
+    let cancelled = false
+    void loadSessionChanges(sessionId, force)
+      .then(rows => {
+        if (cancelled) return
+        const turnRows = filterTurnSessionChanges(rows, turnRunId, turnId)
+        setLedgerState({ scope: ledgerScope, changes: turnRows })
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [hasSubagentTool, sessionId, engineReady, ledgerScope, turnRunId, turnId, subagentMatchKey, turnRunning])
+  const turnLedgerChanges = ledgerState.scope === ledgerScope ? ledgerState.changes : []
+  const effectiveFileChanges = useMemo(() => {
+    const base = turnFileChangesProp ?? message.fileChanges
+    if (!turnLedgerChanges.length) return base
+    return mergeFileChanges(base, turnLedgerChanges)
+  }, [turnFileChangesProp, message.fileChanges, turnLedgerChanges])
+  const extraChangesByToolId = useMemo(() => {
+    if (!hasSubagentTool || !turnLedgerChanges.length) return undefined
+    const byChild = new Map<string, EngineFileChange[]>()
+    for (const change of turnLedgerChanges) {
+      const childId = change.producerChildSessionId
+      if (!childId) continue
+      const list = byChild.get(childId)
+      if (list) list.push(change)
+      else byChild.set(childId, [change])
+    }
+    if (!byChild.size) return undefined
+    const parentToChild = new Map<string, string>()
+    for (const entry of subagentMatchKey ? subagentMatchKey.split('|') : []) {
+      const eq = entry.indexOf('=')
+      const colon = entry.indexOf(':', eq + 1)
+      if (eq > 0 && colon > eq) parentToChild.set(entry.slice(0, eq), entry.slice(eq + 1, colon))
+    }
+    const map = new Map<string, EngineFileChange[]>()
+    for (const tool of subagentTools) {
+      const childId = tool.subagent?.childSessionId ?? tool.subagentRef?.identity.childSessionId ?? parentToChild.get(tool.id)
+      const childChanges = childId ? byChild.get(childId) : undefined
+      if (childChanges?.length) map.set(tool.id, childChanges)
+    }
+    return map.size ? map : undefined
+  }, [hasSubagentTool, turnLedgerChanges, subagentMatchKey, subagentTools])
   const turnFileChanges = useMemo(
-    () => collectTurnFileChanges({ fileChanges: effectiveFileChanges, tools: processTools, sessionId }),
-    [effectiveFileChanges, processTools, sessionId]
+    () => collectTurnFileChanges({
+      fileChanges: effectiveFileChanges,
+      tools: processTools,
+      sessionId,
+      receiptParentSessionId: fileContext.receiptParentSessionId
+    }),
+    [effectiveFileChanges, processTools, sessionId, fileContext.receiptParentSessionId]
   )
   const hasReplyContent = presentation.some(segment => segment.kind === 'answer' || segment.kind === 'content')
   const hasStandaloneActivity = presentation.some(segment => segment.kind === 'tool' || segment.kind === 'collaboration')
@@ -378,19 +465,22 @@ export const MessageContent = memo(function MessageContent({
   const processScope = `${getEngineSource()}:${sessionId}:${processKey ?? message.id}`
   const processPhase = turnRunning ? 'running' : 'settled'
   const processSections = !showAllContent && hasRecords
-    ? sessionProcessSections(executionSegments, fileContext.sessionId, fileContext.receiptParentSessionId)
+    ? sessionProcessSections(executionSegments, fileContext.sessionId, fileContext.receiptParentSessionId, extraChangesByToolId)
     : []
   const visibleProcessSections = processSections.filter(item =>
     item.kind !== 'section' || item.toolCount > 0 || (thinkingOpen && item.thinkingCount > 0)
   )
   // A single settled tool stage already has its own disclosure row; skip the
   // redundant outer “过程” bar and host file summary / jump buttons on it.
-  const singleSection = !processWindow && !showAllContent && !inlineProcess && showDirectProcessPanel && !inProcessPlan
+  const rawSingleSection = !processWindow && !showAllContent && !inlineProcess && showDirectProcessPanel && !inProcessPlan
     && visibleProcessSections.length === 1
     && visibleProcessSections[0].kind === 'section'
     && visibleProcessSections[0].toolCount > 0
     ? visibleProcessSections[0]
     : undefined
+  const singleSection = rawSingleSection && turnFileChanges.totalFiles > rawSingleSection.fileChangeCount
+    ? { ...rawSingleSection, fileChangeCount: turnFileChanges.totalFiles }
+    : rawSingleSection
   const panelKey = processWindow ? `${processScope}:${processPhase}:${processWindow.start}` : `${processScope}:${processPhase}`
   const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${hasImageStep ? 'image-process' : plan ? 'plan-process' : processPhase}`)
   // Hydrating deferred reasoning can prepend a thinking row. Its key must
@@ -481,7 +571,7 @@ export const MessageContent = memo(function MessageContent({
   const renderProcess = (segment: Extract<SessionPresentationSegment, { kind: 'process' }>, precomputed?: ReturnType<typeof sessionProcessSections>): ReactNode => {
     // The page is already an explicitly opened tool group; don't require a second disclosure.
     if (processWindow) return segment.segments.map(item => renderProcessItem(item))
-    const sections = precomputed ?? sessionProcessSections(segment.segments, fileContext.sessionId, fileContext.receiptParentSessionId)
+    const sections = precomputed ?? sessionProcessSections(segment.segments, fileContext.sessionId, fileContext.receiptParentSessionId, extraChangesByToolId)
     // New prose ends the previous stage, even before the next tool arrives.
     // Hidden reasoning must not take over the visible stage's disclosure.
     const latest = sections.findLast(item => item.kind !== 'section' || item.toolCount > 0 || thinkingOpen && item.thinkingCount > 0)

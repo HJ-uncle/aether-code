@@ -7,9 +7,11 @@ export function ComposerCodegraphRow({ sessionId, path, active }: {
   sessionId: string
   path?: string
   active: boolean
-}): JSX.Element {
+}): JSX.Element | null {
   const { ready } = useApp()
-  const index = useCodegraphIndex({ sessionId, path, active, ready })
+  const hasWorkspace = Boolean(path?.trim())
+  const index = useCodegraphIndex({ sessionId, path, active: active && hasWorkspace, ready })
+  if (!hasWorkspace) return null
   const summary = !ready ? '连接恢复后可建立索引' : index.error ? index.queryFailed ? '暂时无法读取索引，请重试。' : '索引未能完成，请重试。'
     : index.busy ? index.label : index.initialized ? '当前工作区的代码索引已就绪'
       : index.checking || !index.known ? '正在读取当前工作区…' : '帮助 AI 查找代码与引用关系'

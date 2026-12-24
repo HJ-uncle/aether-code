@@ -1,0 +1,1004 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Aether 与 Codex Windows：从接收任务到交付结果 · 2026-12-25</title>
+<style>
+:root{--paper:#fff;--side:#f6f7f5;--border:#dadfdf;--faint:#e9eded;--ink:#192931;--body:#304048;--muted:#52646b;--accent:#006c5c;--mark:#deeee8;--mint:#f1f8f5;--rust:#ae4929;--panel:#f5f7f8;--mono:Consolas,'Cascadia Mono','SFMono-Regular',monospace;--sans:'Segoe UI',-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--paper:#171e22;--side:#10181b;--border:#39484e;--faint:#2c393e;--ink:#edf5f7;--body:#ccd8da;--muted:#a7b9bd;--accent:#70dbc2;--mark:#1f403d;--mint:#1b302e;--rust:#f8ad8b;--panel:#212c31}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--body);font:16px/1.87 var(--sans);text-rendering:optimizeLegibility;overflow-wrap:anywhere}a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:.23em;text-decoration-color:color-mix(in srgb,var(--accent) 38%,transparent)}a:hover{text-decoration-color:currentColor}strong{color:var(--ink);font-weight:650}button,input,select{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--border);padding:5px 11px;border-radius:6px}button,summary,select{cursor:pointer}button:disabled{opacity:.44;cursor:auto}button:not(:disabled):hover{border-color:var(--accent);color:var(--accent)}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}::selection{background:var(--mark);color:var(--ink)}:target{scroll-margin-top:30px}#progress{position:fixed;top:0;left:0;width:100%;height:3px;z-index:7;transform-origin:left;transform:scaleX(0);background:var(--accent);pointer-events:none}.layout{max-width:1520px;margin:auto;display:grid;grid-template-columns:249px minmax(0,1fr);align-items:start}aside{height:100vh;height:100dvh;position:sticky;top:0;overflow-y:auto;padding:32px 23px 24px;scrollbar-width:thin;border-right:1px solid var(--border);background:var(--side);display:flex;flex-direction:column;gap:18px}aside:before{content:'';position:fixed;left:0;top:0;height:100vh;width:calc((100vw - 1520px)/2);background:var(--side)}.brand{display:flex;align-items:center;gap:11px;flex-shrink:0;text-decoration:none;line-height:1;font-size:22px;letter-spacing:-.5px;font-weight:660;color:var(--ink);padding:0 9px}.brand svg{color:var(--accent);width:30px;height:30px}.brand small{font:500 12px/1.45 var(--sans);letter-spacing:.04em;color:var(--muted);border-left:1px solid var(--border);padding-left:10px}#toggle{display:none}nav p{font-size:12px;margin:11px 10px 5px;color:var(--muted);font-weight:500;letter-spacing:.1em}nav p:not(:first-child){margin-top:20px}nav a,.tools a{display:flex;align-items:center;gap:12px;text-decoration:none;font-size:14px;color:var(--body);line-height:1.35;min-height:35px;padding:7px 10px;margin:1px 0;border-radius:6px}nav a:hover,.tools a:hover,#show-src:hover{background:var(--faint);color:var(--ink)}nav a[aria-current]{background:var(--mark);color:var(--accent);font-weight:650}nav a span{font:13px var(--mono);color:var(--muted)}nav a[aria-current] span{color:var(--accent)}.tools{margin-top:auto;border-top:1px solid var(--border);padding-top:12px}.tools a{font-size:13px;justify-content:space-between;min-height:31px}.tools a span{font:12px var(--mono);color:var(--accent)}#show-src{border:none;border-radius:5px;color:var(--muted);background:transparent;font-size:13px;text-align:left;padding:6px 10px;width:100%}#show-src[aria-pressed=true]{color:var(--accent)}main{min-width:0;padding:48px clamp(36px,5vw,84px) 40px}header .kicker{display:flex;align-items:center;justify-content:space-between;color:var(--accent);font-size:13px;font-weight:650;letter-spacing:.08em;padding-bottom:14px;border-bottom:1px solid var(--border)}time{font:13px var(--mono);color:var(--muted);letter-spacing:.035em}h1,h2,h3{margin:0;color:var(--ink);font-weight:670;line-height:1.38;text-wrap:pretty}h1{margin:26px 0 12px;font-size:clamp(32px,3.05vw,45px);letter-spacing:-.035em}h1 span{display:inline-block;font-weight:500;font-size:.65em;color:var(--muted);border-left:1px solid var(--border);padding-left:.78em;margin-left:.78em;letter-spacing:-.04em;vertical-align:12%}.version{font:13px/1.7 var(--mono);color:var(--muted);letter-spacing:.02em;display:flex;flex-wrap:wrap;gap:3px 19px}.version b{font-weight:500;color:var(--body)}blockquote{margin:22px 0;padding:14px 20px;border-left:3px solid var(--accent);background:var(--mint);color:var(--body)}blockquote p{margin:0}blockquote p+p{margin-top:8px}header blockquote{border:0;background:none;padding:0;margin:26px 0 23px;font-size:18px;line-height:1.87}header blockquote strong{color:var(--accent)}.triage{border-block:1px solid var(--border);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:16px 0}.triage a{padding:1px min(1.75vw,24px);text-decoration:none;line-height:1.65;color:var(--ink);position:relative}.triage a:first-child{padding-left:0}.triage a:last-child{padding-right:0}.triage a+a{border-left:1px solid var(--border)}.triage a:hover{color:var(--accent)}.triage small{display:block;color:var(--rust);font-size:13px;margin-bottom:5px}.triage b{font-size:16px;font-weight:610}.triage a:hover b{text-decoration:underline;text-underline-offset:4px}.triage a small:after{content:'↘';font:16px var(--sans);float:right;color:var(--muted)}.jump{display:flex;gap:10px 24px;flex-wrap:wrap;font-size:14px;margin:16px 0 0}.jump a{text-decoration:none}.jump a:hover{text-decoration:underline}.jump a:after{content:' ↓';font-family:var(--mono)}section{margin-top:54px;border-top:1px solid var(--border);padding-top:35px;min-width:0}section:first-child{margin-top:38px;border:0;padding:0}h2{font-size:clamp(22px,2vw,29px);display:flex;align-items:baseline;gap:15px;margin-bottom:21px;letter-spacing:-.025em}h2 a{font:500 .77em var(--mono);text-decoration:none;letter-spacing:0}h3{margin:30px 0 14px;font-size:20px;letter-spacing:-.015em}h2+h3{margin-top:12px}p{margin:15px 0}li{margin:10px 0}ol,ul{padding-left:1.4em}li::marker{color:var(--accent);font-weight:600}code{font: .91em/1.55 var(--mono);background:var(--panel);border-radius:4px;padding:.12em .25em;box-decoration-break:clone;color:var(--ink);overflow-wrap:anywhere}pre{padding:19px 23px;background:var(--panel);border:1px solid var(--faint);border-radius:8px;overflow:auto;tab-size:2}pre code{padding:0;line-height:1.84;color:var(--ink);font-size:14px;background:none}.tablebox{margin:21px 0 24px;border:1px solid var(--border);border-radius:8px;overflow:hidden}table{table-layout:fixed;width:100%;border-collapse:collapse;text-align:left;font-size:14.5px;line-height:1.77;color:var(--body)}th{font-weight:620;color:var(--ink);background:var(--panel);font-size:.95em}td,th{vertical-align:top;padding:13px 15px}td+td,th+th{border-left:1px solid var(--faint)}td{border-top:1px solid var(--border)}td:first-child{font-weight:590;color:var(--ink)}tbody tr:hover td{background:var(--mint)}.cols4 th:first-child{width:15.5%}.cols4 th:nth-child(2){width:25.5%}.cols4 th:nth-child(3){width:31%}.cols3 th:first-child{width:22%}.cols5 th:first-child{width:15%}.cols5 th:nth-child(4){width:17%}#findings .cols4 th:first-child{width:22%}#findings .cols4 th:nth-child(2){width:20%}#findings .cols4 th:nth-child(3){width:17%}#validation th:first-child{width:23%}#validation th:nth-child(2){width:12%}#validation th:nth-child(3){width:14%}#evidence .cols3 th:first-child{width:19%}#evidence .cols3 th:nth-child(2){width:46%}#roadmap .cols3 td:first-child strong{color:var(--accent)}#roadmap tr:nth-child(-n+3) td:first-child strong{color:var(--rust)}.sources{font-size:inherit;font-weight:400}.sources>span{display:block;margin:5px 0;line-height:1.42}.sources a{display:inline-block;padding:3px 6px;border:1px solid var(--border);border-radius:4px;max-width:100%;background:var(--paper);color:var(--accent);text-decoration:none;font:12px/1.5 var(--mono);margin:2px 1px;vertical-align:middle}.sources a:hover{border-color:var(--accent)}.cite{margin:0 2px 0 4px;background:var(--mint);color:var(--accent);font-size:12px;padding:2px 6px;vertical-align:1px;border:none;border-radius:4px;line-height:1.55}.cite:after{content:' +';font:13px var(--mono)}.cite[aria-expanded=true]:after{content:' −'}.js .cite[aria-expanded=false]+span{display:none}.js .cite:hover{box-shadow:inset 0 0 0 1px var(--accent)}html:not(.js) .cite,html:not(.js) #show-src{display:none}.tests{margin-top:29px;border:1px solid var(--border);border-radius:7px}.tests summary{padding:14px 20px;font-weight:620;color:var(--accent);background:var(--mint);border-radius:7px;font-size:16px}.tests summary span{color:var(--muted);font-weight:400;font-size:.88em;margin-left:8px}.filters{padding:15px 20px 0;display:grid;grid-template-columns:1fr 1fr 2fr;gap:14px}.filters label{font-weight:580;color:var(--muted);font-size:13px}.filters label>*{display:block;width:100%;min-height:40px;color:var(--ink);font-weight:400;margin-top:4px;font-size:14px}.pager{display:flex;align-items:center;gap:8px;margin:16px 20px 0;font-size:13px}.pager button{padding:3px 11px}.pager output{margin-right:auto;color:var(--muted)}#results{list-style:none;font-size:14px;padding:0 20px;line-height:1.62}#results li{padding:13px 0 5px;border-top:1px solid var(--border)}#results li>b{display:block;color:var(--ink);font-weight:600;margin:6px 0}#results li>p{margin:4px 0;color:var(--muted);font-size:13px}#results a{font:13px/1.55 var(--mono)}#results li>span{font-size:13px;color:var(--accent);margin-right:12px;font-weight:600}#results li.failed>span{color:var(--rust)}footer{margin-top:50px;padding-top:18px;border-top:1px solid var(--border);color:var(--muted);font-size:14px;display:flex;justify-content:space-between;gap:10px}#top{scroll-margin-top:0}
+@media(max-height:820px) and (min-width:1021px){aside{padding-top:20px;gap:11px}nav a{min-height:31px;padding-block:5px}nav p:not(:first-child){margin-top:11px}.tools{padding-top:7px}}
+@media(max-width:1180px){.layout{grid-template-columns:217px minmax(0,1fr)}aside{padding-inline:14px}main{padding-inline:32px}h1 span{margin-left:.58em;padding-left:.58em}td,th{padding:11px 12px}table{font-size:14px}}
+@media(max-width:1020px){.layout{display:block}aside{z-index:5;padding:0 22px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:0;height:54px;overflow:visible;border:0;border-bottom:1px solid var(--border)}aside:before{display:none}.brand{font-size:19px;padding-left:0}.brand svg{width:24px;height:24px}#toggle{display:block;font-size:14px;padding:4px 10px;line-height:1.6}nav,.tools{display:none}aside.open nav{display:grid;grid-template-columns:1fr 1fr;position:absolute;background:var(--side);top:100%;left:0;right:0;max-height:calc(100dvh - 120px);padding:12px 17px 18px;overflow:auto;border-bottom:1px solid var(--border);box-shadow:0 8px 16px #0c1d2612}aside.open nav p{display:none}main{padding:30px 28px 32px}:target{scroll-margin-top:70px}#top{scroll-margin-top:60px}#test-browser{scroll-margin-top:72px}h1{margin-top:18px}header blockquote{font-size:17px}footer{flex-wrap:wrap}html:not(.js) #toggle{display:none}.mobile-only{display:inline!important}}
+@media(min-width:1021px){.mobile-only{display:none}}
+@media(max-width:760px){body{font-size:15.5px;line-height:1.83}main{padding:23px 18px 30px}aside{padding:0 18px}.brand small{padding-left:9px}aside.open nav{padding-inline:8px}nav a{font-size:13px;padding:10px 6px;gap:7px}nav a span{font-size:12px}header .kicker{font-size:12px;padding-bottom:9px}time{font-size:12px}h1{font-size:clamp(23px,6.4vw,32px);margin-top:18px;letter-spacing:-.025em}h1 span{display:block;margin:4px 0 0;padding:0;border:0;font-size:.78em}.version{font-size:12px;gap:2px 11px}header blockquote{font-size:16px;margin:19px 0}.triage{display:block;padding-block:0}.triage a,.triage a:first-child,.triage a:last-child{padding:11px 1px;display:block}.triage a+a{border:0;border-top:1px solid var(--faint)}.triage a small{font-size:12px;margin-bottom:1px}.triage b{font-size:15px}.jump{gap:6px 16px}.jump a{font-size:13px}section{margin-top:40px;padding-top:26px}section:first-child{margin-top:30px}h2{gap:10px;margin-bottom:15px}h3{font-size:18px;margin-top:25px}p{margin:12px 0}blockquote{padding:10px 13px}pre{padding:13px 12px;white-space:pre-wrap;overflow-wrap:anywhere}pre code{font-size:13px;line-height:1.73}ol,ul{padding-left:1.3em}.tablebox{border:0;margin-block:16px 22px;overflow:visible}table,tbody,tr,td{display:block;width:100%;text-align:left!important}thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}tr{margin-bottom:12px;border:1px solid var(--border);border-radius:6px;overflow:hidden}td,td+td{padding:9px 13px;font-size:14px;border:0}td+td{border-top:1px solid var(--faint)}td:first-child{background:var(--panel);font-size:15px}td:not(:first-child):before{display:block;content:attr(data-k);font-size:12px;font-weight:620;line-height:1.6;margin-bottom:3px;color:var(--accent)}tbody tr:hover td{background:initial}tbody tr:hover td:first-child{background:var(--panel)}.filters{padding:13px 12px 0;grid-template-columns:1fr 1fr;gap:8px}.filters label:nth-child(3){grid-column:1/-1}.filters label>*{min-width:0;font-size:13px;padding-inline:6px}.tests summary{font-size:14px;padding:12px}.tests summary span{display:block;margin:2px 0 0 15px}.pager{margin-inline:12px}.pager button{padding:4px 8px}#results{padding-inline:12px}.sources a{max-width:100%}.cite{padding:4px 7px}}
+@media(max-width:350px){nav a{gap:5px;font-size:12px}.pager{flex-wrap:wrap}.filters{display:flex;flex-direction:column}.jump{gap:5px 10px}}
+@media print{@page{margin:16mm 13mm}*{print-color-adjust:exact}body{font-size:10pt;line-height:1.56}html{color-scheme:light;--body:#243137;--ink:#152429;--muted:#4f5d62;--paper:#fff;--panel:#f3f5f3;--accent:#006455;--border:#ccd4d5;--mint:#f0f6f4}.layout{display:block}aside,#progress,.jump,.tests,.cite,footer{display:none!important}main{padding:0}h1{font-size:26pt}h2{font-size:18pt}h3{font-size:13pt}h1,h2,h3{break-after:avoid}section{break-before:page;padding:0;margin:0;border:none}section:first-child{break-before:auto}td,th{padding:6px 7px}table{font-size:8.5pt;line-height:1.55}.tablebox{overflow:visible}pre{white-space:pre-wrap}pre code{font-size:9pt}tr,blockquote{break-inside:avoid}a{text-decoration:none}.sources>span,.js .cite[aria-expanded=false]+span{display:inline}.sources a{border:0;font-size:7pt;margin:0 2px;padding:0}.triage small,.triage b{font-size:10pt}header blockquote{font-size:12pt}}
+</style>
+</head>
+<body>
+<div id="progress" aria-hidden="true"></div>
+<div class="layout">
+<aside>
+<a class="brand" href="#top" aria-label="Aether 工程对标，返回开头"><svg viewBox="0 0 34 34" fill="none" aria-hidden="true"><path d="M3 27 15 5h5L8 27H3Z" fill="currentColor"/><path d="M20.5 9.5 31 28h-5.6l-7.6-13.6 2.7-4.9Z" fill="currentColor"/><path d="m13.5 25 3.3-6.1 3.5 6.1Z" fill="currentColor"/></svg>Aether <small>工程对标</small></a>
+<button type="button" id="toggle" aria-expanded="false" aria-controls="toc">目录 ☰</button>
+<nav aria-label="章节索引" id="toc"><p>关键判断</p><a href="#decision" title="怎样取舍"><span>01</span>怎样取舍</a>
+<a href="#findings" title="两个会改变产品判断的实验"><span>02</span>委派与自动化实验</a>
+<p>技术对照</p><a href="#architecture" title="桌面架构：相似的底座，不同的进程分工"><span>03</span>桌面进程与部署</a>
+<a href="#protocol" title="从一次发送到恢复：协议比传输更重要"><span>04</span>协议与数据流</a>
+<a href="#recovery" title="长会话、持久化与多代理恢复"><span>05</span>长会话与恢复</a>
+<a href="#workspace" title="编辑、Git 和终端：最值得补的是工作副本归属"><span>06</span>编辑、Git 与终端</a>
+<a href="#engine" title="模型、Agent 循环与工具调度"><span>07</span>模型与工具调度</a>
+<a href="#security" title="Windows 权限：分开看授权、隔离与证据"><span>08</span>Windows 权限</a>
+<a href="#ecosystem" title="插件、浏览器、桌面操作与工作成果"><span>09</span>插件与工作成果</a>
+<a href="#remote" title="跨设备、自动化与交付后恢复"><span>10</span>跨设备与定时任务</a>
+<a href="#performance" title="启动、响应、诊断和升级"><span>11</span>性能、诊断与升级</a>
+<p>下一步</p><a href="#roadmap" title="建议的实施顺序与停止条件"><span>12</span>优先级与验收</a>
+<a href="#validation" title="验证结果：哪些已经可靠，哪些仍未通过"><span>13</span>验证与失败明细</a>
+<a href="#evidence" title="样本、源码定位与复查方式"><span>14</span>样本与复查方法</a></nav>
+<div class="tools"><a href="README.md">报告原文 <span>MD ↗</span></a><a href="validation.csv">逐条测试记录 <span>CSV ↗</span></a><button id="show-src" type="button" aria-pressed="false">展开全部源码引用</button></div>
+</aside>
+<main id="top">
+<header>
+<div class="kicker"><span>桌面客户端　/　Agent 引擎</span><time datetime="2026-12-25">2026.12.25</time></div>
+<h1>Aether 与 Codex Windows<span>从接收任务到交付结果</span></h1>
+<div class="version"><span><b>Aether</b> 1.2.5</span><span><b>Engine</b> 2.2.5</span><span><b>Codex Windows</b> 26.1215.5372.0</span></div>
+<blockquote>
+<p><strong>最值得学的是让每项工作有明确归属。</strong> Codex 的桌面实现把“谁负责这条线程、正在执行哪一轮、在哪份代码上工作”连得更紧。Aether 已经有独立引擎、受控桥、流式恢复和真实的 Windows 隔离能力。下一步应让“已接收、已执行、已验证、已交付”各有证据，而非换语言或再造工作台。</p>
+</blockquote>
+
+<div class="triage">
+<a href="#findings"><small>01　双节点回环实测</small><b>Mesh 已完成，却只返回受理回执</b></a>
+<a href="#cron"><small>02　任务认领与路由校验</small><b>开发工具档在接纳时返回 409</b></a>
+<a href="#badge"><small>03　命令卡显示函数验证</small><b>仅策略代理也被标成“断网”</b></a>
+</div>
+<div class="jump"><a href="#architecture">架构对照</a><a href="#workspace">工作副本</a><a href="#roadmap">改进顺序</a><a href="#validation">测试结果</a><a href="#evidence">方法与边界</a></div>
+</header>
+<article><section id="decision" aria-labelledby="heading-decision">
+<h2 id="heading-decision"><a href="#decision" aria-label="第 01 节">01</a><span>怎样取舍</span></h2>
+<p>让两个助手并行修同一仓库的两个问题，要求保留你未提交的改动，夜里做一次巡检，第二天交回补丁和验证报告。两套系统都能展示“正在工作”。真正拉开差距的是切换任务、程序重启、目标机器离线和验收不通过时，用户还能否判断发生了什么。</p>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>用户关心的问题</th>
+<th>Codex Windows 的实现线索</th>
+<th>Aether 的现状</th>
+<th>决策</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="用户关心的问题">并行修改会不会互相覆盖？</td>
+<td data-k="Codex Windows 的实现线索">有把托管工作树归给线程、保护和恢复目录的路径。</td>
+<td data-k="Aether 的现状">有真实 Git 工作树、仓库写租约、对话分支和文件回退；对话分支仍可共享原目录。</td>
+<td data-k="决策"><strong>优先补任务专属副本</strong>，不要把“分支对话”当隔离。</td>
+</tr>
+<tr>
+<td data-k="用户关心的问题">关掉页面，任务还在吗？</td>
+<td data-k="Codex Windows 的实现线索">线程恢复、轮次中断、条目补发、视图重连是不同动作。</td>
+<td data-k="Aether 的现状">普通会话有持久运行、精确游标和恢复；固定版本的子任务恢复还需两端启用。</td>
+<td data-k="决策">普通会话已有基础，先稳定并行、审批与重启组合。</td>
+</tr>
+<tr>
+<td data-k="用户关心的问题">把活交给另一台电脑，算做完了吗？</td>
+<td data-k="Codex Windows 的实现线索">有不同主机与传输适配；包内路径不能证明远端成功率。</td>
+<td data-k="Aether 的现状">直连远端引擎与设备协同是两条路径。两种 Mesh 委派在默认执行器上均回显请求并上报完成。</td>
+<td data-k="决策"><strong>先修完成语义</strong>，不要让接收回执替代执行结果。</td>
+</tr>
+<tr>
+<td data-k="用户关心的问题">巡检会按选定工具运行吗？</td>
+<td data-k="Codex Windows 的实现线索">本地有续原线程的心跳和可另起线程的定时任务。</td>
+<td data-k="Aether 的现状">有引擎调度、三种任务目标和异常通知；“开发工具”档在本次接纳对照中得到 409。</td>
+<td data-k="决策"><strong>先修配置契约</strong>，不靠放宽权限通关。</td>
+</tr>
+<tr>
+<td data-k="用户关心的问题">可以放心让它执行命令吗？</td>
+<td data-k="Codex Windows 的实现线索">命令、审批、沙箱、进程各有接口；实际账户策略未知。</td>
+<td data-k="Aether 的现状">真实 Windows runner 的只读写入阻止、取消进程树、PTY 等选测通过；具体请求仍要看策略和降级。</td>
+<td data-k="决策">显示本次实际限制，不能用“已审批”代替“已隔离”。</td>
+</tr>
+<tr>
+<td data-k="用户关心的问题">工作成果能留住吗？</td>
+<td data-k="Codex Windows 的实现线索">有条目、差异、审阅、附件和插件式交付路径。</td>
+<td data-k="Aether 的现状">有原生 Office 工具、画布、交付登记、按运行和尝试读取结果、会话包与回滚。</td>
+<td data-k="决策"><strong>保留差异化</strong>，让文件、补丁与验收证据一起交回。</td>
+</tr>
+<tr>
+<td data-k="用户关心的问题">到底谁更快、更省、更聪明？</td>
+<td data-k="Codex Windows 的实现线索">有“自己的消息可见且能继续输入”的埋点，未取得数据。</td>
+<td data-k="Aether 的现状">旧报告有长会话专项数据，本轮未做等条件双端实测。</td>
+<td data-k="决策">不按语言、包体、接口数或定向测试通过率排名。</td>
+</tr>
+</tbody></table></div>
+<p><strong>如何读证据</strong>：文中的 D01–D22 指<a href="../codex-benchmark-2026-12-23/desktop-evidence.md">同一 Windows 样本的桌面证据</a>，另有本次直接复查的字节位置。K 为本地开源 Codex 参考实现，A 为 Aether 桌面，R 为其渲染层，E 为 Aether 引擎。K 不等同于安装包内的 <code>codex.exe</code>。没有证据不等于没有功能。本文是内部技术评估，不是插件 API 文档或产品承诺。</p>
+<p><strong>与旧报告的关系</strong>：<a href="../codex-benchmark-2026-12-23/README.md">12 月 23 日总表</a>覆盖 115 个能力点；<a href="../codex-benchmark-2026-12-23/long-conversation.md">12 月 24 日长会话专项</a>保留了实验条件。本轮按桌面后续 6 个、引擎后续 5 个提交重新核对，重点追到实际调用、默认注册、失败分支和可重复的结果。不把旧版数字直接移作本版验收。</p>
+</section>
+<section id="findings" aria-labelledby="heading-findings">
+<h2 id="heading-findings"><a href="#findings" aria-label="第 02 节">02</a><span>两个会改变产品判断的实验</span></h2>
+<h3>2.1　设备协同：完成的是受理动作，不是用户任务</h3>
+<p><strong>实测。</strong> 在同一台 Windows 机器启动两个独立 <code>MeshService</code> 实例。分别使用隔离的身份目录，绑定回环地址和随机端口，禁用组播与中继，明确以 <code>dispatch</code> 信任配对。使用新的测试会话 ID，不传工作区，不注入执行器，也不提供模型凭据。对桌面可选的两类任务各发一次相同要求：“只返回 17 × 23 的整数结果”。</p>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>委派类型</th>
+<th>发起端状态</th>
+<th>接收端终态</th>
+<th>实际可核对的结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="委派类型"><code>remote-turn</code>，普通远程任务</td>
+<td data-k="发起端状态"><code>running → completed</code></td>
+<td data-k="接收端终态"><code>completed</code></td>
+<td data-k="实际可核对的结果">受理说明和原始题目，没有 <code>391</code>。</td>
+</tr>
+<tr>
+<td data-k="委派类型"><code>subagent-offload</code>，子代理委派</td>
+<td data-k="发起端状态"><code>running → completed</code></td>
+<td data-k="接收端终态"><code>completed</code></td>
+<td data-k="实际可核对的结果">相同。两次唯一的工具名都是 <code>mesh.context_ready</code>。</td>
+</tr>
+</tbody></table></div>
+<p>两次接收端记录的事件均为：<code>running → tool_start → delta → delta → tool_end → completed</code>。这不是数学能力测试；<strong>源码解释了为什么输出必然是回执</strong>。桌面根据角色是否为空选择两种类型，并把返回的 <code>run.status</code>、<code>outputText</code> 直接显示。引擎的标准 Mesh 服务创建未注入执行器的调度器；默认函数只发出上下文准备事件，拼接受理文字与原始提示。管理器在函数正常返回后将记录标为 <code>completed</code>。本次检索的生产入口未见安装真实模型执行器。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-1">源码 7</button><span id="source-1"><a title="src/renderer/src/features/mesh/PeerMeshDrawer.tsx#L1251" href="../../src/renderer/src/features/mesh/PeerMeshDrawer.tsx#L1251">R·PeerMeshDrawer.tsx:1251</a> <a title="src/renderer/src/features/mesh/PeerMeshDrawer.tsx#L1284" href="../../src/renderer/src/features/mesh/PeerMeshDrawer.tsx#L1284">R·PeerMeshDrawer.tsx:1284</a> <a title="ai-agent-engine/src/mesh/mesh-service.ts#L110" href="../../../ai-agent-engine/src/mesh/mesh-service.ts#L110">E·mesh-service.ts:110</a> <a title="ai-agent-engine/src/mesh/mesh-service.ts#L1567" href="../../../ai-agent-engine/src/mesh/mesh-service.ts#L1567">E·mesh-service.ts:1567</a> <a title="ai-agent-engine/src/mesh/dispatch.ts#L60" href="../../../ai-agent-engine/src/mesh/dispatch.ts#L60">E·dispatch.ts:60</a> <a title="ai-agent-engine/src/mesh/dispatch.ts#L238" href="../../../ai-agent-engine/src/mesh/dispatch.ts#L238">E·dispatch.ts:238</a> <a title="ai-agent-engine/src/mesh/dispatch.ts#L417" href="../../../ai-agent-engine/src/mesh/dispatch.ts#L417">E·dispatch.ts:417</a></span></span></p>
+<p><strong>为什么既有测试仍能通过？</strong> 两个 Mesh 文件 13/13 通过，其中远端审批用例在 B 节点显式设置了测试执行器，证明的是调度、事件回传和双向审批的可用性，不是默认 Agent 已接好。默认配置还关闭了 Mesh，默认信任级是 <code>sync</code>。<strong>这不否定直连远端 Engine、会话导入导出或配对同步，也不代表所有安装都启用了那条路径。</strong> <span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-2">源码 3</button><span id="source-2"><a title="ai-agent-engine/src/mesh/__tests__/mesh-3bc.test.ts#L159" href="../../../ai-agent-engine/src/mesh/__tests__/mesh-3bc.test.ts#L159">E·mesh-3bc.test.ts:159</a> <a title="ai-agent-engine/src/mesh/peer-store.ts#L41" href="../../../ai-agent-engine/src/mesh/peer-store.ts#L41">E·peer-store.ts:41</a> <a title="src/main/engine/connection.ts#L153" href="../../src/main/engine/connection.ts#L153">A·connection.ts:153</a></span></span></p>
+<p><strong>最小改动建议</strong>：节点声明能否执行真实任务；没有执行器时返回“已受理，尚未执行”或明确拒绝。执行器接入已有根运行，回传目标节点、工作区、运行 ID 与终态；任务要求产生文件时再核对文件。接收、实际执行、验收分列，不能只改一个文案。</p>
+<h3 id="cron">2.2　自动化：可选的“开发工具”与接纳校验不一致</h3>
+<p><strong>实测。</strong> 在隔离 SQLite 中用 <code>CronStore</code> 创建两条同内容、独立会话、静默通知的任务，真实认领到期记录。分别调用调度器的请求头和正文构造器、聊天入口的档位解析器，再按两处源码的参数调用同一个 <code>validateAutomationAdmission</code>。这里没有向模型发送消息。</p>
+<div class="tablebox"><table class="cols5">
+<thead>
+<tr>
+<th>界面选项</th>
+<th>保存值 / 请求头</th>
+<th>调度端按原配置预检</th>
+<th>聊天入口实际归一值</th>
+<th>持久记录复核</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="界面选项">通用工具</td>
+<td data-k="保存值 / 请求头"><code>general / general</code></td>
+<td data-k="调度端按原配置预检">通过</td>
+<td data-k="聊天入口实际归一值"><code>general</code></td>
+<td data-k="持久记录复核">通过</td>
+</tr>
+<tr>
+<td data-k="界面选项">开发工具</td>
+<td data-k="保存值 / 请求头"><code>code / code</code></td>
+<td data-k="调度端按原配置预检">通过</td>
+<td data-k="聊天入口实际归一值"><code>general</code></td>
+<td data-k="持久记录复核"><strong>HTTP 409 语义：请求与已认领记录不符</strong></td>
+</tr>
+</tbody></table></div>
+<p>第二层证据：原有 <code>chat-production-admission</code> 测试用真实 <code>/chat</code> 路由注入，JSONL 和 SQLite 两个 <code>cron</code> 用例均返回相同 409。它们开启了实验开关；上述独立对照把失败缩小到<strong>先于模型的配置校验</strong>。换成 <code>general</code> 后，两个用例会走过这道门，但仍未得到预期父任务正文。不能把校验通过说成端到端完成。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-3">源码 7</button><span id="source-3"><a title="src/renderer/src/features/automations/AutomationEditor.tsx#L173" href="../../src/renderer/src/features/automations/AutomationEditor.tsx#L173">R·AutomationEditor.tsx:173</a> <a title="ai-agent-engine/src/scheduler/cron-dispatch.ts#L36" href="../../../ai-agent-engine/src/scheduler/cron-dispatch.ts#L36">E·cron-dispatch.ts:36</a> <a title="ai-agent-engine/src/scheduler/cron-dispatch.ts#L122" href="../../../ai-agent-engine/src/scheduler/cron-dispatch.ts#L122">E·cron-dispatch.ts:122</a> <a title="ai-agent-engine/src/api/http/tool-profile.ts#L5" href="../../../ai-agent-engine/src/api/http/tool-profile.ts#L5">E·tool-profile.ts:5</a> <a title="ai-agent-engine/src/api/http/routes/chat.ts#L831" href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L831">E·chat.ts:831</a> <a title="ai-agent-engine/src/storage/cron/runs.ts#L92" href="../../../ai-agent-engine/src/storage/cron/runs.ts#L92">E·runs.ts:92</a> <a title="ai-agent-engine/src/api/http/routes/__tests__/chat-production-admission.test.ts#L313" href="../../../ai-agent-engine/src/api/http/routes/__tests__/chat-production-admission.test.ts#L313">E·chat-production-admission.test.ts:313</a></span></span></p>
+<p><strong>配置为何失配</strong>：<code>getRequestToolProfile</code> 的注释明确说明统一用 <code>general</code> 并忽略旧请求头；计划快照仍有两个值。桌面基准版本的选项名是“通用工具 / 开发工具”；调研期间工作树文案改为“全部常用工具 / 仅代码开发工具”，保存值仍为 <code>general / code</code>。判断要跟着这两个值，而非选项名。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-4">源码 2</button><span id="source-4"><a title="src/renderer/src/features/automations/automation-draft.ts#L135" href="../../src/renderer/src/features/automations/automation-draft.ts#L135">R·automation-draft.ts:135</a> <a title="ai-agent-engine/src/api/http/tool-profile.ts#L5" href="../../../ai-agent-engine/src/api/http/tool-profile.ts#L5">E·tool-profile.ts:5</a></span></span></p>
+<p><strong>建议决策</strong>：若保留两个档位，让服务端从受信的已认领任务解析权限，并强制不得超出保存范围；若统一为一个档位，先停止新建不支持的配置，标记历史任务并让用户确认迁移。不得直接信任任意请求头、删除一致性校验，或在后台把历史 <code>code</code> 自动放宽为 <code>general</code>。旧 Code 页面、队列所有者和工具档位是三个不同概念。</p>
+</section>
+<section id="architecture" aria-labelledby="heading-architecture">
+<h2 id="heading-architecture"><a href="#architecture" aria-label="第 03 节">03</a><span>桌面架构：相似的底座，不同的进程分工</span></h2>
+<pre><code class="language-text">Codex Windows · 包内可见路径
+  ChatGPT 对话 → /f/conversation 系列 → SSE 或 WebSocket
+  Codex 线程   → preload / MessagePort → App Server Host → stdio 或 WebSocket → Core
+  桌面服务     → App Data / Git worker / 检索与 SQLite worker
+
+Aether · 两仓当前路径
+  统一工作台 → window.aether → main：窗口、来源校验、目标身份、授权和生命周期
+    ├─ 本机控制请求 → 可选管道 RPC → Engine 的 Fastify 路由；另有 HTTP 路径
+    ├─ 对话与搜索流 → main 准备请求 → 后台 utility 读 SSE → MessagePort → preload
+    ├─ 工作区能力   → 文件、Git、浏览器、PTY、文档与插件等宿主
+    └─ 引擎         → 内嵌 Node 子进程 或 远端 Engine → 模型、工具、状态、调度
+</code></pre>
+<p>图中箭头表示责任和数据流，不表示每条消息都经主进程转发。Codex 的两个对话执行目标和 Aether 的两个引擎部署位置不是一组等价开关。前者可能切换服务语义，后者主要改变引擎位置、身份和数据归属。Aether 的本机编辑器、Git 和浏览器仍有桌面职责，切到远端并不会把所有能力整体搬走。</p>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>边界</th>
+<th>Codex Windows</th>
+<th>Aether</th>
+<th>主要代价与收益</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="边界">启动</td>
+<td data-k="Codex Windows"><code>early-bootstrap</code>、受控协议、首内容与后台就绪里程碑。D01–02</td>
+<td data-k="Aether">配置后台 bundle，创建主窗口，按偏好异步启动引擎，区分进程、健康和实例身份。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-5">源码 3</button><span id="source-5"><a title="src/main/index.ts#L427" href="../../src/main/index.ts#L427">A·index.ts:427</a> <a title="src/main/engine/host.ts#L527" href="../../src/main/engine/host.ts#L527">A·host.ts:527</a> <a title="src/main/engine/protocol.ts#L75" href="../../src/main/engine/protocol.ts#L75">A·protocol.ts:75</a></span></span></td>
+<td data-k="主要代价与收益">“窗口出现”“引擎可用”“可以输入”应分开量。不要让模型健康检查阻塞首屏。</td>
+</tr>
+<tr>
+<td data-k="边界">计算宿主</td>
+<td data-k="Codex Windows">App Server Host 负责编排，不能与 Rust Core 合并计数。D04–06</td>
+<td data-k="Aether">桌面持有 Node 子进程句柄，绑定回环；也能预检、切换至外部服务。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-6">源码 2</button><span id="source-6"><a title="src/main/engine/sdk/process-manager.ts#L105" href="../../src/main/engine/sdk/process-manager.ts#L105">A·process-manager.ts:105</a> <a title="src/main/engine/connection.ts#L97" href="../../src/main/engine/connection.ts#L97">A·connection.ts:97</a></span></span></td>
+<td data-k="主要代价与收益">独立服务便于多端复用，代价是要处理错实例、旧版本、账号变化和取消。</td>
+</tr>
+<tr>
+<td data-k="边界">后台分工</td>
+<td data-k="Codex Windows">明确列出 App Data、Git、App Server Host 三个 utility 角色，另有多种 worker。</td>
+<td data-k="Aether">一个常驻 <code>aether-background-utility</code> 集中读流、聚合子代理、搜索、部分 Git 只读、KV 与缓存；另有独立引擎及其他工作线程。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-7">源码 3</button><span id="source-7"><a title="src/main/utility/supervisor.ts#L174" href="../../src/main/utility/supervisor.ts#L174">A·supervisor.ts:174</a> <a title="src/main/utility/background-utility.ts#L168" href="../../src/main/utility/background-utility.ts#L168">A·background-utility.ts:168</a> <a title="src/main/git/git-operation.ts#L46" href="../../src/main/git/git-operation.ts#L46">A·git-operation.ts:46</a></span></span></td>
+<td data-k="主要代价与收益">Aether 少设常驻宿主，但故障影响面集中。Codex 分工更细不证明资源更少，也不保证无互相等待。</td>
+</tr>
+<tr>
+<td data-k="边界">窗口边界</td>
+<td data-k="Codex Windows"><code>electronBridge</code> 含通用消息、专用端口和大块确认。D03</td>
+<td data-k="Aether"><code>window.aether</code> 具名能力、沙箱与上下文隔离，主进程核对发送方、顶层 frame 与入口 URL。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-8">源码 3</button><span id="source-8"><a title="src/preload/index.ts#L1006" href="../../src/preload/index.ts#L1006">A·index.ts:1006</a> <a title="src/main/index.ts#L166" href="../../src/main/index.ts#L166">A·index.ts:166</a> <a title="src/main/ipc-security.ts#L35" href="../../src/main/ipc-security.ts#L35">A·ipc-security.ts:35</a></span></span></td>
+<td data-k="主要代价与收益">比较授权粒度，而不是顶层对象数。通用消息也可能承载宽权限。</td>
+</tr>
+<tr>
+<td data-k="边界">部署与升级</td>
+<td data-k="Codex Windows">有 WindowsApps 下查找、复制、校验并切换 Core 与伴随程序的分支。附件 §5.1。</td>
+<td data-k="Aether">引擎归档 hash、构建清单、暂存切换、失败恢复；应用更新另验清单签名和下载摘要。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-9">源码 3</button><span id="source-9"><a title="src/main/engine/bundled-archive.ts#L647" href="../../src/main/engine/bundled-archive.ts#L647">A·bundled-archive.ts:647</a> <a title="src/main/updates/provider.ts#L95" href="../../src/main/updates/provider.ts#L95">A·provider.ts:95</a> <a title="src/main/updates/provider.ts#L185" href="../../src/main/updates/provider.ts#L185">A·provider.ts:185</a></span></span></td>
+<td data-k="主要代价与收益">文件一致性、发行者信任和运行中数据兼容是三件事。本次未做双端安装、签名链或回滚实测。</td>
+</tr>
+</tbody></table></div>
+<p><strong>两边的打包策略也不同。</strong> 附件 §3、§11 对比了旧版与本次解包树：Owl 承载 Electron，App Server Host、各类 worker 和受控 Core 资源在新版更容易单独定位。Aether 的 Windows 发包则由 electron-builder 配置 NSIS，主应用、解包的后台 utility、按架构分发的引擎与工具链分别准备，启动时可解压 <code>engine.tar.zst</code>。用户感受的是首次可用时间、升级和坏包恢复，不能从 chunk 数量判断。若要比较体积，至少分别量安装下载、展开、首次启动后占用和可选工具链，不能拿对方 webview 展开大小与我方安装器对比。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-10">源码 3</button><span id="source-10"><a title="electron-builder.yml#L13" href="../../electron-builder.yml#L13">A·打包配置</a> <a title="scripts/prepare-engine-runtime.mjs#L15" href="../../scripts/prepare-engine-runtime.mjs#L15">A·引擎准备</a> <a title="src/main/engine/bundled-archive.ts#L39" href="../../src/main/engine/bundled-archive.ts#L39">A·bundled-archive.ts:39</a></span></span></p>
+<p><strong>进程取舍有可验证的后果。</strong> Aether 的 utility 意外退出时，现有流走崩溃回调，搜索、替换预览、KV、Git 等在途操作会被拒绝。默认在 60 秒窗内前三次按 0.5、1.5、4.5 秒重启，超过三次进入 60 秒冷却。可用的回退路径能承接部分后续请求，<strong>不保证当前流无缝迁移</strong>。Codex 也分别处理窗口重载、utility 退出、传输重连和 UI 重新订阅，某些版本或鉴权错误不会自动重试。D19；<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-11">源码 4</button><span id="source-11"><a title="src/main/utility/supervisor.ts#L38" href="../../src/main/utility/supervisor.ts#L38">A·supervisor.ts:38</a> <a title="src/main/utility/supervisor.ts#L1054" href="../../src/main/utility/supervisor.ts#L1054">A·supervisor.ts:1054</a> <a title="src/main/utility/supervisor.ts#L1099" href="../../src/main/utility/supervisor.ts#L1099">A·supervisor.ts:1099</a> <a title="src/main/renderer-recovery.ts#L96" href="../../src/main/renderer-recovery.ts#L96">A·renderer-recovery.ts:96</a></span></span></p>
+<p><strong>建议</strong>：先测大型仓库刷新状态或搜索时，对话增量到可见、键入和停止操作是否退化。只有追踪到共用事件循环的竞争，再按负载拆 Git/搜索；若主要瓶颈是大 JSON 序列化、UI 布局或磁盘，增加进程反而增加复制和内存成本。</p>
+</section>
+<section id="protocol" aria-labelledby="heading-protocol">
+<h2 id="heading-protocol"><a href="#protocol" aria-label="第 04 节">04</a><span>从一次发送到恢复：协议比传输更重要</span></h2>
+<h3>谁拥有执行权</h3>
+<p>Codex 包里可以同时找到 <code>/f/conversation/prepare</code>、<code>/f/conversation/resume</code>、WebSocket 连接和 <code>conversation_execution_target</code>，也能找到 <code>connect-app-server-manager</code> 与 <code>thread/*</code>。不能因为两个界面都会逐字出字，就把所有请求归给本地 Core。常规本机 Windows 主要使用 stdio 是从分支推断，不能当作每次启动实测；WSL、SSH、远程控制和带账号的历史读取各有适配。D05–06。</p>
+<p>Aether 没有必要复制双聊天产品。更重要的是把四个问题分开：<strong>谁在用</strong>（账号/租户）、<strong>在哪里跑</strong>（本机、远端引擎或配对节点）、<strong>对哪份文件操作</strong>（会话绑定及目录）、<strong>这是哪一次尝试</strong>（<code>runId</code>、<code>attemptId</code>、版本）。界面切换引擎时，旧连接的响应必须失效，而不是凭相同 <code>sessionId</code> 继续显示。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-12">源码 3</button><span id="source-12"><a title="src/main/engine/host.ts#L225" href="../../src/main/engine/host.ts#L225">A·host.ts:225</a> <a title="src/main/engine/protocol.ts#L237" href="../../src/main/engine/protocol.ts#L237">A·protocol.ts:237</a> <a title="src/renderer/src/core/engine/source.ts#L30" href="../../src/renderer/src/core/engine/source.ts#L30">R·source.ts:30</a></span></span></p>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>操作</th>
+<th>Codex 参照</th>
+<th>Aether 当前机制</th>
+<th>不能混淆的结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="操作">开线程、读历史</td>
+<td data-k="Codex 参照"><code>thread/start</code>、<code>resume</code>、<code>read</code>、<code>turns/list</code></td>
+<td data-k="Aether 当前机制">会话管理、<code>/chat/snapshot</code>、<code>/conversation/display</code> 与 <code>status</code> 分开。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-13">源码 2</button><span id="source-13"><a title="src/renderer/src/core/engine/useChat.ts#L2083" href="../../src/renderer/src/core/engine/useChat.ts#L2083">R·useChat.ts:2083</a> <a title="ai-agent-engine/src/api/http/routes/chat.ts#L2854" href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L2854">E·chat.ts:2854</a></span></span></td>
+<td data-k="不能混淆的结果">看历史不应隐式启动新一轮。</td>
+</tr>
+<tr>
+<td data-k="操作">发起工作</td>
+<td data-k="Codex 参照"><code>turn/start</code></td>
+<td data-k="Aether 当前机制"><code>POST /chat</code>；带接纳信息的路径校验命名空间、前驱、请求键和摘要，建立根运行。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-14">源码 2</button><span id="source-14"><a title="ai-agent-engine/src/api/http/routes/chat.ts#L765" href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L765">E·chat.ts:765</a> <a title="ai-agent-engine/src/storage/root-admission/index.ts#L82" href="../../../ai-agent-engine/src/storage/root-admission/index.ts#L82">E·index.ts:82</a></span></span></td>
+<td data-k="不能混淆的结果">一次用户意图可以包含多次工具调用、执行尝试和模型往返。</td>
+</tr>
+<tr>
+<td data-k="操作">排入下一轮</td>
+<td data-k="Codex 参照"><code>thread/queue/add</code>、<code>changed</code>、<code>delete</code></td>
+<td data-k="Aether 当前机制">main 冻结请求，接纳结果未知时查收据；旧 owner 被识别并阻止自动投递。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-15">源码 3</button><span id="source-15"><a title="src/main/next-turn-dispatcher.ts#L73" href="../../src/main/next-turn-dispatcher.ts#L73">A·next-turn-dispatcher.ts:73</a> <a title="src/main/next-turn-admission-protocol.ts#L4" href="../../src/main/next-turn-admission-protocol.ts#L4">A·next-turn-admission-protocol.ts:4</a> <a title="ai-agent-engine/src/api/http/routes/chat-admission.ts#L37" href="../../../ai-agent-engine/src/api/http/routes/chat-admission.ts#L37">E·chat-admission.ts:37</a></span></span></td>
+<td data-k="不能混淆的结果">“已保存到本机队列”不是“引擎已接收”。</td>
+</tr>
+<tr>
+<td data-k="操作">运行中补充</td>
+<td data-k="Codex 参照"><code>turn/steer</code></td>
+<td data-k="Aether 当前机制"><code>/sessions/:sessionId/steer</code> 可带预期运行 ID 与客户端消息 ID；目标变更可拒绝。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-16">源码 2</button><span id="source-16"><a title="src/renderer/src/core/engine/steer-queue.ts#L86" href="../../src/renderer/src/core/engine/steer-queue.ts#L86">R·steer-queue.ts:86</a> <a title="ai-agent-engine/src/api/http/routes/sessions.ts#L72" href="../../../ai-agent-engine/src/api/http/routes/sessions.ts#L72">E·sessions.ts:72</a></span></span></td>
+<td data-k="不能混淆的结果">改变当前工作与排队开始下一轮不同。</td>
+</tr>
+<tr>
+<td data-k="操作">追踪过程</td>
+<td data-k="Codex 参照"><code>item/started</code>、各种 delta、<code>item/completed</code></td>
+<td data-k="Aether 当前机制">SSE 投影、运行状态、工具调用、<code>jobId</code>、文件变更和子任务各有标识。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-17">源码 2</button><span id="source-17"><a title="src/shared/command-receipt.ts#L31" href="../../src/shared/command-receipt.ts#L31">A·command-receipt.ts:31</a> <a title="src/renderer/src/core/engine/useChat.ts#L2118" href="../../src/renderer/src/core/engine/useChat.ts#L2118">R·useChat.ts:2118</a></span></span></td>
+<td data-k="不能混淆的结果">文本流结束不代表后台命令、子任务和成果都已结算。</td>
+</tr>
+<tr>
+<td data-k="操作">需要人介入</td>
+<td data-k="Codex 参照">命令、文件、权限请求，用户输入及 MCP 提问</td>
+<td data-k="Aether 当前机制">按请求、会话、运行校验 pending；MCP 交互另行响应。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-18">源码 2</button><span id="source-18"><a title="src/renderer/src/core/engine/useChat.ts#L2438" href="../../src/renderer/src/core/engine/useChat.ts#L2438">R·useChat.ts:2438</a> <a title="src/renderer/src/core/engine/useChat.ts#L2540" href="../../src/renderer/src/core/engine/useChat.ts#L2540">R·useChat.ts:2540</a></span></span></td>
+<td data-k="不能混淆的结果">审批是对特定操作的授权，不是对最终结果的接受。</td>
+</tr>
+<tr>
+<td data-k="操作">停止</td>
+<td data-k="Codex 参照"><code>turn/interrupt</code> 与进程终止分开</td>
+<td data-k="Aether 当前机制"><code>/chat/cancel</code> 与 <code>/subagent/cancel</code> 分开；桌面有 <code>waitForCleanup:false</code>，引擎另收尾。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-19">源码 3</button><span id="source-19"><a title="src/renderer/src/core/engine/useChat.ts#L2625" href="../../src/renderer/src/core/engine/useChat.ts#L2625">R·useChat.ts:2625</a> <a title="ai-agent-engine/src/api/http/routes/chat.ts#L591" href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L591">E·chat.ts:591</a> <a title="ai-agent-engine/src/api/http/routes/chat.ts#L639" href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L639">E·chat.ts:639</a></span></span></td>
+<td data-k="不能混淆的结果">收到停止请求、停止输出、进程树清空需要不同证据。</td>
+</tr>
+<tr>
+<td data-k="操作">重连</td>
+<td data-k="Codex 参照"><code>thread/resume</code> 与重建订阅；开源实现提供有界补发</td>
+<td data-k="Aether 当前机制">读快照并存 <code>eventId</code>，再用 <code>lastEventId</code> 续订；无对应流或游标失效走 <code>40902 snapshot_required</code>。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-20">源码 3</button><span id="source-20"><a title="src/renderer/src/core/engine/useChat.ts#L2145" href="../../src/renderer/src/core/engine/useChat.ts#L2145">R·useChat.ts:2145</a> <a title="src/renderer/src/core/engine/useChat.ts#L2307" href="../../src/renderer/src/core/engine/useChat.ts#L2307">R·useChat.ts:2307</a> <a title="ai-agent-engine/src/api/http/routes/chat.ts#L2916" href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L2916">E·chat.ts:2916</a></span></span></td>
+<td data-k="不能混淆的结果">续订已有运行，不是重新提交副作用。</td>
+</tr>
+<tr>
+<td data-k="操作">分叉</td>
+<td data-k="Codex 参照"><code>thread/fork</code>；工作树另行分配</td>
+<td data-k="Aether 当前机制"><code>/conversation/fork</code> 复制选中前缀、重映射部分对象，原项目可重新绑定。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-21">源码 2</button><span id="source-21"><a title="ai-agent-engine/src/api/http/routes/conversation-fork.ts#L587" href="../../../ai-agent-engine/src/api/http/routes/conversation-fork.ts#L587">E·conversation-fork.ts:587</a> <a title="ai-agent-engine/src/api/http/routes/conversation-fork.ts#L905" href="../../../ai-agent-engine/src/api/http/routes/conversation-fork.ts#L905">E·conversation-fork.ts:905</a></span></span></td>
+<td data-k="不能混淆的结果">对话副本不是磁盘副本。</td>
+</tr>
+</tbody></table></div>
+<p>这些是<strong>语义对照，不是 API 兼容表</strong>。Codex 的定义可交叉检查 <span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-22">源码 4</button><span id="source-22"><a title="codex/codex-rs/app-server-protocol/src/protocol/common.rs#L604" href="../../../codex/codex-rs/app-server-protocol/src/protocol/common.rs#L604">K·common.rs:604</a> <a title="codex/codex-rs/app-server-protocol/src/protocol/common.rs#L1198" href="../../../codex/codex-rs/app-server-protocol/src/protocol/common.rs#L1198">K·common.rs:1198</a> <a title="codex/codex-rs/app-server-protocol/src/protocol/common.rs#L2023" href="../../../codex/codex-rs/app-server-protocol/src/protocol/common.rs#L2023">K·common.rs:2023</a> <a title="codex/codex-rs/app-server-protocol/src/protocol/common.rs#L2202" href="../../../codex/codex-rs/app-server-protocol/src/protocol/common.rs#L2202">K·common.rs:2202</a></span></span>。D07–10 可查桌面的具体调用与消费。</p>
+<h3>数据流和控制流为何分开</h3>
+<ul>
+<li><strong>本机控制面</strong>：Aether 通过 Windows 命名管道或 Unix 域套接字传 NDJSON RPC；<code>engine.request</code> 在引擎侧复用 Fastify 路由。启动时 RPC 未就绪仍可用 HTTP。远端、SSE、multipart 不走这条普通请求捷径。断线时如果写请求已经送出，不能像 GET 那样随意重放；明确未送出或旧服务明确不支持该方法是另一类情况。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-23">源码 3</button><span id="source-23"><a title="src/shared/engine-rpc.ts#L2" href="../../src/shared/engine-rpc.ts#L2">A·engine-rpc.ts:2</a> <a title="src/main/engine/client.ts#L55" href="../../src/main/engine/client.ts#L55">A·client.ts:55</a> <a title="ai-agent-engine/src/api/rpc/handlers.ts#L240" href="../../../ai-agent-engine/src/api/rpc/handlers.ts#L240">E·handlers.ts:240</a></span></span></li>
+<li><strong>高频数据流</strong>：main 准备带身份的参数，utility 读 SSE，经专用端口交给 preload；无法委派时主进程有后备路径，端口发送失败也有事件回退。普通负载默认按 16 ms 或 64 条合批，确认模式按单条等待，插件流显式使用确认。渲染端另有帧调度与 48 ms 兜底定时器，不能将这几个数字相加当成用户延迟。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-24">源码 6</button><span id="source-24"><a title="src/main/ipc.ts#L756" href="../../src/main/ipc.ts#L756">A·ipc.ts:756</a> <a title="src/main/ipc.ts#L807" href="../../src/main/ipc.ts#L807">A·ipc.ts:807</a> <a title="src/main/utility/engine-stream-bridge.ts#L70" href="../../src/main/utility/engine-stream-bridge.ts#L70">A·engine-stream-bridge.ts:70</a> <a title="src/main/utility/engine-stream-bridge.ts#L492" href="../../src/main/utility/engine-stream-bridge.ts#L492">A·engine-stream-bridge.ts:492</a> <a title="src/renderer/src/core/engine/plugins.ts#L154" href="../../src/renderer/src/core/engine/plugins.ts#L154">R·plugins.ts:154</a> <a title="src/renderer/src/core/engine/stream-batch-scheduler.ts#L1" href="../../src/renderer/src/core/engine/stream-batch-scheduler.ts#L1">R·stream-batch-scheduler.ts:1</a></span></span></li>
+<li><strong>Codex 的选择</strong>：stdio 有按条数或耗时让出解析的分支；<code>initialize</code> 可声明不需要某些通知，样本中明确包含 <code>turn/diff/updated</code>。因此读到某个事件名不代表桌面正在订阅它，更不能据此计算功能覆盖率。部分远端读请求也会转 HTTP。D05–08。</li>
+</ul>
+<p><strong>Codex 还有一层面向界面的版本协议。</strong> D08–09 显示：正文按帧合并，缺省回退间隔 16 ms；命令输出有 50 ms 队列，轮次结束前可先排空。会话订阅按 <code>epoch + revision</code> 续接，过期可以重置；大重置分段传输，到提交才算完整。窗口可以只订阅状态。Aether 的 <code>eventId</code> 主要回答“这条流看到哪”，历史页的 <code>revision</code> 回答“这份数据属于哪一版”。不能只用最新事件序号证明所有标签页、子任务和历史页已经一致。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-25">源码 2</button><span id="source-25"><a title="src/renderer/src/core/engine/display-history.ts#L116" href="../../src/renderer/src/core/engine/display-history.ts#L116">R·display-history.ts:116</a> <a title="src/renderer/src/core/engine/published-snapshot-client.ts#L42" href="../../src/renderer/src/core/engine/published-snapshot-client.ts#L42">R·published-snapshot-client.ts:42</a></span></span></p>
+<p><strong>可借鉴的不是把 SSE 改成 WebSocket，而是让使用方按需订阅。</strong> 前台看正文、后台只看状态与待办、展开后再取工具正文；保留有界队列和断点。测试时同时看 UI 延迟、无用字节、主进程占用和切回补读次数，避免只优化单条消息。</p>
+</section>
+<section id="recovery" aria-labelledby="heading-recovery">
+<h2 id="heading-recovery"><a href="#recovery" aria-label="第 05 节">05</a><span>长会话、持久化与多代理恢复</span></h2>
+<h3>不同数据有不同的最终依据</h3>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>数据</th>
+<th>Codex 可见实现</th>
+<th>Aether 最可信的依据</th>
+<th>需要防止的误判</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="数据">目录、摘要、搜索</td>
+<td data-k="Codex 可见实现">线程目录、聊天/文档搜索 worker，SQLite 写服务区分多种用途。D17–18</td>
+<td data-k="Aether 最可信的依据">会话搜索单独走流；引擎有混合检索、归档索引和部分结果状态。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-26">源码 2</button><span id="source-26"><a title="src/renderer/src/core/engine/useConversationSearch.ts#L90" href="../../src/renderer/src/core/engine/useConversationSearch.ts#L90">R·useConversationSearch.ts:90</a> <a title="ai-agent-engine/src/storage/conversation/hybrid-search.ts#L108" href="../../../ai-agent-engine/src/storage/conversation/hybrid-search.ts#L108">E·hybrid-search.ts:108</a></span></span></td>
+<td data-k="需要防止的误判">索引没命中不能直接判定历史已丢。</td>
+</tr>
+<tr>
+<td data-k="数据">消息与展示</td>
+<td data-k="Codex 可见实现">分页读取轮次，历史与当前执行分离。D07–09</td>
+<td data-k="Aether 最可信的依据"><code>full</code> 运行预设默认 SQLite，<code>cli-lite</code> 默认 JSONL；历史工厂无显式 <code>sqlite</code> 时回到 JSONL。展示窗口再按锚点读取。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-27">源码 3</button><span id="source-27"><a title="ai-agent-engine/src/core/runtime-profile.ts#L1373" href="../../../ai-agent-engine/src/core/runtime-profile.ts#L1373">E·runtime-profile.ts:1373</a> <a title="ai-agent-engine/src/storage/conversation/factory.ts#L27" href="../../../ai-agent-engine/src/storage/conversation/factory.ts#L27">E·factory.ts:27</a> <a title="src/renderer/src/core/engine/display-history.ts#L230" href="../../src/renderer/src/core/engine/display-history.ts#L230">R·display-history.ts:230</a></span></span></td>
+<td data-k="需要防止的误判">不要仅凭工厂注释判定所有安装的存储后端。</td>
+</tr>
+<tr>
+<td data-k="数据">协调状态</td>
+<td data-k="Codex 可见实现">桌面 SQLite、临时状态、回填与 Core 状态有分工；无法还原全部 schema。</td>
+<td data-k="Aether 最可信的依据">根运行、接纳、子代理等依赖协调数据。引擎主库、记忆和知识库客户端可以默认共享 SQLite 子进程，但不是合成一张表或一份数据库。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-28">源码 4</button><span id="source-28"><a title="ai-agent-engine/src/storage/sqlite/db.ts#L90" href="../../../ai-agent-engine/src/storage/sqlite/db.ts#L90">E·db.ts:90</a> <a title="ai-agent-engine/src/storage/sqlite/shared-process-host.ts#L1441" href="../../../ai-agent-engine/src/storage/sqlite/shared-process-host.ts#L1441">E·shared-process-host.ts:1441</a> <a title="ai-agent-engine/src/storage/memory/db.ts#L44" href="../../../ai-agent-engine/src/storage/memory/db.ts#L44">E·db.ts:44</a> <a title="ai-agent-engine/src/storage/knowledge/db.ts#L38" href="../../../ai-agent-engine/src/storage/knowledge/db.ts#L38">E·db.ts:38</a></span></span></td>
+<td data-k="需要防止的误判">进程复用节约多少内存尚未测；应同时验证繁忙库对其他请求的影响。</td>
+</tr>
+<tr>
+<td data-k="数据">桌面持久化</td>
+<td data-k="Codex 可见实现">D17 中有设置、线程摘要和自动化的独立表/读写入口。</td>
+<td data-k="Aether 最可信的依据">后台 KV 防抖与退出刷新；下一轮队列默认仍是文件存储，SQLite worker 须显式选择。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-29">源码 3</button><span id="source-29"><a title="src/main/utility/kv-store.ts#L116" href="../../src/main/utility/kv-store.ts#L116">A·kv-store.ts:116</a> <a title="src/main/utility/supervisor.ts#L815" href="../../src/main/utility/supervisor.ts#L815">A·supervisor.ts:815</a> <a title="src/main/session-next-turn-ipc.ts#L16" href="../../src/main/session-next-turn-ipc.ts#L16">A·session-next-turn-ipc.ts:16</a></span></span></td>
+<td data-k="需要防止的误判">KV 写入、队列持久、引擎接纳和业务完成是四种确认。</td>
+</tr>
+</tbody></table></div>
+<h3>普通恢复已经做到了什么</h3>
+<p>Aether 新客户端在合适条件下读 <code>initialDisplay + window + liveDisplay</code>，引擎根据当前状态走窗口分支，先恢复运行中正文，再补旧页。运行信息、待审批、命令和历史不能各自取不同时点的“最新值”再拼接。游标无效时明确要求新快照，比重新发送原问题更安全。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-30">源码 3</button><span id="source-30"><a title="ai-agent-engine/src/api/http/routes/chat.ts#L2779" href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L2779">E·chat.ts:2779</a> <a title="src/renderer/src/core/engine/useChat.ts#L2083" href="../../src/renderer/src/core/engine/useChat.ts#L2083">R·useChat.ts:2083</a> <a title="src/renderer/src/core/engine/display-history-read-scheduler.ts#L15" href="../../src/renderer/src/core/engine/display-history-read-scheduler.ts#L15">R·display-history-read-scheduler.ts:15</a></span></span></p>
+<p><strong>本轮 <code>chat-recovery</code> 22/22 通过。</strong> 包括游标过期、只补后续帧、内存流消失后恢复待审批、租户隔离、取消与保留中断终态。<code>durable</code> 允许连接断开后继续当前引擎中的工作，不承诺杀掉整个引擎后自动复活外部命令。开源 Codex 的说明也限定重接补发为尽力而为，命令输出仅保留最近 20,000 个字符，某些事件可能缺少开始通知。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-31">源码 3</button><span id="source-31"><a title="ai-agent-engine/src/api/http/routes/chat.ts#L1237" href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L1237">E·chat.ts:1237</a> <a title="ai-agent-engine/src/api/http/routes/__tests__/chat-recovery.test.ts#L307" href="../../../ai-agent-engine/src/api/http/routes/__tests__/chat-recovery.test.ts#L307">E·chat-recovery.test.ts:307</a> <a title="codex/codex-rs/app-server/README.md#L62" href="../../../codex/codex-rs/app-server/README.md#L62">K·README.md:62</a></span></span></p>
+<p><strong>长会话的三个上限要分开。</strong> Codex 有回传已渲染轮次 ID 和历史视口的路径，不能推断它只在内存中留了这些轮次。Aether 的轮次目录可以保留完整索引，导航条只挂载视口附近的项目；历史正文另按数量与字节淘汰，模型输入再按上下文策略裁剪。遇到“最后几行很短，切回来却很慢”，先检查首屏请求字节、目录挂载数量与布局时间，再排查模型。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-32">源码 3</button><span id="source-32"><a title="src/renderer/src/features/conversation/shared/MessageNavRail.tsx#L95" href="../../src/renderer/src/features/conversation/shared/MessageNavRail.tsx#L95">R·MessageNavRail.tsx:95</a> <a title="src/renderer/src/features/conversation/shared/MessageNavRail.tsx#L578" href="../../src/renderer/src/features/conversation/shared/MessageNavRail.tsx#L578">R·MessageNavRail.tsx:578</a> <a title="src/renderer/src/core/engine/display-history.ts#L354" href="../../src/renderer/src/core/engine/display-history.ts#L354">R·display-history.ts:354</a></span></span></p>
+<h3>为什么“支持子代理”不能推出“断电后精确恢复子代理”</h3>
+<ol>
+<li><strong>已接通</strong>：<code>/subagent/capabilities</code> 公布 v2 摘要、事件与工具分页、活动发现、结果分页等。客户端按引擎连接缓存能力，能区分老服务缺接口与鉴权失败。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-33">源码 2</button><span id="source-33"><a title="ai-agent-engine/src/api/http/routes/subagent.ts#L56" href="../../../ai-agent-engine/src/api/http/routes/subagent.ts#L56">E·subagent.ts:56</a> <a title="src/renderer/src/core/engine/client.ts#L192" href="../../src/renderer/src/core/engine/client.ts#L192">R·client.ts:192</a></span></span></li>
+<li><strong>未在默认组合启用</strong>：客户端还要求 <code>boundedSnapshotChildren</code>、<code>publishedChildRecovery</code>、<code>authoritativeChildUsage</code> 全部为 1，当前默认能力响应没有这组三项。后端新路径要求 <code>liveChildRecovery</code> 与 <code>newStreamPublication</code>，持久恢复再加 <code>durableChildRecovery</code>；常规服务注册未传这组三个选项。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-34">源码 3</button><span id="source-34"><a title="src/renderer/src/core/engine/client.ts#L222" href="../../src/renderer/src/core/engine/client.ts#L222">R·client.ts:222</a> <a title="ai-agent-engine/src/api/http/server.ts#L146" href="../../../ai-agent-engine/src/api/http/server.ts#L146">E·server.ts:146</a> <a title="ai-agent-engine/src/api/http/routes/chat.ts#L574" href="../../../ai-agent-engine/src/api/http/routes/chat.ts#L574">E·chat.ts:574</a></span></span></li>
+<li><strong>难点</strong>：父任务的某一版输出，必须指向对应版本的子任务状态、工具结果与用量。客户端已有检查 <code>snapshotId</code>、根运行、父轮次和事件序号的代码。不能在父任务显示旧结果时，把子任务的新版本当作当时已知的事实。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-35">源码 1</button><span id="source-35"><a title="src/renderer/src/core/engine/published-snapshot-client.ts#L42" href="../../src/renderer/src/core/engine/published-snapshot-client.ts#L42">R·published-snapshot-client.ts:42</a></span></span></li>
+<li><strong>验收方法</strong>：让两个子任务分别等审批与交付，断线后推进其一，再重连、重启、重复回答审批。核对父任务收到的结果版本、最终文件和命令次数。对子任务失败或部分完成，父任务必须明确告知缺项，不能靠更多轮询掩盖。</li>
+</ol>
+<p>开源 Codex 也有子线程配置、容量和消息管理；这只能帮助理解设计，不能证明桌面在相同故障下一定恢复得更好。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-36">源码 2</button><span id="source-36"><a title="codex/codex-rs/core/src/agent/control/spawn.rs#L49" href="../../../codex/codex-rs/core/src/agent/control/spawn.rs#L49">K·spawn.rs:49</a> <a title="codex/codex-rs/core/src/agent/control/budget.rs#L11" href="../../../codex/codex-rs/core/src/agent/control/budget.rs#L11">K·budget.rs:11</a></span></span></p>
+</section>
+<section id="workspace" aria-labelledby="heading-workspace">
+<h2 id="heading-workspace"><a href="#workspace" aria-label="第 06 节">06</a><span>编辑、Git 和终端：最值得补的是工作副本归属</span></h2>
+<p><strong>场景</strong>：你在 <code>main</code> 上改了两个文件，尚未提交。让 A 修后端，B 改界面，二者都可能碰到同一个类型定义。此时“创建两个聊天”“创建两个 Git 分支”“让两个任务在不同目录工作”效果不同。</p>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>能力</th>
+<th>Codex</th>
+<th>Aether</th>
+<th>判断</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="能力">本地文本编辑</td>
+<td data-k="Codex">一条路径可追到 CodeMirror、外部改动检测、BOM 与保存冲突。D13</td>
+<td data-k="Aether">Monaco 有可编辑和只读分支、保存时检查、冲突标记与跳转能力。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-37">源码 2</button><span id="source-37"><a title="src/renderer/src/features/workspace/CodePreview.tsx#L220" href="../../src/renderer/src/features/workspace/CodePreview.tsx#L220">R·CodePreview.tsx:220</a> <a title="src/renderer/src/features/workspace/CodePreview.tsx#L377" href="../../src/renderer/src/features/workspace/CodePreview.tsx#L377">R·CodePreview.tsx:377</a></span></span></td>
+<td data-k="判断">两边都不能概括成“聊天加代码高亮”。不据此判定完整 IDE 能力相等。</td>
+</tr>
+<tr>
+<td data-k="能力">工程搜索</td>
+<td data-k="Codex">有文档、聊天检索及 <code>rg</code> 等资源。</td>
+<td data-k="Aether">工作区文本搜索、替换预览与聊天检索走不同链；主进程准备工具，后台限制实际访问根路径。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-38">源码 2</button><span id="source-38"><a title="src/main/search/search-service.ts#L65" href="../../src/main/search/search-service.ts#L65">A·search-service.ts:65</a> <a title="src/main/utility/workspace-search-runner.ts#L63" href="../../src/main/utility/workspace-search-runner.ts#L63">A·workspace-search-runner.ts:63</a></span></span></td>
+<td data-k="判断">区分代码文本、符号与历史搜索，不要用一个索引解释全部。</td>
+</tr>
+<tr>
+<td data-k="能力">Git 工作树</td>
+<td data-k="Codex">worker 可分配目录、初始化环境、报告“已创建但 setup 失败”，有归属、保护和恢复路径。D11</td>
+<td data-k="Aether"><code>GitBranchBar</code> 可建分支和兄弟目录、切换与删除；服务有锁定、解锁、清理。真实临时仓库用例通过。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-39">源码 3</button><span id="source-39"><a title="src/renderer/src/features/git/GitBranchBar.tsx#L417" href="../../src/renderer/src/features/git/GitBranchBar.tsx#L417">R·GitBranchBar.tsx:417</a> <a title="src/main/git/git-worktree.ts#L262" href="../../src/main/git/git-worktree.ts#L262">A·git-worktree.ts:262</a> <a title="src/main/git/__tests__/git-worktree.test.ts#L218" href="../../src/main/git/__tests__/git-worktree.test.ts#L218">A·git-worktree.test.ts:218</a></span></span></td>
+<td data-k="判断"><strong>差距是调度和生命周期，不是少一个 Git 命令</strong>。</td>
+</tr>
+<tr>
+<td data-k="能力">共享目录保护</td>
+<td data-k="Codex">有线程归属与托管工作树保护；不能保证所有外部目录受管。</td>
+<td data-k="Aether">复合写操作可持物理仓库租约，适用只读请求可委派；两条会话仍可能绑定同一目录。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-40">源码 2</button><span id="source-40"><a title="src/main/git/git-operation.ts#L79" href="../../src/main/git/git-operation.ts#L79">A·git-operation.ts:79</a> <a title="ai-agent-engine/src/workspace/manager.ts#L663" href="../../../ai-agent-engine/src/workspace/manager.ts#L663">E·manager.ts:663</a></span></span></td>
+<td data-k="判断">写操作串行化不隔离两轮之间的文件内容，也不约束所有外部编辑器。</td>
+</tr>
+<tr>
+<td data-k="能力">变更审阅</td>
+<td data-k="Codex">命令许可、变更条目、Git 审查有不同入口。D10</td>
+<td data-k="Aether">单条、批量与按轮保留/撤回；按轮退回限定原始 ID，服务端另有预览和写前检查。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-41">源码 3</button><span id="source-41"><a title="src/renderer/src/features/artifacts/change-review.ts#L7" href="../../src/renderer/src/features/artifacts/change-review.ts#L7">R·change-review.ts:7</a> <a title="ai-agent-engine/src/storage/changes/index.ts#L435" href="../../../ai-agent-engine/src/storage/changes/index.ts#L435">E·index.ts:435</a> <a title="ai-agent-engine/src/storage/changes/index.ts#L580" href="../../../ai-agent-engine/src/storage/changes/index.ts#L580">E·index.ts:580</a></span></span></td>
+<td data-k="判断">保留一次 AI 修改不是 Git 暂存，更不是提交或合并。</td>
+</tr>
+<tr>
+<td data-k="能力">交互终端</td>
+<td data-k="Codex">xterm、PTY、输入与窗口尺寸更新，有会话挂接路径。D14</td>
+<td data-k="Aether">工作台用 xterm，主进程负责本机 <code>node-pty</code> 或远端 HTTP 创建与鉴权 WebSocket。高频输出合并。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-42">源码 5</button><span id="source-42"><a title="src/renderer/src/features/terminal/terminal-store.ts#L396" href="../../src/renderer/src/features/terminal/terminal-store.ts#L396">R·terminal-store.ts:396</a> <a title="src/main/terminal/pty-service.ts#L130" href="../../src/main/terminal/pty-service.ts#L130">A·pty-service.ts:130</a> <a title="src/main/terminal/remote-terminal.ts#L53" href="../../src/main/terminal/remote-terminal.ts#L53">A·remote-terminal.ts:53</a> <a title="src/main/terminal/remote-terminal.ts#L99" href="../../src/main/terminal/remote-terminal.ts#L99">A·remote-terminal.ts:99</a> <a title="src/main/terminal/output-coalescer.ts#L31" href="../../src/main/terminal/output-coalescer.ts#L31">A·output-coalescer.ts:31</a></span></span></td>
+<td data-k="判断">人手开的终端不等于 Agent 命令作业，不能共用“已停止”和权限推断。</td>
+</tr>
+</tbody></table></div>
+<p><strong>为什么有防覆盖仍需要工作副本？</strong> Aether <code>edit_file</code> 会校验上次读取的完整文件版本，<code>write_file</code> 的条件写取决于 <code>expectedHash</code> 或 <code>createOnly</code>。这能保护特定写入，不能让两个任务各自看见一套一致的源文件，也不覆盖所有终端命令。更细的反例是 <code>EDIT_RECORD_FAILED</code>：磁盘可能已改，变更记录却没保存，回执可同时出现 <code>fileMutationApplied: true</code> 和 <code>rollbackAvailable: false</code>。此时应先重新读盘并确认差异，不能把失败当作从未改过，再静默重试。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-43">源码 3</button><span id="source-43"><a title="ai-agent-engine/src/tools/file/edit-file.ts#L149" href="../../../ai-agent-engine/src/tools/file/edit-file.ts#L149">E·edit-file.ts:149</a> <a title="ai-agent-engine/src/tools/file/edit-file.ts#L209" href="../../../ai-agent-engine/src/tools/file/edit-file.ts#L209">E·edit-file.ts:209</a> <a title="ai-agent-engine/src/tools/file/super-file-tool.ts#L250" href="../../../ai-agent-engine/src/tools/file/super-file-tool.ts#L250">E·super-file-tool.ts:250</a></span></span></p>
+<p><strong>建议的最小产品流程</strong>：在现有新任务或分支入口增加“使用独立工作副本”，不是新建一套 Work/Code 页面。选择当前提交或明确包含未提交改动，记录仓库、基线提交、创建者、目录、任务与执行位置。完成后从同一张结果卡查看相对基线的变更、测试记录和冲突，允许保留、交回或归档。遇到来源不明、工作区有新改动、任务在跑或归属信息缺失时保留目录，不自动清理。</p>
+<p><strong>反例验收</strong>：A 与 B 同时改同一文件，用户在原目录插入第三处修改；A 的准备脚本失败，B 成功，重启后归档 A。正确结果是原目录不变、A 的目录可定位、B 的差异仍以原基线显示、交回冲突显式出现；任何一步都不得靠重置用户仓库来清理。</p>
+</section>
+<section id="engine" aria-labelledby="heading-engine">
+<h2 id="heading-engine"><a href="#engine" aria-label="第 07 节">07</a><span>模型、Agent 循环与工具调度</span></h2>
+<p><strong>先区分三种能力：能接入什么模型，能把任务执行到哪一步，以及能否证明结果。</strong> 多一条供应商协议主要提高可部署性，不自动提高编码成功率。模型差异也不该被用来解释执行器只回显或接纳失败。</p>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>环节</th>
+<th>Codex 的公开实现参照 K</th>
+<th>Aether 的可查实现</th>
+<th>应比较的指标</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="环节">模型与连接</td>
+<td data-k="Codex 的公开实现参照 K">有可配置的 provider、端点及连接状态；桌面另有 ChatGPT 账户上下文。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-44">源码 2</button><span id="source-44"><a title="codex/codex-rs/model-provider-info/src/lib.rs#L122" href="../../../codex/codex-rs/model-provider-info/src/lib.rs#L122">K·lib.rs:122</a> <a title="codex/codex-rs/core/src/client.rs#L11" href="../../../codex/codex-rs/core/src/client.rs#L11">K·client.rs:11</a></span></span></td>
+<td data-k="Aether 的可查实现">界面可选自动、OpenAI、Responses、Anthropic、Google，工厂按配置分派；有模型能力探测。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-45">源码 2</button><span id="source-45"><a title="src/renderer/src/core/engine/models.ts#L55" href="../../src/renderer/src/core/engine/models.ts#L55">R·models.ts:55</a> <a title="ai-agent-engine/src/core/llm-adapter/factory.ts#L66" href="../../../ai-agent-engine/src/core/llm-adapter/factory.ts#L66">E·factory.ts:66</a></span></span></td>
+<td data-k="应比较的指标">同一模型经不同网关的工具参数、取消、用量、媒体与失败恢复一致性。</td>
+</tr>
+<tr>
+<td data-k="环节">一轮执行</td>
+<td data-k="Codex 的公开实现参照 K"><code>run_turn</code> 调用采样，综合模型是否还需工具、未消费输入与上下文压力决定继续或结束。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-46">源码 2</button><span id="source-46"><a title="codex/codex-rs/core/src/session/turn.rs#L281" href="../../../codex/codex-rs/core/src/session/turn.rs#L281">K·turn.rs:281</a> <a title="codex/codex-rs/core/src/session/turn.rs#L769" href="../../../codex/codex-rs/core/src/session/turn.rs#L769">K·turn.rs:769</a></span></span></td>
+<td data-k="Aether 的可查实现"><code>ReActStrategy</code> 经执行协调器、模型适配、工具批次及结算生成事件；空输出、工具参数未生成完和未给公开答案是不同恢复分支。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-47">源码 2</button><span id="source-47"><a title="ai-agent-engine/src/core/agent-loop/react.ts#L537" href="../../../ai-agent-engine/src/core/agent-loop/react.ts#L537">E·react.ts:537</a> <a title="ai-agent-engine/src/core/agent-loop/react.ts#L1087" href="../../../ai-agent-engine/src/core/agent-loop/react.ts#L1087">E·react.ts:1087</a></span></span></td>
+<td data-k="应比较的指标">首次有效动作、无效重试、重复副作用及任务完成率，而非仅测首字。</td>
+</tr>
+<tr>
+<td data-k="环节">多工具并发</td>
+<td data-k="Codex 的公开实现参照 K">工具路由判断可并行性；读写锁区分共享和排他执行。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-48">源码 2</button><span id="source-48"><a title="codex/codex-rs/core/src/tools/parallel.rs#L220" href="../../../codex/codex-rs/core/src/tools/parallel.rs#L220">K·parallel.rs:220</a> <a title="codex/codex-rs/core/src/tools/parallel.rs#L347" href="../../../codex/codex-rs/core/src/tools/parallel.rs#L347">K·parallel.rs:347</a></span></span></td>
+<td data-k="Aether 的可查实现">按执行模式合并相邻调用，未声明按串行；计划控制与交付是分界，效果未确认的冲突操作可阻止。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-49">源码 1</button><span id="source-49"><a title="ai-agent-engine/src/core/agent-loop/tool-batch.ts#L455" href="../../../ai-agent-engine/src/core/agent-loop/tool-batch.ts#L455">E·tool-batch.ts:455</a></span></span></td>
+<td data-k="应比较的指标">独立读取可重叠；前一次写入结果不明时，不能假定失败再写一次。</td>
+</tr>
+<tr>
+<td data-k="环节">上下文压缩</td>
+<td data-k="Codex 的公开实现参照 K">有自动压缩、本地及远端压缩路径。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-50">源码 2</button><span id="source-50"><a title="codex/codex-rs/core/src/session/turn.rs#L1911" href="../../../codex/codex-rs/core/src/session/turn.rs#L1911">K·turn.rs:1911</a> <a title="codex/codex-rs/core/src/compact_remote_v2.rs#L127" href="../../../codex/codex-rs/core/src/compact_remote_v2.rs#L127">K·compact_remote_v2.rs:127</a></span></span></td>
+<td data-k="Aether 的可查实现">上下文预算、摘要调度和历史工具折叠分开；调度租约对应运行。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-51">源码 2</button><span id="source-51"><a title="ai-agent-engine/src/core/agent-loop/react.ts#L425" href="../../../ai-agent-engine/src/core/agent-loop/react.ts#L425">E·react.ts:425</a> <a title="ai-agent-engine/src/core/agent-loop/compaction-scheduler.ts#L18" href="../../../ai-agent-engine/src/core/agent-loop/compaction-scheduler.ts#L18">E·compaction-scheduler.ts:18</a></span></span></td>
+<td data-k="应比较的指标">压缩后能否找回约束、操作结果与未决事项；历史存储量不是模型上下文长度。</td>
+</tr>
+<tr>
+<td data-k="环节">超大输出</td>
+<td data-k="Codex 的公开实现参照 K">有进程输出事件和受限重接补发，不等于保留完整输出。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-52">源码 1</button><span id="source-52"><a title="codex/codex-rs/app-server/README.md#L62" href="../../../codex/codex-rs/app-server/README.md#L62">K·README.md:62</a></span></span></td>
+<td data-k="Aether 的可查实现">合适的超限工具文本可落在会话 scratch 的 <code>.ae/spill</code>，模型收到引用；命令、历史等有专门路径。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-53">源码 2</button><span id="source-53"><a title="ai-agent-engine/src/core/agent-loop/react.ts#L879" href="../../../ai-agent-engine/src/core/agent-loop/react.ts#L879">E·react.ts:879</a> <a title="ai-agent-engine/src/core/agent-loop/tool-output-spill.ts#L8" href="../../../ai-agent-engine/src/core/agent-loop/tool-output-spill.ts#L8">E·tool-output-spill.ts:8</a></span></span></td>
+<td data-k="应比较的指标">区分预览、可继续读取、部分内容与永久交付，不能承诺临时日志永远可取。</td>
+</tr>
+<tr>
+<td data-k="环节">委派</td>
+<td data-k="Codex 的公开实现参照 K">子线程有创建配置和预算。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-54">源码 1</button><span id="source-54"><a title="codex/codex-rs/core/src/agent/control/spawn.rs#L210" href="../../../codex/codex-rs/core/src/agent/control/spawn.rs#L210">K·spawn.rs:210</a></span></span></td>
+<td data-k="Aether 的可查实现">子任务支持发现、详情、结果及单独取消，和设备间 Mesh 委派不是同一执行器。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-55">源码 3</button><span id="source-55"><a title="src/renderer/src/core/engine/client.ts#L258" href="../../src/renderer/src/core/engine/client.ts#L258">R·client.ts:258</a> <a title="src/renderer/src/core/engine/client.ts#L340" href="../../src/renderer/src/core/engine/client.ts#L340">R·client.ts:340</a> <a title="src/renderer/src/core/engine/client.ts#L379" href="../../src/renderer/src/core/engine/client.ts#L379">R·client.ts:379</a></span></span></td>
+<td data-k="应比较的指标">子任务完成、结果被父任务读取、父任务验收、交付用户四步分开记录。</td>
+</tr>
+</tbody></table></div>
+<h3>并发、运行时长和单次输入不是同一个预算</h3>
+<ul>
+<li><strong>谁能同时跑</strong>：通用工具共享池缺省 8 个名额。子代理独立排队，按租户与父会话分组，缺省每组 5 个；等待子任务不应占住内部工具名额。上限可调，不是模型承诺同时完成 5 项或每次都调用 8 个工具。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-56">源码 4</button><span id="source-56"><a title="ai-agent-engine/src/core/utils/concurrency-pool.ts#L42" href="../../../ai-agent-engine/src/core/utils/concurrency-pool.ts#L42">E·concurrency-pool.ts:42</a> <a title="ai-agent-engine/src/core/subagent/concurrency.ts#L6" href="../../../ai-agent-engine/src/core/subagent/concurrency.ts#L6">E·concurrency.ts:6</a> <a title="ai-agent-engine/src/core/subagent/pool.ts#L15" href="../../../ai-agent-engine/src/core/subagent/pool.ts#L15">E·pool.ts:15</a> <a title="ai-agent-engine/src/core/subagent/runner.ts#L540" href="../../../ai-agent-engine/src/core/subagent/runner.ts#L540">E·runner.ts:540</a></span></span></li>
+<li><strong>一次工作能跑多久</strong>：ReAct 层未配置时步数和时长缺省为 <code>Infinity</code>。仍有取消、重复调用防护、特定任务超时、请求预算和供应商限制。对于无人值守巡检，应显式约定时间、成本与中断后如何报告，不要以为模型窗口能代替运行上限。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-57">源码 2</button><span id="source-57"><a title="ai-agent-engine/src/core/agent-loop/loop-guard.ts#L15" href="../../../ai-agent-engine/src/core/agent-loop/loop-guard.ts#L15">E·loop-guard.ts:15</a> <a title="ai-agent-engine/src/core/agent-loop/react.ts#L1089" href="../../../ai-agent-engine/src/core/agent-loop/react.ts#L1089">E·react.ts:1089</a></span></span></li>
+<li><strong>一次请求能装下什么</strong>：策略窗口缺省 268,000 tokens；更小模型、局部预算和显式模型窗口都有影响。按默认比率，超过约 75% 时可精简发给模型的历史写入参数并折叠过去的读取记录，80% 可成为后台预压缩候选，92% 是常规前台压缩阈值。实际还看输出预留、工具、压缩策略和候选是否仍有效，不能承诺到某个比例就替换历史。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-58">源码 6</button><span id="source-58"><a title="ai-agent-engine/src/core/context-budget.ts#L2" href="../../../ai-agent-engine/src/core/context-budget.ts#L2">E·context-budget.ts:2</a> <a title="ai-agent-engine/src/core/context-budget.ts#L33" href="../../../ai-agent-engine/src/core/context-budget.ts#L33">E·context-budget.ts:33</a> <a title="ai-agent-engine/src/core/agent-loop/react.ts#L1679" href="../../../ai-agent-engine/src/core/agent-loop/react.ts#L1679">E·react.ts:1679</a> <a title="ai-agent-engine/src/core/agent-loop/react.ts#L1727" href="../../../ai-agent-engine/src/core/agent-loop/react.ts#L1727">E·react.ts:1727</a> <a title="ai-agent-engine/src/core/agent-loop/compaction-metrics.ts#L5" href="../../../ai-agent-engine/src/core/agent-loop/compaction-metrics.ts#L5">E·compaction-metrics.ts:5</a> <a title="ai-agent-engine/src/core/agent-loop/react.ts#L3030" href="../../../ai-agent-engine/src/core/agent-loop/react.ts#L3030">E·react.ts:3030</a></span></span></li>
+</ul>
+<p><strong>子代理的实际权限和验收</strong>：内置调研角色只读，执行与通用角色不同；模型自行委派和用户指定配置 Agent 也有不同授权路径。对具备执行归属的根运行，<code>ChildResultReview.beforeFinal</code> 在最终答复前检查绑定、等待依赖、收取未观察结果。这个机制值得保留，但角色只读是工具权限，不是系统沙箱；收取结果也不是证明补丁正确。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-59">源码 4</button><span id="source-59"><a title="ai-agent-engine/src/core/subagent/builtin-roles.ts#L14" href="../../../ai-agent-engine/src/core/subagent/builtin-roles.ts#L14">E·builtin-roles.ts:14</a> <a title="ai-agent-engine/src/tools/subagent/subagent-tool.ts#L311" href="../../../ai-agent-engine/src/tools/subagent/subagent-tool.ts#L311">E·subagent-tool.ts:311</a> <a title="ai-agent-engine/src/tools/subagent/subagent-tool.ts#L408" href="../../../ai-agent-engine/src/tools/subagent/subagent-tool.ts#L408">E·subagent-tool.ts:408</a> <a title="ai-agent-engine/src/core/agent-loop/child-result-review.ts#L196" href="../../../ai-agent-engine/src/core/agent-loop/child-result-review.ts#L196">E·child-result-review.ts:196</a></span></span></p>
+<p><strong>Aether 的强项与代价是一体的。</strong> 自选网关、引擎独立部署、Office 和自定义工具适合异构场景；相应地，要覆盖供应商、能力、权限、持久化、版本组合。建议在引擎现有能力协商上记录有效模型、工具集版本、执行环境及证明结果的标识，优先覆盖常用组合，不要承诺任意组合完全等价。</p>
+<p><strong>一个不能忽视的边界</strong>：当前落盘代码有单文件 16 MiB、单会话 64 MiB/64 个文件及 24 小时清理条件，并保留 <code>partial</code> 字段；清理是按实现触发，不是精确到点删除。命令输出另有自己的输出存储和游标。要交给用户的文件必须走正式成果路径，不能把临时落盘路径当最终链接。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-60">源码 3</button><span id="source-60"><a title="ai-agent-engine/src/core/agent-loop/tool-output-spill.ts#L110" href="../../../ai-agent-engine/src/core/agent-loop/tool-output-spill.ts#L110">E·tool-output-spill.ts:110</a> <a title="ai-agent-engine/src/core/agent-loop/tool-output-spill.ts#L148" href="../../../ai-agent-engine/src/core/agent-loop/tool-output-spill.ts#L148">E·tool-output-spill.ts:148</a> <a title="ai-agent-engine/src/core/command-jobs/manager.ts#L519" href="../../../ai-agent-engine/src/core/command-jobs/manager.ts#L519">E·manager.ts:519</a></span></span></p>
+</section>
+<section id="security" aria-labelledby="heading-security">
+<h2 id="heading-security"><a href="#security" aria-label="第 08 节">08</a><span>Windows 权限：分开看授权、隔离与证据</span></h2>
+<p><strong>两边都不是靠一个 sandbox 开关解决所有安全问题。</strong> Codex 包内有 <code>command-runner</code>、sandbox setup/service、审批请求与自动审查事件；开源 Core 另可见审批、沙箱选择、拒绝后重试的协调代码。它们不能证明目标安装包中某个账号的默认策略、内核机制或最终网络可达性。附件 §7、§12；<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-61">源码 2</button><span id="source-61"><a title="codex/codex-rs/core/src/tools/orchestrator.rs#L1" href="../../../codex/codex-rs/core/src/tools/orchestrator.rs#L1">K·orchestrator.rs:1</a> <a title="codex/codex-rs/app-server-protocol/src/protocol/common.rs#L2209" href="../../../codex/codex-rs/app-server-protocol/src/protocol/common.rs#L2209">K·common.rs:2209</a></span></span>。</p>
+<div class="tablebox"><table class="cols3">
+<thead>
+<tr>
+<th>层次</th>
+<th>Aether 有什么</th>
+<th>真实边界</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="层次">主工作台</td>
+<td data-k="Aether 有什么"><code>sandbox:true</code>、<code>contextIsolation:true</code>、禁用 Node、主 frame 与 URL 校验。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-62">源码 2</button><span id="source-62"><a title="src/main/index.ts#L166" href="../../src/main/index.ts#L166">A·index.ts:166</a> <a title="src/main/ipc-security.ts#L57" href="../../src/main/ipc-security.ts#L57">A·ipc-security.ts:57</a></span></span></td>
+<td data-k="真实边界">可信主界面的能力仍很宽，应按操作验参、校验工作区与实例，而不是依赖 CSP 一层。</td>
+</tr>
+<tr>
+<td data-k="层次">连接来源</td>
+<td data-k="Aether 有什么">Codex 主页面以 <code>default-src &#39;none&#39;</code> 配有多类站点例外。Aether 主页面以 <code>&#39;self&#39;</code> 起步，<code>connect-src</code> 包括本机动态端口。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-63">源码 1</button><span id="source-63"><a title="src/renderer/index.html#L12" href="../../src/renderer/index.html#L12">A·index.html:12</a></span></span></td>
+<td data-k="真实边界">对比具体资源类型和调用路径，不能凭第一条指令排安全高低。远端终端已有 main 代理，是否还需要所有本机端口应先盘点，不宜直接收紧。</td>
+</tr>
+<tr>
+<td data-k="层次">身份凭据</td>
+<td data-k="Aether 有什么">账号凭据在支持条件下用系统安全存储，否则可仅在内存；远端实例令牌按目标区分，携带凭据的非受信 HTTP 有单独检查。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-64">源码 3</button><span id="source-64"><a title="src/main/account/credential-store.ts#L80" href="../../src/main/account/credential-store.ts#L80">A·credential-store.ts:80</a> <a title="src/main/account/transport-trust.ts#L32" href="../../src/main/account/transport-trust.ts#L32">A·transport-trust.ts:32</a> <a title="src/main/engine/remote-token.ts#L28" href="../../src/main/engine/remote-token.ts#L28">A·remote-token.ts:28</a></span></span></td>
+<td data-k="真实边界">不能把实例凭据、账号身份、模型密钥和设备配对身份合并。仅查代码，未读取真实凭据。</td>
+</tr>
+<tr>
+<td data-k="层次">AI 策略</td>
+<td data-k="Aether 有什么">常规未指定时 <code>standard</code>，另有 <code>safe</code>、<code>full-access</code> 与受管身份限制；Guardian 默认关闭。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-65">源码 2</button><span id="source-65"><a title="ai-agent-engine/src/security/policy-engine.ts#L57" href="../../../ai-agent-engine/src/security/policy-engine.ts#L57">E·policy-engine.ts:57</a> <a title="ai-agent-engine/src/security/guardian-config.ts#L33" href="../../../ai-agent-engine/src/security/guardian-config.ts#L33">E·guardian-config.ts:33</a></span></span></td>
+<td data-k="真实边界">Guardian 可以审核符合条件的动作，不保证动作在 OS 隔离中执行。用户同意也不是隔离证明。</td>
+</tr>
+<tr>
+<td data-k="层次">命令作业</td>
+<td data-k="Aether 有什么">策略可为一部分自动放行的命令配置只读隔离；该分支 <code>safe</code> 不允许无提示回退，<code>standard</code> 允许回退。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-66">源码 2</button><span id="source-66"><a title="ai-agent-engine/src/security/policy-engine.ts#L144" href="../../../ai-agent-engine/src/security/policy-engine.ts#L144">E·policy-engine.ts:144</a> <a title="ai-agent-engine/src/tools/cmd/execute-command.ts#L148" href="../../../ai-agent-engine/src/tools/cmd/execute-command.ts#L148">E·execute-command.ts:148</a></span></span></td>
+<td data-k="真实边界">不能推广成“所有命令都会进沙箱”。需要隔离但不可用时可转人工确认；允许回退的作业会记录实际状态和原因。</td>
+</tr>
+<tr>
+<td data-k="层次">OS 执行</td>
+<td data-k="Aether 有什么">Windows 路径有低完整性级别、AppContainer 和 PTY；另有 Linux、macOS 适配。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-67">源码 2</button><span id="source-67"><a title="ai-agent-engine/src/core/command-jobs/windows-sandbox-runner.ts#L257" href="../../../ai-agent-engine/src/core/command-jobs/windows-sandbox-runner.ts#L257">E·windows-sandbox-runner.ts:257</a> <a title="ai-agent-engine/src/core/sandbox/registry.ts#L1" href="../../../ai-agent-engine/src/core/sandbox/registry.ts#L1">E·registry.ts:1</a></span></span></td>
+<td data-k="真实边界">实机测试仅覆盖下列 Windows 样本。原生机制存在不代表调用方都要求启用它。</td>
+</tr>
+<tr>
+<td data-k="层次">文件与扩展</td>
+<td data-k="Aether 有什么">文件工具、人工使用的 IDE、命令、MCP/扩展进程、浏览器和桌面操作有不同宿主。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-68">源码 2</button><span id="source-68"><a title="ai-agent-engine/src/security/tool-policy.ts#L117" href="../../../ai-agent-engine/src/security/tool-policy.ts#L117">E·tool-policy.ts:117</a> <a title="ai-agent-engine/src/core/sandbox/extension-policy.ts#L326" href="../../../ai-agent-engine/src/core/sandbox/extension-policy.ts#L326">E·extension-policy.ts:326</a></span></span></td>
+<td data-k="真实边界">一项命令受到限制，不能推出其他工具、子进程和外部服务受到同样约束。</td>
+</tr>
+</tbody></table></div>
+<p><strong>目录绑定并不自动构成隔离。</strong> 引擎提供普通路径解析和强制工作区约束两类入口；安全模式、受管子工作区和一般模式的处理不同。判断某项操作的权限要看实际选用的入口及规范化后的路径，不能只看会话标题上的项目名。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-69">源码 2</button><span id="source-69"><a title="ai-agent-engine/src/workspace/manager.ts#L333" href="../../../ai-agent-engine/src/workspace/manager.ts#L333">E·manager.ts:333</a> <a title="ai-agent-engine/src/workspace/manager.ts#L373" href="../../../ai-agent-engine/src/workspace/manager.ts#L373">E·manager.ts:373</a></span></span></p>
+<h3 id="badge">8.1　第三项发现：策略代理被标成“断网”</h3>
+<p><strong>显示函数实测，非真实出站实测。</strong> 共享状态已区分 <code>networkMode</code> 与 <code>networkIsolated</code>。引擎和 Windows 适配器中，<code>proxy-only</code> 可以同时具有 <code>networkIsolated=true</code>，意思是直接联网受隔离，但仍可存在受策略控制的代理路径。命令卡目前只用布尔值拼网络文案。用 TypeScript 语法树提取现有 <code>sandboxBadgeInfo</code> 和机制名称表，原样传入四组状态：</p>
+<div class="tablebox"><table class="cols3">
+<thead>
+<tr>
+<th>合成输入</th>
+<th>现有函数返回</th>
+<th>建议表达</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="合成输入"><code>none</code>，隔离已实施</td>
+<td data-k="现有函数返回">只读沙箱 · 断网</td>
+<td data-k="建议表达">只读 · 禁止联网</td>
+</tr>
+<tr>
+<td data-k="合成输入"><code>proxy-only</code>，隔离已实施</td>
+<td data-k="现有函数返回"><strong>只读沙箱 · 断网</strong></td>
+<td data-k="建议表达">只读 · 仅策略代理；允许范围另查策略</td>
+</tr>
+<tr>
+<td data-k="合成输入"><code>full</code>，网络未隔离</td>
+<td data-k="现有函数返回">只读沙箱，提示中注明网络未隔离</td>
+<td data-k="建议表达">只读 · 网络未隔离</td>
+</tr>
+<tr>
+<td data-k="合成输入">请求隔离但 <code>enforced=false</code>，带回退原因</td>
+<td data-k="现有函数返回">无此徽标</td>
+<td data-k="建议表达">请求的隔离未生效，展示原因；与从未请求分开</td>
+</tr>
+</tbody></table></div>
+<p>这证明<strong>状态到文案的信息丢失</strong>，不证明某台机器成功连出了网络，也不是对沙箱实现失效的判断。应给历史缺字段保留“未知”状态，不反推为断网或完全放开。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-70">源码 6</button><span id="source-70"><a title="src/shared/command-job.ts#L13" href="../../src/shared/command-job.ts#L13">A·command-job.ts:13</a> <a title="ai-agent-engine/src/core/command-jobs/manager.ts#L745" href="../../../ai-agent-engine/src/core/command-jobs/manager.ts#L745">E·manager.ts:745</a> <a title="ai-agent-engine/src/core/sandbox/windows-adapter.ts#L278" href="../../../ai-agent-engine/src/core/sandbox/windows-adapter.ts#L278">E·windows-adapter.ts:278</a> <a title="ai-agent-engine/src/core/sandbox/policy-proxy.ts#L310" href="../../../ai-agent-engine/src/core/sandbox/policy-proxy.ts#L310">E·policy-proxy.ts:310</a> <a title="src/renderer/src/features/conversation/shared/CommandJobCard.tsx#L70" href="../../src/renderer/src/features/conversation/shared/CommandJobCard.tsx#L70">R·CommandJobCard.tsx:70</a> <a title="src/renderer/src/features/conversation/shared/CommandJobCard.tsx#L367" href="../../src/renderer/src/features/conversation/shared/CommandJobCard.tsx#L367">R·CommandJobCard.tsx:367</a></span></span></p>
+<h3>8.2　实际执行过哪些 Windows 检查</h3>
+<p>7 个原生 runner 用例通过：自检、缺失/不匹配处理、只读环境运行命令、与对照进程比较写入拒绝、隔离临时目录、取消后清理进程树、AppContainer ConPTY 与普通 PTY。另有 4 个代理策略测试通过。<strong>未选</strong>包含外部网络连接尝试的组合用例，因此不把选择性工作区写入、Git 保护与内核断网组合列为本轮已验证。没有运行 Codex 的原生程序，不能排出谁的 OS 隔离更强。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-71">源码 3</button><span id="source-71"><a title="ai-agent-engine/src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts#L48" href="../../../ai-agent-engine/src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts#L48">E·windows-sandbox-runner.test.ts:48</a> <a title="ai-agent-engine/src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts#L254" href="../../../ai-agent-engine/src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts#L254">E·windows-sandbox-runner.test.ts:254</a> <a title="ai-agent-engine/src/core/sandbox/__tests__/policy-proxy.test.ts#L287" href="../../../ai-agent-engine/src/core/sandbox/__tests__/policy-proxy.test.ts#L287">E·policy-proxy.test.ts:287</a></span></span></p>
+</section>
+<section id="ecosystem" aria-labelledby="heading-ecosystem">
+<h2 id="heading-ecosystem"><a href="#ecosystem" aria-label="第 09 节">09</a><span>插件、浏览器、桌面操作与工作成果</span></h2>
+<h3>同样叫“插件”，隔离对象可能完全不同</h3>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>场景</th>
+<th>Codex 形态</th>
+<th>Aether 形态</th>
+<th>选择建议</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="场景">技能、工具与插件</td>
+<td data-k="Codex 形态">安装、市场、技能发现和 MCP 工具调用分别存在。附件列出 browser、chrome、codex-app-tools、computer-use、deep-research、latex、plan、unified-computer-use、visualize 九项资源。D16</td>
+<td data-k="Aether 形态">有插件开发、宿主贡献、工具注册、MCP 服务器筛选与能力调用。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-72">源码 3</button><span id="source-72"><a title="ai-agent-engine/src/tools/registry-factory.ts#L439" href="../../../ai-agent-engine/src/tools/registry-factory.ts#L439">E·registry-factory.ts:439</a> <a title="ai-agent-engine/src/tools/mcp/loader.ts#L65" href="../../../ai-agent-engine/src/tools/mcp/loader.ts#L65">E·loader.ts:65</a> <a title="src/renderer/src/features/extensions/ExtensionPage.tsx#L103" href="../../src/renderer/src/features/extensions/ExtensionPage.tsx#L103">R·ExtensionPage.tsx:103</a></span></span></td>
+<td data-k="选择建议">资源随包、已安装、获授权、当前模型能用要分别计数。不要按九个名字建九个空入口。</td>
+</tr>
+<tr>
+<td data-k="场景">第三方交互界面</td>
+<td data-k="Codex 形态">有受控来源、专用 preload、隔离 frame、初始化校验、MessagePort 与共享纹理路径。</td>
+<td data-k="Aether 形态">独立 <code>aether-plugin-ui:</code> 文档，CSP 限制网络与嵌套 frame，沙箱 iframe 校验 <code>source</code> 与随机通道；流式确认和宿主权限另管。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-73">源码 4</button><span id="source-73"><a title="src/shared/plugin-ui.ts#L4" href="../../src/shared/plugin-ui.ts#L4">A·plugin-ui.ts:4</a> <a title="src/renderer/src/features/extensions/ExtensionPage.tsx#L85" href="../../src/renderer/src/features/extensions/ExtensionPage.tsx#L85">R·ExtensionPage.tsx:85</a> <a title="src/renderer/src/features/extensions/ExtensionPage.tsx#L221" href="../../src/renderer/src/features/extensions/ExtensionPage.tsx#L221">R·ExtensionPage.tsx:221</a> <a title="src/main/plugin-host.ts#L22" href="../../src/main/plugin-host.ts#L22">A·plugin-host.ts:22</a></span></span></td>
+<td data-k="选择建议">Aether 现有路径适合受控插件页面，不等价于通用远端 MCP App 容器。只有实际需要跨来源、高帧率嵌入时再评估共享纹理。</td>
+</tr>
+<tr>
+<td data-k="场景">浏览器 Agent</td>
+<td data-k="Codex 形态">包内有内置浏览器、Chrome 和统一控制资源，不能据此推断每个账户都复用现有登录态。D15、D22</td>
+<td data-k="Aether 形态">内置隔离的页面宿主、外部 Chrome/Edge 持久 profile 路径，浏览器桥向引擎注册客户端并核对会话。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-74">源码 3</button><span id="source-74"><a title="src/main/browser/service.ts#L269" href="../../src/main/browser/service.ts#L269">A·service.ts:269</a> <a title="src/main/browser/external-chrome.ts#L131" href="../../src/main/browser/external-chrome.ts#L131">A·external-chrome.ts:131</a> <a title="src/main/browser-bridge.ts#L123" href="../../src/main/browser-bridge.ts#L123">A·browser-bridge.ts:123</a></span></span></td>
+<td data-k="选择建议">要让用户知道控制的是哪一个标签、哪个 profile、哪个机器；独立 profile 不等于默认接管日常浏览器。</td>
+</tr>
+<tr>
+<td data-k="场景">桌面 CUA</td>
+<td data-k="Codex 形态"><code>computer-use</code> 与统一控制组件说明存在工作流和宿主路径，启用情况未知。</td>
+<td data-k="Aether 形态">Windows 原生 helper 和工具真实存在，要求平台、开关与租户条件；安全模式拒绝桌面访问，标准模式区分读取与动作。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-75">源码 4</button><span id="source-75"><a title="ai-agent-engine/src/tools/registry-factory.ts#L204" href="../../../ai-agent-engine/src/tools/registry-factory.ts#L204">E·registry-factory.ts:204</a> <a title="ai-agent-engine/src/tools/desktop/guardrails.ts#L248" href="../../../ai-agent-engine/src/tools/desktop/guardrails.ts#L248">E·guardrails.ts:248</a> <a title="ai-agent-engine/src/tools/desktop/guardrails.ts#L389" href="../../../ai-agent-engine/src/tools/desktop/guardrails.ts#L389">E·guardrails.ts:389</a> <a title="ai-agent-engine/src/tools/desktop/guardrails.ts#L464" href="../../../ai-agent-engine/src/tools/desktop/guardrails.ts#L464">E·guardrails.ts:464</a></span></span></td>
+<td data-k="选择建议">不把“能控制网页”等同于“能操作整台电脑”。本轮未操作用户桌面或真实账号。</td>
+</tr>
+<tr>
+<td data-k="场景">文档与多媒体</td>
+<td data-k="Codex 形态">有文件编辑、图像结果、音频输入与实时会话的独立能力路径，附件还列出研究、可视化与排版类资源。D13、D21</td>
+<td data-k="Aether 形态">原生 Office 创建与检查、PDF/表格等预览、会话画布、各类媒体模型配置与成果列表。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-76">源码 4</button><span id="source-76"><a title="ai-agent-engine/src/tools/registry-factory.ts#L337" href="../../../ai-agent-engine/src/tools/registry-factory.ts#L337">E·registry-factory.ts:337</a> <a title="src/renderer/src/features/documents/DocumentPreview.tsx#L140" href="../../src/renderer/src/features/documents/DocumentPreview.tsx#L140">R·DocumentPreview.tsx:140</a> <a title="src/main/canvas-board-store.ts#L55" href="../../src/main/canvas-board-store.ts#L55">A·canvas-board-store.ts:55</a> <a title="src/renderer/src/features/artifacts/SessionArtifacts.tsx#L61" href="../../src/renderer/src/features/artifacts/SessionArtifacts.tsx#L61">R·SessionArtifacts.tsx:61</a></span></span></td>
+<td data-k="选择建议">保留从制作到验收的一体流程；不将预览支持、模型可用、文件格式保真和实时对话互相替代。</td>
+</tr>
+</tbody></table></div>
+<p><strong>按需加载到底省了什么？</strong> Codex 的桌面工具插件可以通过 MCP stdio 再经绑定管道回到宿主（附件 §8.2）。Aether 的 MCP 工具描述缺省为 <code>on-demand</code>，但加载器仍可先取得连接并列出工具。少发给模型的 schema 不等于少起一个服务器。插件实际调用还会检查版本、清单声明和授权，流式调用会复核权限。评估时分记服务器启动、工具发现、发送给模型的描述量和首次调用耗时，再决定是否延迟建连。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-77">源码 5</button><span id="source-77"><a title="ai-agent-engine/src/tools/mcp/loader.ts#L12" href="../../../ai-agent-engine/src/tools/mcp/loader.ts#L12">E·loader.ts:12</a> <a title="ai-agent-engine/src/tools/mcp/loader.ts#L104" href="../../../ai-agent-engine/src/tools/mcp/loader.ts#L104">E·loader.ts:104</a> <a title="ai-agent-engine/src/tools/mcp/loader.ts#L164" href="../../../ai-agent-engine/src/tools/mcp/loader.ts#L164">E·loader.ts:164</a> <a title="ai-agent-engine/src/plugins/capability-runtime.ts#L114" href="../../../ai-agent-engine/src/plugins/capability-runtime.ts#L114">E·capability-runtime.ts:114</a> <a title="ai-agent-engine/src/plugins/capability-runtime.ts#L135" href="../../../ai-agent-engine/src/plugins/capability-runtime.ts#L135">E·capability-runtime.ts:135</a></span></span></p>
+<h3>最值得扩大的 Aether 资产：可核对的成果</h3>
+<p>Aether 的 <code>deliver_files</code> 会先暂存清单。桌面回执检查 <code>status=staged</code> 及已接受的文件，使用“已登记”，还可跳转成果；收尾阶段限制继续改动，最终读取路径再核对具体运行、尝试和清单。这个区分正好可以用来改进设备协同：<strong>回执说清完成的是哪一步，证据指向具体对象。</strong> <span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-78">源码 4</button><span id="source-78"><a title="ai-agent-engine/src/tools/results/index.ts#L28" href="../../../ai-agent-engine/src/tools/results/index.ts#L28">E·index.ts:28</a> <a title="src/renderer/src/features/conversation/shared/DeliveryReceipt.tsx#L7" href="../../src/renderer/src/features/conversation/shared/DeliveryReceipt.tsx#L7">R·DeliveryReceipt.tsx:7</a> <a title="ai-agent-engine/src/core/agent-loop/delivery-closeout.ts#L25" href="../../../ai-agent-engine/src/core/agent-loop/delivery-closeout.ts#L25">E·delivery-closeout.ts:25</a> <a title="ai-agent-engine/src/storage/results/index.ts#L1001" href="../../../ai-agent-engine/src/storage/results/index.ts#L1001">E·index.ts:1001</a></span></span></p>
+<p>例如“修缺陷并交付说明书”，建议结果区分三项：补丁指向基线和实际变更；验证指向测试命令、环境、退出码和未覆盖项；文档指向已登记且可重新打开的版本。允许“代码已修改，测试未通过，说明书已登记”同时成立。16 项收尾测试通过的是状态控制，不是对所有办公文件质量的背书。</p>
+</section>
+<section id="remote" aria-labelledby="heading-remote">
+<h2 id="heading-remote"><a href="#remote" aria-label="第 10 节">10</a><span>跨设备、自动化与交付后恢复</span></h2>
+<h3>四种“远程”要分别验收</h3>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>模式</th>
+<th>什么发生了转移</th>
+<th>权威状态在哪里</th>
+<th>最容易误判的地方</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="模式">连接远端 Engine</td>
+<td data-k="什么发生了转移">计算与引擎管理的数据在指定服务器上；桌面仍有本机能力。</td>
+<td data-k="权威状态在哪里">目标引擎、账号、工作区绑定及运行记录。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-79">源码 2</button><span id="source-79"><a title="src/main/engine/host.ts#L446" href="../../src/main/engine/host.ts#L446">A·host.ts:446</a> <a title="src/main/engine/protocol.ts#L154" href="../../src/main/engine/protocol.ts#L154">A·protocol.ts:154</a></span></span></td>
+<td data-k="最容易误判的地方">远端只支持明确路由，不能无条件把本机绝对路径传过去。</td>
+</tr>
+<tr>
+<td data-k="模式">导出/导入会话</td>
+<td data-k="什么发生了转移">导出清单允许的历史、元数据、部分资源及按选项选择的工作区。</td>
+<td data-k="权威状态在哪里">包清单、导入事务、重新映射的目标会话。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-80">源码 3</button><span id="source-80"><a title="src/main/engine/session-portability.ts#L229" href="../../src/main/engine/session-portability.ts#L229">A·session-portability.ts:229</a> <a title="ai-agent-engine/src/portability/exporter.ts#L671" href="../../../ai-agent-engine/src/portability/exporter.ts#L671">E·exporter.ts:671</a> <a title="ai-agent-engine/src/portability/importer.ts#L1149" href="../../../ai-agent-engine/src/portability/importer.ts#L1149">E·importer.ts:1149</a></span></span></td>
+<td data-k="最容易误判的地方">导入时运行中或等待状态可被标记为中断，不是热迁移一个进程。</td>
+</tr>
+<tr>
+<td data-k="模式">Mesh 同步 / 接力</td>
+<td data-k="什么发生了转移">配对设备之间比较目录、同步会话，接力先取租约，之后可选发起执行。</td>
+<td data-k="权威状态在哪里">目标端导入结果、租约与运行记录是不同凭据。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-81">源码 2</button><span id="source-81"><a title="ai-agent-engine/src/mesh/mesh-service.ts#L513" href="../../../ai-agent-engine/src/mesh/mesh-service.ts#L513">E·mesh-service.ts:513</a> <a title="ai-agent-engine/src/mesh/lease.ts#L13" href="../../../ai-agent-engine/src/mesh/lease.ts#L13">E·lease.ts:13</a></span></span></td>
+<td data-k="最容易误判的地方">租约与序号在内存中，不能据此承诺跨服务重启的全局单写。</td>
+</tr>
+<tr>
+<td data-k="模式">Mesh 远程委派</td>
+<td data-k="什么发生了转移">可选择节点、排队、启动远端运行并镜像事件。</td>
+<td data-k="权威状态在哪里">目标端的具体执行器及其业务证据。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-82">源码 2</button><span id="source-82"><a title="ai-agent-engine/src/mesh/mesh-service.ts#L566" href="../../../ai-agent-engine/src/mesh/mesh-service.ts#L566">E·mesh-service.ts:566</a> <a title="ai-agent-engine/src/mesh/mesh-service.ts#L658" href="../../../ai-agent-engine/src/mesh/mesh-service.ts#L658">E·mesh-service.ts:658</a></span></span></td>
+<td data-k="最容易误判的地方">当前默认执行器只证明受理。普通委派有允许无状态继续的路径，不能把共享工作区视为必然成功。</td>
+</tr>
+</tbody></table></div>
+<p>Codex 有本地、WSL、SSH、远程控制等适配与按 host 的线程目录。Aether 的远端 Engine 是独立服务模型，离线会话包又是另一种资产；<strong>SSH 通道、私有部署、数据迁移、任务接力不是同一功能的四个名字。</strong> 不因包内未找到相同格式就断言 Codex 不支持任何数据移动。D06、D18。</p>
+<p><strong>Aether 的会话包值得继续投资。</strong> 桌面按窗口记住所选导入文件，检查目标引擎，内嵌走本地路径、远端走二进制传输。引擎允许预检、覆盖或副本、目录重连或物化、按事务撤回；SQLite 提交与文件落盘有不同阶段，异常时尝试补偿。四项往返测试覆盖清单过滤、同会话覆盖回滚、跨目录重连/副本、加密包拒绝异常输入。不能据此承诺跨磁盘故障的绝对原子性，或导入后覆盖了用户新改动仍可无损恢复。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-83">源码 5</button><span id="source-83"><a title="src/main/engine/session-portability.ts#L36" href="../../src/main/engine/session-portability.ts#L36">A·session-portability.ts:36</a> <a title="src/main/engine/session-portability.ts#L424" href="../../src/main/engine/session-portability.ts#L424">A·session-portability.ts:424</a> <a title="ai-agent-engine/src/portability/importer.ts#L1430" href="../../../ai-agent-engine/src/portability/importer.ts#L1430">E·importer.ts:1430</a> <a title="ai-agent-engine/src/portability/importer.ts#L1589" href="../../../ai-agent-engine/src/portability/importer.ts#L1589">E·importer.ts:1589</a> <a title="ai-agent-engine/src/portability/__tests__/portability-roundtrip.test.ts#L297" href="../../../ai-agent-engine/src/portability/__tests__/portability-roundtrip.test.ts#L297">E·portability-roundtrip.test.ts:297</a></span></span></p>
+<h3>“心跳”是任务归属还是通知规则？</h3>
+<ul>
+<li><strong>Codex</strong>：样本有恢复目标线程的心跳、创建新线程的本地 cron 和工作树执行选项。重启时有把进行中记录转待审或归档的逻辑，不等于崩溃后一定重跑一次。D12。</li>
+<li><strong>Aether</strong>：任务目标有复用会话、独立会话和按原项目目录绑定三类；<code>on_alert</code> 是仅异常或有更新时通知的策略，不自动保证使用同一会话，更不自动分配新工作树。完整引擎有调度器，<code>cli-lite</code> 默认关闭；当前内部调度路径对回环地址、租户及认证有明确限制，不应宣传为任意远端账号都能无人值守。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-84">源码 5</button><span id="source-84"><a title="src/renderer/src/features/automations/automation-draft.ts#L132" href="../../src/renderer/src/features/automations/automation-draft.ts#L132">R·automation-draft.ts:132</a> <a title="src/renderer/src/features/automations/AutomationEditor.tsx#L167" href="../../src/renderer/src/features/automations/AutomationEditor.tsx#L167">R·AutomationEditor.tsx:167</a> <a title="ai-agent-engine/src/api/http/server.ts#L195" href="../../../ai-agent-engine/src/api/http/server.ts#L195">E·server.ts:195</a> <a title="ai-agent-engine/src/scheduler/cron-dispatch.ts#L36" href="../../../ai-agent-engine/src/scheduler/cron-dispatch.ts#L36">E·cron-dispatch.ts:36</a> <a title="ai-agent-engine/src/scheduler/cron-dispatch.ts#L125" href="../../../ai-agent-engine/src/scheduler/cron-dispatch.ts#L125">E·cron-dispatch.ts:125</a></span></span></li>
+<li><strong>建议</strong>：创建时复用当前引擎能力判断，只显示可运行的选项。保存前明确“由谁调度、在哪个目录、断电是否错过、失败通知给谁”。优先实际跑通第 02 节的两种配置，再考虑后台任务数量和更多触发器。</li>
+</ul>
+</section>
+<section id="performance" aria-labelledby="heading-performance">
+<h2 id="heading-performance"><a href="#performance" aria-label="第 11 节">11</a><span>启动、响应、诊断和升级</span></h2>
+<p><strong>最有价值的 Codex 指标不是首 token。</strong> 样本里本地首轮可用时间取“自己的消息已可见”和“输入器已就绪”两个信号中较晚者。另外能区分收到通知和片段实际可见。它回答的是“点发送后多久能继续工作”，不同于模型开始答复或全部结束。D20；本次复查见第 14 节。</p>
+<p>Aether 有原生启动与崩溃记录、引擎心跳、资源监控和流路由统计。下一步用同一请求的匿名关联标识串起 <code>提交 → 本地回显 → 引擎接纳 → 首段可见 → 可再次输入 → 结果可打开</code>，另记“按停止 → 根运行已停 → 命令树退出”。记录时间、数量、错误类别和引擎版本即可，避免把提示正文、路径、凭据和工具输出放进性能日志。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-85">源码 3</button><span id="source-85"><a title="src/main/native-diagnostics.ts#L94" href="../../src/main/native-diagnostics.ts#L94">A·native-diagnostics.ts:94</a> <a title="src/main/utility/supervisor.ts#L626" href="../../src/main/utility/supervisor.ts#L626">A·supervisor.ts:626</a> <a title="src/renderer/src/features/monitoring/EngineResourceHealth.tsx#L232" href="../../src/renderer/src/features/monitoring/EngineResourceHealth.tsx#L232">R·EngineResourceHealth.tsx:232</a></span></span></p>
+<p><strong>历史数据，不能当作双端跑分。</strong> <a href="../codex-benchmark-2026-12-23/long-conversation.md#post-finish">12 月 24 日长会话报告</a>在 Windows 真实 Electron、隔离 SQLite 与模拟完成事件下，比较了 Aether 两个构建。1 万轮、侧栏 1,000 个任务、运行中打开过再切回，点击到输入生效的中位数从 2,101 ms 到 148 ms；每组各 3 次。它支持“减少结束时的历史重读和额外进程有价值”，不代表当前构建稳定 P95，不是单键延迟，也不说明比 Codex 快。</p>
+<p><strong>网络与诊断要逐条看数据去向。</strong> 样本的账号字段、Sentry 和 OpenTelemetry 依赖证明存在相关代码，不能证明传输了哪些内容或启用了多少采样。Aether 主进程对引擎请求附加凭据时检查目标，原生崩溃报告明确 <code>uploadToServer: false</code>。后一句只适用于这条崩溃链路；远端引擎、模型网关、更新检查和插件请求仍应分别审查。建议为诊断导出提供内容预览，并明确哪些数据只留本机。附件 §9；<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-86">源码 2</button><span id="source-86"><a title="src/main/engine/host.ts#L257" href="../../src/main/engine/host.ts#L257">A·host.ts:257</a> <a title="src/main/native-diagnostics.ts#L127" href="../../src/main/native-diagnostics.ts#L127">A·native-diagnostics.ts:127</a></span></span></p>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>下次同机实验</th>
+<th>控制变量</th>
+<th>记录什么</th>
+<th>用来决定什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="下次同机实验">冷启动、热启动、预热后首发</td>
+<td data-k="控制变量">同一机器、相近工程、空白与大历史两组，分开首装</td>
+<td data-k="记录什么">首内容、可输入、引擎就绪、自身消息可见、总进程工作集</td>
+<td data-k="用来决定什么">是否延迟非首屏初始化。</td>
+</tr>
+<tr>
+<td data-k="下次同机实验">持续输出时切换任务</td>
+<td data-k="控制变量">同量事件、相同输出尺寸，分别放大单轮和历史轮数</td>
+<td data-k="记录什么">可见延迟 P50/P95、输入、长任务、重复帧和丢失内容</td>
+<td data-k="用来决定什么">优化解析、传输还是渲染。</td>
+</tr>
+<tr>
+<td data-k="下次同机实验">大仓库 Git 刷新叠加流与搜索</td>
+<td data-k="控制变量">空闲对照、只有 Git、只有流、两者叠加</td>
+<td data-k="记录什么">主进程与 utility 事件循环、CPU、内存、停止反馈、队列积压</td>
+<td data-k="用来决定什么">是否值得独立 Git/搜索进程。</td>
+</tr>
+<tr>
+<td data-k="下次同机实验">断线、崩溃、重启</td>
+<td data-k="控制变量">分别中断窗口、utility、网络、Engine；记录哪些尚在运行</td>
+<td data-k="记录什么">重新可操作时间、重复写入数、重复审批数、结果可用性</td>
+<td data-k="用来决定什么">区分 UI 恢复和实际执行恢复。</td>
+</tr>
+<tr>
+<td data-k="下次同机实验">真实交付</td>
+<td data-k="控制变量">相同任务与基线；同模型同权限能做到才并列，否则分组</td>
+<td data-k="记录什么">盲验通过、人工干预、重试、总时间、可得的成本及失败原因</td>
+<td data-k="用来决定什么">比较产品体验；不能把模型差异归给客户端。</td>
+</tr>
+</tbody></table></div>
+<p>计时从同一输入事件开始；预热后交替排序，保留每个原始值与错误。若不能给两边喂同样的流，就把 Aether 的内部压力实验与双端自然任务分开。附件中的 webview 展开字节数不是启动内存或网络传输量，源码行数也不是发行包体积。</p>
+<p><strong>升级也会影响长任务。</strong> Aether 已有升级前冻结新接纳、检查终端和队列、核对本机持有的实例与引擎空闲及数据兼容的路径。建议把审批中、队列状态未知、多个工作树、正在导入和非正常退出纳入升级演练。Codex 包内的 Core 复制与校验不能替代这类业务侧验收。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-87">源码 3</button><span id="source-87"><a title="src/main/updates/readiness.ts#L16" href="../../src/main/updates/readiness.ts#L16">A·readiness.ts:16</a> <a title="src/main/updates/readiness.ts#L94" href="../../src/main/updates/readiness.ts#L94">A·readiness.ts:94</a> <a title="src/main/engine/bundled-archive.ts#L677" href="../../src/main/engine/bundled-archive.ts#L677">A·bundled-archive.ts:677</a></span></span></p>
+</section>
+<section id="roadmap" aria-labelledby="heading-roadmap">
+<h2 id="heading-roadmap"><a href="#roadmap" aria-label="第 12 节">12</a><span>建议的实施顺序与停止条件</span></h2>
+<p>先修可复现的行为，再做面向并行任务的产品设计，最后按测量决定是否改变进程结构。以下是建议，不是本轮已实施的改动。</p>
+<div class="tablebox"><table class="cols3">
+<thead>
+<tr>
+<th>优先级</th>
+<th>改动范围与最小方案</th>
+<th>必须通过的验收</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="优先级"><strong>P0 · 委派完成语义</strong></td>
+<td data-k="改动范围与最小方案">Engine 的 Mesh 服务与调度器、桌面协同抽屉。无执行器返回不可执行或仅受理；真实运行产生关联 ID。</td>
+<td data-k="必须通过的验收">两种委派都覆盖未安装、真实成功、拒绝、失败与取消。必须核验指定答案或新产物；不能只断言 <code>completed</code>。</td>
+</tr>
+<tr>
+<td data-k="优先级"><strong>P0 · 自动化档位</strong></td>
+<td data-k="改动范围与最小方案">自动化编辑器、计划认领和聊天接纳共用服务端认可的有效配置；历史档位保留显式处理。</td>
+<td data-k="必须通过的验收">两种合法档位在两种历史后端都能从保存走到终态，或不支持时保存前明确阻止；篡改请求仍拒绝，重启不重复运行。</td>
+</tr>
+<tr>
+<td data-k="优先级"><strong>P0 · 隔离可见性</strong></td>
+<td data-k="改动范围与最小方案">复用已有作业字段，按生效模式、网络模式和回退原因展示；审批前说明将采用的限制。</td>
+<td data-k="必须通过的验收">禁网、仅代理、网络未隔离、回退、未知五种样本不混淆；原生拒绝、取消和 UI 文案交叉核对。</td>
+</tr>
+<tr>
+<td data-k="优先级"><strong>P1 · 子任务恢复</strong></td>
+<td data-k="改动范围与最小方案">先修失真的夹具和测试收尾，再分清默认与实验路径；逐层开启能力，保持旧客户端回退。</td>
+<td data-k="必须通过的验收">多个子任务、延迟提交、重复回答、断线及重启后，父任务不提前宣称验收，结果版本一致，副作用不重复。</td>
+</tr>
+<tr>
+<td data-k="优先级"><strong>P1 · 任务工作副本</strong></td>
+<td data-k="改动范围与最小方案">复用已有 Git 服务、会话绑定和成果页，增加副本归属、准备状态、差异基线与交回。</td>
+<td data-k="必须通过的验收">两任务和用户并改、准备失败、目录消失、未提交内容、重启后归档都有可恢复行为；不自动移除非托管目录。</td>
+</tr>
+<tr>
+<td data-k="优先级"><strong>P1 · 成果与验收</strong></td>
+<td data-k="改动范围与最小方案">把现有变更、命令、测试、计划与文件登记按一次运行关联；允许部分成功。</td>
+<td data-k="必须通过的验收">删除原文件后验证已发布版本能否重开；尝试失败或已撤回时不展示旧的“成功”；缺证据明确标记。</td>
+</tr>
+<tr>
+<td data-k="优先级"><strong>P2 · 按需拆进程</strong></td>
+<td data-k="改动范围与最小方案">先补提交到可用、通知到可见、取消到退出的指标。仅对确认存在争用的工作尝试隔离。</td>
+<td data-k="必须通过的验收">与原实现同机交替测试；若交互尾延迟、故障恢复没有收益，或常驻成本不合理，则不拆。</td>
+</tr>
+</tbody></table></div>
+<h3>把改动放回同一条用户路径</h3>
+<p>不用让用户先学 <code>sessionId</code>、<code>rootRunId</code> 和 <code>attemptId</code>。<strong>开始时</strong>只问“在哪台设备、用当前目录还是独立副本”；<strong>运行时</strong>显示“等待哪一项授权、谁仍在执行”；<strong>结束时</strong>允许看到这样的结果：</p>
+<blockquote>
+<p><strong>已修改 3 个文件，验证未通过。</strong> 在独立副本上运行了 12 项检查，1 项失败。说明书已登记，尚未交回原目录。</p>
+<p>可选操作：查看失败项 · 对比原目录 · 打开说明书 · 保留副本</p>
+</blockquote>
+<p>以上为设计示例，不是本轮测试数字。内部复用已有 ID，把执行目标、工作区基线、运行与尝试、实际权限、变更、验证和交付关联起来。老记录缺证据就显示“未记录”，不要从最新一次成功反填旧任务。这样同一条记录可以服务聊天卡片、成果页、自动化通知和重启后的历史。</p>
+<p><strong>不建议列入近期计划</strong>：为模仿对方而全量改 Rust、把所有接口重写成 WebSocket、复制 ChatGPT/Codex 两套产品壳、仅因为存在共享纹理就重做插件 UI、用全开实验开关换取功能对齐、以扩大权限消除 409。这些都不能直接修复本轮观察到的三处不一致。</p>
+</section>
+<section id="validation" aria-labelledby="heading-validation">
+<h2 id="heading-validation"><a href="#validation" aria-label="第 13 节">13</a><span>验证结果：哪些已经可靠，哪些仍未通过</span></h2>
+<p><strong>34 个测试文件，291 个实际执行的用例，另有 1 个明确未选。</strong> 原始结果为 231 通过、60 失败。这里刻意重跑旧报告中所有出现过失败的 6 个引擎文件，不是随机抽样，不能计算项目质量评分。见<a href="validation.csv">逐项记录与隔离对照</a>，包含原始结果、失败特征、旧报告同名用例与对照结果，不含真实会话或凭据。</p>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>原始批次</th>
+<th align="right">文件</th>
+<th align="right">通过 / 执行</th>
+<th>观察范围</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="原始批次">A · 桌面专项</td>
+<td align="right" data-k="文件">18</td>
+<td align="right" data-k="通过 / 执行"><strong>96 / 96</strong></td>
+<td data-k="观察范围">本地 RPC、ACK、沙箱边界、真实 Git 临时仓库、迁移桥、Mesh 状态、Guardian 展示、历史与回执。既有 mocks，也有实际管道、HTTP 和文件操作；不是整套 Electron UI 验收。</td>
+</tr>
+<tr>
+<td data-k="原始批次">E · 历史失败文件复测</td>
+<td align="right" data-k="文件">6</td>
+<td align="right" data-k="通过 / 执行"><strong>76 / 132</strong></td>
+<td data-k="观察范围">同路径、套件、用例名与旧表一一匹配，74 条仍通过，56 条仍失败，2 条由失败转通过。</td>
+</tr>
+<tr>
+<td data-k="原始批次">E · 能力专项</td>
+<td align="right" data-k="文件">9</td>
+<td align="right" data-k="通过 / 执行"><strong>52 / 56</strong></td>
+<td data-k="观察范围">Mesh 13、迁移 4、RPC 5、子代理协议 5、交付收尾 16、工具落盘 5、策略代理 4 通过；Guardian 4 条在清理时报错。</td>
+</tr>
+<tr>
+<td data-k="原始批次">E · 原生 Windows runner</td>
+<td align="right" data-k="文件">1</td>
+<td align="right" data-k="通过 / 执行"><strong>7 / 7</strong></td>
+<td data-k="观察范围">另有 1 条含外网连接尝试的组合测试未选，不计入执行数。</td>
+</tr>
+</tbody></table></div>
+<h3>旧报告的六个失败文件，现在怎样了？</h3>
+<div class="tablebox"><table class="cols4">
+<thead>
+<tr>
+<th>测试文件</th>
+<th align="right">12 月 23 日通过数</th>
+<th align="right">本轮通过数</th>
+<th>本轮失败信号，不直接等同根因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="测试文件"><code>chat-recovery</code></td>
+<td align="right" data-k="12 月 23 日通过数">20/22</td>
+<td align="right" data-k="本轮通过数"><strong>22/22</strong></td>
+<td data-k="本轮失败信号，不直接等同根因">原先失败的“重开已结束会话”和“精确游标补发”本轮均通过，不再把旧的两处失败列为当前阻断。</td>
+</tr>
+<tr>
+<td data-k="测试文件"><code>chat-ordered-publication</code></td>
+<td align="right" data-k="12 月 23 日通过数">5/9</td>
+<td align="right" data-k="本轮通过数">5/9</td>
+<td data-k="本轮失败信号，不直接等同根因">3 项在期望 0 次调用时已有 1 次，另 1 项期望 2 次、实际 4 次。属于受控发布时序测试，不能推出真实付费翻倍。</td>
+</tr>
+<tr>
+<td data-k="测试文件"><code>chat-async-subagents</code></td>
+<td align="right" data-k="12 月 23 日通过数">11/31</td>
+<td align="right" data-k="本轮通过数">11/31</td>
+<td data-k="本轮失败信号，不直接等同根因">20 项涉及上下文未取到、接纳摘要、子任务协调与预期正文等，不是 20 种独立线上故障。</td>
+</tr>
+<tr>
+<td data-k="测试文件"><code>chat-deferred-tool-resume</code></td>
+<td align="right" data-k="12 月 23 日通过数">2/12</td>
+<td align="right" data-k="本轮通过数">2/12</td>
+<td data-k="本轮失败信号，不直接等同根因">7 项首先遇到原工具档位不符；另有等待、结算及拒绝结果差异。</td>
+</tr>
+<tr>
+<td data-k="测试文件"><code>chat-production-admission</code></td>
+<td align="right" data-k="12 月 23 日通过数">2/22</td>
+<td align="right" data-k="本轮通过数">2/22</td>
+<td data-k="本轮失败信号，不直接等同根因">8 项续跑摘要、2 项接纳摘要、2 项自动化认领不符，另有 5 秒超时及其他输出差异。文件名并不代表全部用默认开关。</td>
+</tr>
+<tr>
+<td data-k="测试文件"><code>live-child-recovery</code></td>
+<td align="right" data-k="12 月 23 日通过数">34/36</td>
+<td align="right" data-k="本轮通过数">34/36</td>
+<td data-k="本轮失败信号，不直接等同根因">两个失败分别为对象差异和未读到 <code>toolEnd</code>，不足以断言用户数据丢失。</td>
+</tr>
+</tbody></table></div>
+<h3>两组控制变量实验，不覆盖原始结果</h3>
+<ul>
+<li><strong>旧档位</strong>：仅对三个测试模块的模拟档位字面值与对应模拟请求头做内存替换，<code>code → general</code>；未改产品代码、未删除断言。65 项由 <strong>15 通过、50 失败</strong>变为 <strong>25 通过、40 失败</strong>。其中延期工具和接纳各多过 5 条，异步子代理无净改善。新失败信号仍涉及工具不可用、未出现预期父任务答案等。说明既要处理旧夹具，也要继续查未解决的执行和结算问题。</li>
+<li><strong>Windows 清理</strong>：Guardian 的 4 条原始报错都落在 <code>afterEach</code> 删除隔离目录的 <code>EPERM</code>。<code>closeDb()</code> 返回 Promise；仅在测试夹具内等待关闭，保持断言不变，独立对照变为 <strong>4/4</strong>。这支持清理时序解释，不能把原始批次改写成通过，也不说明所有 Guardian 行为均已验证。<span class="sources"><button class="cite" type="button" aria-expanded="false" aria-controls="source-88">源码 2</button><span id="source-88"><a title="ai-agent-engine/src/security/__tests__/guardian-stream-and-override.test.ts#L71" href="../../../ai-agent-engine/src/security/__tests__/guardian-stream-and-override.test.ts#L71">E·guardian-stream-and-override.test.ts:71</a> <a title="ai-agent-engine/src/storage/sqlite/db.ts#L222" href="../../../ai-agent-engine/src/storage/sqlite/db.ts#L222">E·db.ts:222</a></span></span></li>
+</ul>
+<p>对照 69 项不重复加总。Mesh 双节点、自动化两档及徽标四种输入是额外诊断，不混入 Vitest 数字。原始用例明细按 <code>仓库 + 测试路径 + 套件 + 用例</code> 配对；相同名称并不意味着两次提交的源代码完全相同。</p>
+
+<details id="test-browser" class="tests" hidden>
+  <summary>按用例核对结果 <span>292 条记录，含 1 条未选</span></summary>
+  <div class="filters">
+    <label>状态<select id="filter-result"><option value="失败">原始失败</option><option value="通过">原始通过</option><option value="未选择">未选择</option><option value="control">有隔离对照</option><option value="fixed">旧记录转通过</option><option value="">全部记录</option></select></label>
+    <label>批次<select id="filter-batch"><option value="">全部批次</option><option>桌面专项</option><option>既有六组复测</option><option>能力专项</option><option>Windows 原生</option></select></label>
+    <label>查找<input id="filter-term" type="search" placeholder="测试名、路径或失败特征" autocomplete="off" spellcheck="false"></label>
+  </div>
+  <div class="pager"><output id="matches" aria-live="polite"></output><button id="prev" type="button">上一页</button><button id="next" type="button">下一页</button></div>
+  <ol id="results"></ol>
+</details>
+</section>
+<section id="evidence" aria-labelledby="heading-evidence">
+<h2 id="heading-evidence"><a href="#evidence" aria-label="第 14 节">14</a><span>样本、源码定位与复查方式</span></h2>
+<h3>版本边界</h3>
+<div class="tablebox"><table class="cols3">
+<thead>
+<tr>
+<th>代号</th>
+<th>分析对象</th>
+<th>证据可以说明什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="代号">附件</td>
+<td data-k="分析对象">用户提供的《OpenAI Codex Windows 客户端实现拆解》，分析日期 2026-12-21。AppX <code>OpenAI.Codex_26.1215.5372.0_x64__2p2nqsd0c76g0</code>；内部版本 <code>26.1215.41732</code>，<code>prod</code>，build <code>45005</code>。</td>
+<td data-k="证据可以说明什么">这份报告讨论固定样本，不代表其他版本、账户、平台或当前线上服务。附件里的原生程序哈希、整树计数与 REA 结果是原作者数据。</td>
+</tr>
+<tr>
+<td data-k="代号">D</td>
+<td data-k="分析对象"><code>E:\rea\codex-src-26.1215.5372.0-clean</code>，结合<a href="../codex-benchmark-2026-12-23/desktop-evidence.md">既有 D01–D22 附录</a>。</td>
+<td data-k="证据可以说明什么">本轮只读核对关键 bundle、字节位置与 6 份指纹。能确认存在的分支；未运行目标客户端、未重新跑整树分析、未分析封闭原生实现或抓取登录流量。</td>
+</tr>
+<tr>
+<td data-k="代号">K</td>
+<td data-k="分析对象"><code>D:\dev\codex\codex-rs</code>，<code>e22a98b11ee838bdd41c04d6ac397336e9df9f69</code>。</td>
+<td data-k="证据可以说明什么">单独的开源实现快照，适合解释协议和实现取舍。不能证明它编译出了 D 中的二进制，也不补写附件未知的服务端策略。</td>
+</tr>
+<tr>
+<td data-k="代号">A / R</td>
+<td data-k="分析对象"><code>D:\dev\aether-code</code>，分支 <code>dev</code>，包 1.2.5，基准 <code>fd8e2d7cac22b7e002c547d172f3fc1a344752a5</code>；R 是 <code>src/renderer/src</code>。</td>
+<td data-k="证据可以说明什么">桌面宿主、渲染层、跨进程契约与定向测试。旧报告基准 <code>399fb2ee575a</code>。</td>
+</tr>
+<tr>
+<td data-k="代号">E</td>
+<td data-k="分析对象"><code>D:\dev\ai-agent-engine</code>，分支 <code>v2.0.0</code>，包 2.2.5，基准 <code>18db4dc66dd78ce0b9f1a9c4e7522c1da01c3ccf</code>。</td>
+<td data-k="证据可以说明什么">运行时、路由、存储、权限、工具和测试。旧报告基准 <code>d4c1959eb3bb</code>。未核对某台已安装 Aether 内置归档是否正是此提交。</td>
+</tr>
+</tbody></table></div>
+<p>调研期间有并行开发，桌面工作树出现启动、终端、设置和自动化等修改。源码结论与测试数字分别对应当时读到和执行的版本，不把失败归因于某个提交。源码链接按三个仓库同级放置生成；<code>#L</code> 后为定位行号，浏览器未跳行时可按文件名和符号查找。单独转发报告仍可阅读正文，打开跨仓源码须有对应仓库。<strong>本轮仅新增内部对标资料，没有修复或修改产品逻辑、公开 API 和测试断言。</strong></p>
+<h3>Windows 包的直接复查位置</h3>
+<p><code>package.json</code> 第 5、7、382–387 行可查版本、入口和构建字段。下表除最后一行外，文件相对于 <code>.vite/build/</code>。<code>@</code> 是原始文件内从 0 开始的<strong>字节偏移</strong>，用于在该样本附近定位上下文，不是调用次数、源码行或字符序号。</p>
+<div class="tablebox"><table class="cols3">
+<thead>
+<tr>
+<th>文件</th>
+<th>标识或邻近片段</th>
+<th>支持的结论与限制</th>
+</tr>
+</thead>
+<tbody><tr>
+<td data-k="文件"><code>early-bootstrap-134-333fe1a914b3e06c.js</code></td>
+<td data-k="标识或邻近片段"><code>app-data.js</code> @5129140，<code>app-server-host.js</code> @5129252，<code>utilityProcess.fork</code> @5129369，<code>codex_desktop:connect-app-server-manager</code> @4971086。</td>
+<td data-k="支持的结论与限制">服务角色和连接处理存在。不能推断启动后始终有三个常驻进程。</td>
+</tr>
+<tr>
+<td data-k="文件">同一 bootstrap 分块</td>
+<td data-k="标识或邻近片段"><code>setOwnerThread</code> @860748，<code>[worktree-create] setup-failed</code> @3210672，<code>skip-pinned-thread-metadata-unavailable</code> @3232094，<code>first_content_visible</code> @4113434。</td>
+<td data-k="支持的结论与限制">看得到工作树归属、失败与保护条件，另有首内容信号。不是成功恢复或首屏耗时实测。</td>
+</tr>
+<tr>
+<td data-k="文件"><code>app-server-host.js</code></td>
+<td data-k="标识或邻近片段"><code>stdoutSliceMessages&gt;=200</code> @1618485，<code>stdoutSliceStartedAt&gt;=8</code> @1618527，<code>stdio_transport_spawned</code> @1619711，<code>app-server-control.sock</code> @1622531。</td>
+<td data-k="支持的结论与限制">标准输出按条数或耗时分片让出；此处控制 socket 有非 Windows 判断。不能把 8 ms 当端到端速度。</td>
+</tr>
+<tr>
+<td data-k="文件">同一 Host 文件</td>
+<td data-k="标识或邻近片段"><code>windows_core_runtime_component_resolved</code> @1643408，<code>optOutNotificationMethods</code> @2127493，<code>/v2/threads/</code> @2236837。</td>
+<td data-k="支持的结论与限制">Windows 运行时解析、通知选择和 HTTP 读路径各有分支。</td>
+</tr>
+<tr>
+<td data-k="文件"><code>preload.js</code>、<code>sandbox-preload.js</code></td>
+<td data-k="标识或邻近片段">前者 <code>acknowledgeChunkedMessage</code> @58388、<code>connectGitWorker</code> @59134；后者 <code>codex-sandbox:</code> @114720、受控来源 @114841、<code>codex-shared-texture-create</code> @115865。</td>
+<td data-k="支持的结论与限制">主窗口桥与隔离页面桥不是同一授权面。</td>
+</tr>
+<tr>
+<td data-k="文件"><code>worker.js</code>、<code>sqlite-writer.js</code></td>
+<td data-k="标识或邻近片段">前者 <code>worktree add --detach</code> 参数 @435040、<code>restore-worktree</code> @587329；后者 <code>local_thread_catalog</code> @205387、<code>automation_runs</code> @211460、<code>CREATE TABLE thread_turn_summaries</code> @721518。</td>
+<td data-k="支持的结论与限制">能定位 Git 操作和存储用途；不能据此推出所有工作树均受管，或所有历史都只存于一个库。</td>
+</tr>
+<tr>
+<td data-k="文件"><code>webview/assets/async/749749.f56c6e8c76.js</code></td>
+<td data-k="标识或邻近片段"><code>/f/conversation/prepare</code> @3805461、<code>conversation_execution_target</code> @3812868、<code>/f/conversation/resume</code> @3820534、<code>/f/conversation/ws</code> @4441039；<code>response_update_to_visible_fragments</code> @7814883、<code>Math.max(d.own_message_visible,d.composer_ready)</code> @7819729、<code>first_turn_send_to_local_thread_usable</code> @7819878。</td>
+<td data-k="支持的结论与限制">分开识别对话目标、传输与界面可用性。不能推出每个账号的路由或实际耗时。</td>
+</tr>
+</tbody></table></div>
+<p>复算 <code>package.json</code>、<code>.vite/build/early-bootstrap.js</code>、<code>.vite/build/preload.js</code>、<code>.vite/build/app-server-host.js</code>、<code>webview/index.html</code> 和上表 webview 分块的 SHA-256，与<a href="../codex-benchmark-2026-12-23/desktop-evidence.md">旧附录末尾指纹</a>一致。入口 <code>early-bootstrap.js</code> 与上表大分块不是同一个文件；旧表的第七项重建清单不在本轮六项内。以上只确定抽查文件一致，不代表整套安装包已经验签。</p>
+<h3>如何复查 Aether</h3>
+<ol>
+<li><strong>原始测试</strong>：Windows、Node.js 24.22.3；桌面 Vitest 5.1.2，引擎 Vitest 2.1.9。从<a href="validation.csv">逐条记录</a>按“仓库、复核批次”分组，对“测试路径”去重。在对应仓库用已安装的 Vitest 和原有配置分批运行。为每次复查新建已忽略的 <code>.e2e-tmp/&lt;任务名&gt;/</code>，将 <code>TEMP</code>、<code>TMP</code>、<code>TMPDIR</code>、报告和日志指向其中，保留引擎现有测试数据库隔离。勿使用真实配置与用户数据库。</li>
+<li><strong>筛选</strong>：引擎使用 <code>--minWorkers=1 --maxWorkers=1</code>。Windows 原生批次单独运行，按名称只选 CSV 中实际执行的 7 项；不得将 <code>enforces selective workspace-write</code> 开头且含外部联网尝试的组合测试计入。Windows、原生 helper 或 PTY 不具备时记“未测”，不能当通过。</li>
+<li><strong>对照实验</strong>：保持原文件及断言不变。单独一批只把三个测试模块中的模拟 <code>toolProfile</code> 和 <code>x-aether-tool-profile</code> 字面值由 <code>code</code> 换为 <code>general</code>；Guardian 仅对 <code>beforeEach</code>、<code>afterEach</code> 的 <code>closeDb()</code> 等待完成。用原始记录为分母，不把对照覆盖回去。</li>
+<li><strong>委派探针</strong>：两节点使用各自的空身份目录，<code>127.0.0.1</code> 随机端口、禁用发现与中继、显式 <code>dispatch</code> 配对，不设置自定义执行器，<code>workspaceMode: none</code>。分别用新会话 ID 发送 <code>Return only the integer result of 17*23.</code>，按 <code>runId</code> 核对双方状态、事件和 <code>outputText.trim() === &#39;391&#39;</code>，不能只看终态。</li>
+<li><strong>自动化与文案探针</strong>：空 SQLite、默认租户、独立会话、相同任务内容；固定调度时间，依次执行 <code>claimDue → cronDispatchHeaders / cronDispatchBody → getRequestToolProfile → validateAutomationAdmission</code>，对照原档位和解析后档位。文案按第 08 节四组输入调用现有函数，不连接网络。</li>
+</ol>
+<p>对本轮没有覆盖的问题，最有信息量的下一次实验是：在可合法使用的同版本客户端上，让两端分别完成同一临时仓库的并行修改、审批中断、断线恢复与补丁交回。用原目录是否保持不变、补丁能否独立复验、重复副作用次数、输入恢复时间作为共同标准，而不是再统计一轮接口名。</p>
+</section></article>
+<footer><span>内部工程对标　·　固定版本，非线上产品测评</span><a class="mobile-only" href="README.md">报告原文</a><a class="mobile-only" href="validation.csv">逐条记录</a><a href="#top">回到开头 ↑</a></footer>
+</main></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const items=Array.from(document.querySelectorAll('article>section'));
+const menu=Array.from(document.querySelectorAll('nav a'));
+let scheduled=false;
+function scrollUpdate(){
+  const top=window.scrollY, h=document.documentElement.scrollHeight-window.innerHeight;
+  $('progress').style.transform='scaleX('+ Math.min(1,Math.max(0,top/Math.max(1,h)))+')';
+  let index=0;items.forEach((s,i)=>{if(s.getBoundingClientRect().top<=Math.min(window.innerHeight*.3,200))index=i});
+  if(top>=h-1)index=items.length-1;
+  if(!menu[index].hasAttribute('aria-current')){for(const a of menu)a.removeAttribute('aria-current');menu[index].setAttribute('aria-current','location')}
+  scheduled=false;
+}
+function enqueue(){if(!scheduled){scheduled=true;requestAnimationFrame(scrollUpdate)}}
+addEventListener('scroll',enqueue,{passive:true}); addEventListener('resize',enqueue);addEventListener('load',enqueue);
+function toggleNav(value){document.querySelector('aside').classList.toggle('open',value);$('toggle').setAttribute('aria-expanded',String(value));$('toggle').textContent=value?'收起 ×':'目录 ☰'}
+$('toggle').onclick=()=>toggleNav($('toggle').getAttribute('aria-expanded')!=='true');
+document.addEventListener('click',e=>{if(!e.target.closest('#toggle')&&$('toggle').getAttribute('aria-expanded')==='true')toggleNav(false)});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&$('toggle').getAttribute('aria-expanded')==='true'){toggleNav(false);$('toggle').focus()}});
+const cites=Array.from(document.querySelectorAll('.cite'));
+function show(b,val){b.setAttribute('aria-expanded',String(val))}
+for(const b of cites)b.onclick=()=>{show(b,b.getAttribute('aria-expanded')!=='true');enqueue()};
+$('show-src').onclick=()=>{const current=menu.findIndex(a=>a.hasAttribute('aria-current'));const keep=items[Math.max(0,current)];const y=keep.getBoundingClientRect().top;
+ const v=$('show-src').getAttribute('aria-pressed')!=='true';$('show-src').setAttribute('aria-pressed',String(v));$('show-src').textContent=v?'折叠全部源码引用':'展开全部源码引用';
+ for(const b of cites)show(b,v); window.scrollBy(0,keep.getBoundingClientRect().top-y);enqueue()};
+const records=[["桌面专项","aether-code","src/main/__tests__/local-rpc-client.test.ts","EngineRpcClient & dual-mode local RPC transport","generates platform-compliant credentials and honors AETHER_RPC_DISABLE=1","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/local-rpc-client.test.ts","EngineRpcClient & dual-mode local RPC transport","authenticates on first frame and rejects invalid tokens","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/local-rpc-client.test.ts","EngineRpcClient & dual-mode local RPC transport","multiplexes out-of-order concurrent requests and cleans up timed-out entries","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/local-rpc-client.test.ts","EngineRpcClient & dual-mode local RPC transport","reassembles split multi-byte UTF-8 Chinese NDJSON frames and dispatches notifications","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/local-rpc-client.test.ts","EngineRpcClient & dual-mode local RPC transport","assembles a large snapshot without repeatedly copying the received prefix","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/local-rpc-client.test.ts","EngineRpcClient & dual-mode local RPC transport","reconnects with exponential backoff after disconnect and restores subscriptions","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/local-rpc-client.test.ts","EngineRpcClient & dual-mode local RPC transport","routes embedded requests via RPC, falls back to HTTP when not ready or GET drops, never resends sent POST, and disables RPC in remote mode","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/session-portability.test.ts","main session-portability bridge","rejects non-.aether-session dropped files and blocks unauthorized inspect paths","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/session-portability.test.ts","main session-portability bridge","uses zero-copy outputPath/filePath JSON transport in embedded mode","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/session-portability.test.ts","main session-portability bridge","streams binary export to disk and uploads multipart FormData in remote mode","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/stream-acknowledgement.test.ts","","stream waits for the exact consumer ACK before delivering the next payload","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/stream-acknowledgement.test.ts","","cancellation releases a stalled ACK wait and cannot acknowledge a replacement stream","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/stream-acknowledgement.test.ts","","synchronous delivery failure cleans the outstanding ACK","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/stream-acknowledgement.test.ts","","plugin task requests have no management deadline and still follow connection cancellation","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","preload sandbox argument contract","parses trusted entry URL and dev instance flag from additionalArguments","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","preload sandbox argument contract","fails closed when workbench entry argument is missing","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","main window sandbox & preload static guard","main BrowserWindow enables sandbox, contextIsolation, and disables nodeIntegration","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","main window sandbox & preload static guard","preload source contains no Node builtin imports, __dirname, or process.env reads","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","main window sandbox & preload static guard","built preload bundle only requires electron when out/preload/index.js is present","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","main-process IPC trust enforcement","handleTrusted blocks untrusted frames and invokes handler for trusted main frame","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","main-process IPC trust enforcement","every src/main module registering ipcMain.handle imports and uses assertTrustedRenderer or handleTrusted","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","filesystem workspace & external read hardening","allowRoot accepts a real project directory and rejects drive roots, files, and OS system directories","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","filesystem workspace & external read hardening","readExternalFile allows ordinary files and blocks sensitive credential directories","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","filesystem workspace & external read hardening","writeExternalFile edits ordinary files outside workspace and blocks sensitive credential directories","通过","","","",""],["桌面专项","aether-code","src/main/__tests__/workbench-sandbox-security.test.ts","filesystem workspace & external read hardening","resolveSystemOpenTarget resolves local files, rejects missing files and sensitive directories","通过","","","",""],["桌面专项","aether-code","src/shared/__tests__/command-receipts.test.ts","","only command tools recognize a versioned receipt and preserve the actual program JSON","通过","","","",""],["桌面专项","aether-code","src/shared/__tests__/command-receipts.test.ts","","accepts partial entries, code-only failures and independently failed batch members","通过","","","",""],["桌面专项","aether-code","src/shared/__tests__/command-receipts.test.ts","","strips only a complete historical file trailer backed by matching metadata","通过","","","",""],["桌面专项","aether-code","src/shared/__tests__/command-receipts.test.ts","","keeps command scripts readable without literal JSON escapes","通过","","","",""],["桌面专项","aether-code","src/shared/__tests__/command-receipts.test.ts","","copy and export include readable logs, pending output and notices instead of transport envelopes","通过","","","",""],["桌面专项","aether-code","src/shared/__tests__/command-receipts.test.ts","","continuation is one scoped request and rejects foreign jobs or a replaced engine","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-security.test.ts","git-security hardenGitArgs","resolves the real git subcommand past global options","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-security.test.ts","git-security hardenGitArgs","disables hooks and fsmonitor for read-only, probe, worktree and clone commands","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-security.test.ts","git-security hardenGitArgs","preserves repository hooks for explicit user write commands while still blocking bare repo hijack","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-security.test.ts","git-security hardenGitArgs","supports explicit allowHooks override and avoids duplicating existing -c entries","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-two-phase-status.test.ts","Git two-phase status refresh & utility read-only offload","returns tracked changes fast in phase=tracked and full untracked + numstat in phase=complete","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-two-phase-status.test.ts","Git two-phase status refresh & utility read-only offload","executes git-exec requests off-thread inside background-utility runtime","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-worktree.test.ts","parseWorktreePorcelain","解析 -z NUL 分隔输出（含空格与中文路径、detached、locked、prunable）","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-worktree.test.ts","parseWorktreePorcelain","兼容标准换行分隔输出与 bare 仓库标记","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-worktree.test.ts","worktree 路径推导与安全校验","在兄弟 .worktrees 目录生成唯一安全路径","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-worktree.test.ts","worktree 路径推导与安全校验","拒绝相对路径、.git 内部路径及非空目标目录","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-worktree.test.ts","git worktree 真实端到端生命周期","覆盖 list / add / lock / unlock / remove / prune 与工作区白名单注册","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-worktree.test.ts","git-dotgit-watcher linked worktree 监听与审计过滤","过滤 Aether 租约审计文件与锁文件，但保留 HEAD / refs / packed-refs","通过","","","",""],["桌面专项","aether-code","src/main/git/__tests__/git-worktree.test.ts","git-dotgit-watcher linked worktree 监听与审计过滤","在真实 linked worktree 上同时识别 gitDir 与 commonDir 并监听共享 refs 变更","通过","","","",""],["桌面专项","aether-code","src/main/utility/__tests__/next-step-cache-utility.test.ts","background-utility next-step-cache offload","handles init, write, read, invalidate, delete-session, and shutdown off the main process","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/__tests__/pending-tool-receipt.test.ts","","omits only yielded plan controls for user_input_pending","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/__tests__/pending-tool-receipt.test.ts","","omits only yielded plan controls for collaboration_pending","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/__tests__/pending-tool-receipt.test.ts","","renders a safe error even over cancellation and stale flags: PLAN_REVISION_CONFLICT","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/__tests__/pending-tool-receipt.test.ts","","renders a safe error even over cancellation and stale flags: TOOL_NOT_ALLOWED","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/__tests__/pending-tool-receipt.test.ts","","renders a safe error even over cancellation and stale flags: USER_INPUT_CHECK_FAILED","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/__tests__/pending-tool-receipt.test.ts","","renders a safe error even over cancellation and stale flags: PENDING_PERSIST_FAILED","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/__tests__/pending-tool-receipt.test.ts","","does not infer a normal yield over other statuses or failure evidence","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/__tests__/pending-tool-receipt.test.ts","","shows the delivery title and a results link without expanding the raw receipt outside downloads","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/__tests__/pending-tool-receipt.test.ts","","keeps real plan failures, cancellations and denials visible","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/peer-mesh.test.ts","peer-mesh client","dispatches and unsubscribes drawer open events cleanly","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/peer-mesh.test.ts","peer-mesh client","surfaces errors when requestOrThrow rejects or returns empty payload","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/peer-mesh.test.ts","peer-mesh client","returns unwrapped data directly from requestOrThrow without double unwrapping","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/peer-mesh.test.ts","peer-mesh client","forwards registered local project paths for Git affinity catalog diff","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/peer-mesh.test.ts","peer-mesh client","captures rollback snapshot on pull, refreshes client shell, and shows undo toast","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/peer-mesh.test.ts","peer-mesh client","calls Phase 3B capability scheduler, remote dispatch and approval passthrough routes","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/peer-mesh.test.ts","peer-mesh client","calls Phase 3C reverse WSS relay, offline queue drain and wakeup hook routes","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/session-portability.test.ts","renderer session-portability client state roundtrip","formats byte sizes cleanly","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/session-portability.test.ts","renderer session-portability client state roundtrip","collects metadata, overwrites existing session on import, and restores exact previous state on rollback","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/__tests__/session-portability.test.ts","renderer session-portability client state roundtrip","normalizes next-step cache deleteSession scope across embedded and remote sources","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/display-history-root-runs.test.ts","display history root-run metadata","accepts a newest suffix from a byte-bounded initial page","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/display-history-root-runs.test.ts","display history root-run metadata","projects a paged turn with its durable run state","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/display-history-root-runs.test.ts","display history root-run metadata","removes deleted turn bodies, rows and root runs from the optimistic cache","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/display-history-root-runs.test.ts","display history root-run metadata","inherits an omitted navigation index only for the same validated revision","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/display-history-root-runs.test.ts","display history root-run metadata","bounds body retention without trimming the full navigation catalog","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/display-history-root-runs.test.ts","display history root-run metadata","retains run metadata when a later request loads an older page","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/display-history-root-runs.test.ts","","bounds retained body bytes as well as count without evicting a protected reading position","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","Guardian config & decision normalization","normalizes GuardianConfig with defaults, bounds and modelKey trimming","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","Guardian config & decision normalization","maps Guardian audit event types to Chinese labels","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","Guardian config & decision normalization","gracefully degrades when legacy engines return 404/501 for /security/guardian","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","Guardian config & decision normalization","normalizes GuardianDecisionMeta and rejects invalid decisions","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","Pending permission guardianReview & presentation","preserves guardianReview in normalizePendingPermission, normalizePending and normalizeRunPending","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","Pending permission guardianReview & presentation","renders distinct notices for Guardian escalation vs fallback","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","Chat history & tool activity guardianApproval metadata","preserves metadata.guardianApproval across replayMessages and finishTool","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","P5-3 Guardian live review lifecycle, override audit label, and fallback compatibility","maps guardian_overridden audit label in SECURITY_AUDIT_EVENT_LABELS","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","P5-3 Guardian live review lifecycle, override audit label, and fallback compatibility","transitions tool guardianReview through started -\u003e approved and retains badge after toolResult","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","P5-3 Guardian live review lifecycle, override audit label, and fallback compatibility","transitions started -\u003e escalated/fallback and populates PermissionCard override label + duration","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","P5-3 Guardian live review lifecycle, override audit label, and fallback compatibility","clears residual started guardianReview when tool finishes, turn ends, or transport interrupts","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/guardian-ui-state.test.ts","P5-3 Guardian live review lifecycle, override audit label, and fallback compatibility","stays 100% compatible with legacy engines that never emit guardianReview","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/published-child-recovery.test.ts","advancePublishedChild runtime modelId resolution regression","advances a fenced subagent card to done when modelId resolves from config UUID to runtime model name","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/published-child-recovery.test.ts","advancePublishedChild runtime modelId resolution regression","also advances an already-attached fenced subagent card when modelId changes at runtime","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/published-child-recovery.test.ts","advancePublishedChild runtime modelId resolution regression","still rejects immutable identity mismatches such as childSessionId, planStepId, or createdAt","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/root-run-batch.test.ts","applyRootRuns batch projection","matches the legacy projection for ordinary long history","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/root-run-batch.test.ts","applyRootRuns batch projection","falls back without changing approval and deferred semantics","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/root-run-batch.test.ts","applyRootRuns batch projection","keeps stale frames and continuation-like retries on the legacy path","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/sandbox-proxy-policy.test.ts","sandbox proxy network policy client helpers","parses, normalizes and deduplicates multi-format domain allowlists","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/sandbox-proxy-policy.test.ts","sandbox proxy network policy client helpers","normalizes partial payloads safely and preserves sandboxProxyEnabled","通过","","","",""],["桌面专项","aether-code","src/renderer/src/core/engine/__tests__/sandbox-proxy-policy.test.ts","sandbox proxy network policy client helpers","gracefully degrades when legacy engines return 404/501 for /security/network-policy","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/git/__tests__/git-review.test.ts","P2-2 local branch Review helpers","picks preferred base branch while skipping current branch","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/git/__tests__/git-review.test.ts","P2-2 local branch Review helpers","formats inline review comments into concise actionable Markdown for AI","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/git/__tests__/git-review.test.ts","P2-2 local branch Review helpers","loads branch compare diff serially using mergeBase and HEAD","通过","","","",""],["桌面专项","aether-code","src/renderer/src/features/git/__tests__/git-review.test.ts","P2-1 desktop automation contract accepts on_alert (Heartbeat)","validates capabilities and configuration with notificationPolicy=on_alert","通过","","","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","initializes project context, root projection and relative writes from the persisted binding with omitted paths","失败","expected undefined to match object { …(2) }","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","initializes project context, root projection and relative writes from the persisted binding with empty paths","失败","expected undefined to match object { …(2) }","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","initializes project context, root projection and relative writes from the persisted binding with stale paths","失败","expected undefined to match object { …(2) }","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","initializes project context, root projection and relative writes from the persisted binding with keyed paths","失败","接纳摘要不匹配 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","does not project implicit scratch or unauthorized hints as a project for authenticated-hint","失败","未取到 projectRoot","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","does not project implicit scratch or unauthorized hints as a project for authenticated-scratch","失败","未取到 projectRoot","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","does not project implicit scratch or unauthorized hints as a project for local-scratch","失败","未取到 projectRoot","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","does not project implicit scratch or unauthorized hints as a project for local-project","失败","未取到 projectRoot","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","preserves builtin role, independent instance key, task and description before dispatch","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","rejects invalid builtin role unknown before dispatch","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","rejects invalid builtin role Research before dispatch","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","rejects invalid builtin role admin before dispatch","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","rejects oversized collaborator task before dispatch","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","rejects oversized collaborator description before dispatch","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","actual chat collaborator schema","rejects oversized collaborator instanceKey before dispatch","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","jsonl actual async model tools","plans selected same-role instances after duplicate-plan before any child starts, then publishes independent scoped admissions","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","jsonl actual async model tools","plans selected same-role instances after premature-final before any child starts, then publishes independent scoped admissions","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","jsonl actual async model tools","does not report success or loop indefinitely when the model ignores selected collaborators twice","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","jsonl actual async model tools","an explicitly selected collaborator admits before the parent model and receives live parent steering before completion","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","jsonl actual async model tools","actual cancel tool stays pending until the held child stops and then returns its exact cancelled result","失败","expected false to be true","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","jsonl actual async model tools","an early parent final stays open until the child settles and the model receives its result for acceptance","失败","expected false to be true","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","jsonl actual async model tools","start returns while child is held, parent/child send with real identities, and wait keeps one result per call plus independent completion","失败","expected false to be true","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","jsonl actual async model tools","orchestrates parallel research, records child IDs in requestContext, collects via all:true without calling subagent_directory","失败","未匹配预期消息或错误标记","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","sqlite actual async model tools","plans selected same-role instances after duplicate-plan before any child starts, then publishes independent scoped admissions","失败","未匹配预期消息或错误标记","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","sqlite actual async model tools","plans selected same-role instances after premature-final before any child starts, then publishes independent scoped admissions","失败","未匹配预期消息或错误标记","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","sqlite actual async model tools","does not report success or loop indefinitely when the model ignores selected collaborators twice","失败","expected +0 to be 2","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","sqlite actual async model tools","an explicitly selected collaborator admits before the parent model and receives live parent steering before completion","失败","未匹配预期消息或错误标记","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","sqlite actual async model tools","actual cancel tool stays pending until the held child stops and then returns its exact cancelled result","失败","expected false to be true","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","sqlite actual async model tools","an early parent final stays open until the child settles and the model receives its result for acceptance","失败","expected false to be true","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","sqlite actual async model tools","start returns while child is held, parent/child send with real identities, and wait keeps one result per call plus independent completion","失败","expected false to be true","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-async-subagents.test.ts","sqlite actual async model tools","orchestrates parallel research, records child IDs in requestContext, collects via all:true without calling subagent_directory","失败","未匹配预期消息或错误标记","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool restoration","restores only the selected parked batch with original invocations and canonical names","失败","续跑要求原工具档位 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool restoration","fails closed on 'a missing anchor' before invoking the executor","失败","续跑要求原工具档位 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool restoration","fails closed on 'a duplicate deferred id' before invoking the executor","失败","续跑要求原工具档位 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool restoration","fails closed on 'a pending collision' before invoking the executor","失败","续跑要求原工具档位 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool restoration","fails closed on 'an unavailable canonical tool' before invoking the executor","失败","续跑要求原工具档位 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool restoration","rejects duplicate answered tool identities before invoking the executor","失败","续跑要求原工具档位 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool restoration","rejects mixed answered attempts rather than choosing a deferred queue","失败","续跑要求原工具档位 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool parking","commits exact staged deferred candidates through finishRoot","失败","finishOwned 参数不符","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool parking","settles unstarted siblings as not executed when the parked root is stopped","失败","expected 'failed' to be 'waiting'","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool parking","rejects 'a substituted invocation' without committing a different queue","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool parking","rejects 'a duplicate id' without committing a different queue","失败","未匹配预期消息或错误标记","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-deferred-tool-resume.test.ts","HTTP host deferred tool parking","rejects 'an unavailable tool' without committing a different queue","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-ordered-publication.test.ts","awaited real chat producer publication","keeps attachment-only display text empty while the real file content reaches the synthetic model exactly once","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-ordered-publication.test.ts","awaited real chat producer publication","integrates exact keyed admission with held child publication and replays without a second producer","失败","expected [ { model: 'p4-main', …(1) } ] to have a length of +0 but got 1","失败","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-ordered-publication.test.ts","awaited real chat producer publication","holds parent content and end until the exact terminal child evidence COMMIT ACK while preserving legacy output","失败","expected [ { model: 'p4-main', …(1) } ] to have a length of +0 but got 1","失败","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-ordered-publication.test.ts","awaited real chat producer publication","joins the same held child publication before the real owned stop can acknowledge terminal cancellation","失败","expected [ { model: 'p4-main', …(1) } ] to have a length of +0 but got 1","失败","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-ordered-publication.test.ts","awaited real chat producer publication","reports observation recovery after evidence failure while the child, executor, peer and history all complete","失败","expected [ { model: 'p4-main', …(1) }, …(3) ] to have a length of 2 but got 4","失败","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-ordered-publication.test.ts","awaited real chat producer publication","does not allow a body or query to enable the unadvertised trusted new-stream evidence authority","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-ordered-publication.test.ts","awaited real chat producer publication","awaits the first user seed before advertising a producer or dispatching either model","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-ordered-publication.test.ts","awaited real chat producer publication","awaits the ReAct outcome callback publication after durable success before the bus end","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-ordered-publication.test.ts","awaited real chat producer publication","awaits real post-turn compaction publication before summarization and end","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","switches a cancelled task once after retryable model rejection","失败","续跑摘要不匹配 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","continues an admitted unstarted task without requiring a nonexistent old stream bootstrap","失败","续跑摘要不匹配 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","explicitly continues one selected child through the same parent turn without another child user task","失败","5 秒超时","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","continues an interrupted logical turn with an exact receipt and no new user row (durable publication false)","失败","续跑摘要不匹配 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","continues an interrupted logical turn with an exact receipt and no new user row (durable publication true)","失败","续跑摘要不匹配 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","rejects ordinary chat approval of plugin-owned roots before claiming or running them","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","preserves an explicit empty attachment-only legacy input through actual ReAct projection","失败","expected [] to have a length of 1 but got +0","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","modern installs exact root and child boundaries through real /chat","失败","接纳摘要不匹配 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","legacy installs exact root and child boundaries through real /chat","失败","未匹配预期消息或错误标记","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","cron installs exact root and child boundaries through real /chat","失败","自动化与认领记录不匹配 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","jsonl actual production creator admission","parks multiple waiting calls in one /chat batch, receipts partial answers, and resumes once all are answered","失败","5 秒超时","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","switches a cancelled task once after retryable model rejection","失败","续跑摘要不匹配 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","continues an admitted unstarted task without requiring a nonexistent old stream bootstrap","失败","续跑摘要不匹配 · 409","失败","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","explicitly continues one selected child through the same parent turn without another child user task","失败","expected undefined to be 'failed'","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","continues an interrupted logical turn with an exact receipt and no new user row (durable publication false)","失败","续跑摘要不匹配 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","continues an interrupted logical turn with an exact receipt and no new user row (durable publication true)","失败","续跑摘要不匹配 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","rejects ordinary chat approval of plugin-owned roots before claiming or running them","通过","","通过","仅夹具档位换 general","通过"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","preserves an explicit empty attachment-only legacy input through actual ReAct projection","失败","未匹配预期消息或错误标记","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","modern installs exact root and child boundaries through real /chat","失败","接纳摘要不匹配 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","legacy installs exact root and child boundaries through real /chat","失败","未匹配预期消息或错误标记","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","cron installs exact root and child boundaries through real /chat","失败","自动化与认领记录不匹配 · 409","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-production-admission.test.ts","sqlite actual production creator admission","parks multiple waiting calls in one /chat batch, receipts partial answers, and resumes once all are answered","失败","expected [] to have a length of 1 but got +0","失败","仅夹具档位换 general","失败"],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","recovers the durable terminal outcome after an oversized frame freezes the live published prefix","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","serves lightweight status from the latest indexed run without cloning live history","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","does not associate an older retained stream with the latest durable run","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","persists and exposes Cron execution configuration through real runs/status/snapshot HTTP APIs without secrets","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","preserves session billing and unknown child lower bounds across compaction and archive pages","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","keeps session parent and child billing at the delivered watermark when DB usage is ahead","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","does not impose a 30 second answer wait on durable Code tool batches","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","does not impose an answer wait timeout for interactive profiles","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","returns an explicit empty persisted snapshot without creating a run","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","reopens ended conversations with persisted turns, attachment references, todos and file changes","通过","","失败","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","recovers pending approval after the in-memory stream has gone without claiming its answer","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","preserves interrupted terminal outcomes after restart instead of presenting a resumable stream","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","scopes every persisted collection and live stream by tenant and session","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","pairs a live projection with its exact cursor and replays only later tool/result/terminal frames","通过","","失败","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","rejects unknown cursors before SSE begins instead of silently replaying the entire turn","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","requires a new snapshot when the consumed cursor has fallen outside bounded replay","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","keeps live root state at the projection watermark when persistence has advanced ahead of delivery","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","cancels server execution and exposes its outcome without invoking the agent or model again","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","cancels a waiting run after SSE finished and advances the snapshot to the persisted terminal outcome","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","D4 chat snapshot and replay HTTP contract","does not resurrect a deleted turn from a retained bus or replay its old frames","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","negotiated child snapshot HTTP recovery","serves exact bounded v2 checkpoints and full legacy canonical data at the same delivered cursor","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/chat-recovery.test.ts","negotiated child snapshot HTTP recovery","returns explicit checkpoint recovery for a missing exact watermark, while unrelated errors remain server errors","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","exposes current execution independently while the terminal frame has not advanced the exact live publication prefix","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","returns exact first/page/lookup authority with archived late projection positions and no full child helpers","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","holds actual HTTP snapshot until child evidence COMMIT ACK, without leaking a future checkpoint","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","rejects cross scope, forged tokens, expired leases, generation changes and missing checkpoints as bounded recovery","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","keeps the legacy default and refuses an explicitly requested modern protocol when disabled","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","requires both trusted registration gates: {\"newStreamPublication\":false,\"liveChildRecovery\":true}","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","requires both trusted registration gates: {\"newStreamPublication\":true,\"liveChildRecovery\":false}","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","refuses a modern snapshot without its current live owner while the actual legacy persisted path remains usable","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","preserves non-child tool result content and exact original projection positions when archiving subagent","失败","对象深比较不符","失败","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","preserves non-child tool result content and exact original projection positions when archiving metadata.subagent","失败","未取到 toolEnd","失败","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","removes every duplicate direct/metadata/meta body in toolEnd while retaining one exact ref and ordinary positions","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","removes every duplicate direct/metadata/meta body in toolResult while retaining one exact ref and ordinary positions","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","admits meta-only toolEnd from exact SQL publication without a legacy watermark","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","admits meta-only toolResult from exact SQL publication without a legacy watermark","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","rejects conflicting duplicate run receipts before parent append without cancelling the executor","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","rejects conflicting duplicate seq receipts before parent append without cancelling the executor","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","rejects conflicting duplicate scope receipts before parent append without cancelling the executor","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","refuses an injected meta-only toolEnd outside the signed published prefix","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","refuses an injected meta-only toolResult outside the signed published prefix","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","checks retained exact source evidence when an older receipt uses a newer frozen ref (source removed=false)","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","checks retained exact source evidence when an older receipt uses a newer frozen ref (source removed=true)","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","cannot emit an injected malformed secondary child body: null","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","cannot emit an injected malformed secondary child body: \"malformed\"","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","cannot emit an injected malformed secondary child body: {\"runId\":\"invalid-nested\",\"lastSeq\":0}","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","refuses malformed pure child producer frames before append: null","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","refuses malformed pure child producer frames before append: \"malformed\"","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","refuses malformed pure child producer frames before append: %j","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","cannot inline injected malformed pure child projection frames: null","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","cannot inline injected malformed pure child projection frames: \"malformed\"","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","cannot inline injected malformed pure child projection frames: %j","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","requires a committed projection header, rolls back wrong-prefix refs, and distinguishes an empty retained archive","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","bounds the complete modern snapshot envelope when ordinary parent text exceeds the explicit transport budget","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","uses a byte boundary for the entire projection HTTP envelope without skipping exact entries","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","counts the actual lookup HTTP wrapper when a fault-injected foundation result alone exactly fills its budget","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","rejects a single oversized exact identity without truncating it or aborting the running task","通过","","通过","",""],["既有六组复测","ai-agent-engine","src/api/http/routes/__tests__/live-child-recovery.test.ts","P5a live fixed child recovery HTTP","serves the aligned live prefix during real held compaction without taking the summarizer history lock","通过","","通过","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh-3bc.test.ts","Phase 3B & 3C: Execution Lease, Scheduling, Remote Approval, E2EE Relay, Chunked Resume & Wakeup","enforces single-writer ExecutionLease with monotonic fencing epochs and split-brain protection","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh-3bc.test.ts","Phase 3B & 3C: Execution Lease, Scheduling, Remote Approval, E2EE Relay, Chunked Resume & Wakeup","scores candidate peers by trust, tags, resources, load, RTT and Git affinity","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh-3bc.test.ts","Phase 3B & 3C: Execution Lease, Scheduling, Remote Approval, E2EE Relay, Chunked Resume & Wakeup","dispatches remote task via scheduler, streams live events and passes approval bidirectionally across 2 nodes","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh-3bc.test.ts","Phase 3B & 3C: Execution Lease, Scheduling, Remote Approval, E2EE Relay, Chunked Resume & Wakeup","tunnels peer RPC through E2EE Reverse WSS Relay when direct LAN endpoint is unreachable, hiding plaintext from hub","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh-3bc.test.ts","Phase 3B & 3C: Execution Lease, Scheduling, Remote Approval, E2EE Relay, Chunked Resume & Wakeup","supports 512KB chunked resumable transfer skipping already-uploaded chunks and verifying whole SHA-256","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh-3bc.test.ts","Phase 3B & 3C: Execution Lease, Scheduling, Remote Approval, E2EE Relay, Chunked Resume & Wakeup","queues tasks for offline peers, drains upon reconnection, builds WOL magic packet & triggers HTTP wakeup webhook","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh-3bc.test.ts","Phase 3B & 3C: Execution Lease, Scheduling, Remote Approval, E2EE Relay, Chunked Resume & Wakeup","parses all Phase 3B/3C aether peer CLI subcommands cleanly","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh.test.ts","Aether Peer Mesh (Phase 3A)","upgrades v1 node-identity.json smoothly to v2 Ed25519 while preserving nodeId","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh.test.ts","Aether Peer Mesh (Phase 3A)","enforces Ed25519 signatures, anti-replay nonces, and trust-level boundaries","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh.test.ts","Aether Peer Mesh (Phase 3A)","pairs two live MeshService instances over HTTP with 6-digit code, locks after bad attempts, and probes profile","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh.test.ts","Aether Peer Mesh (Phase 3A)","computes accurate session catalog diff and Git workspace affinity","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh.test.ts","Aether Peer Mesh (Phase 3A)","computes and applies minimal workspace delta while excluding .env and node_modules","通过","","","",""],["能力专项","ai-agent-engine","src/mesh/__tests__/mesh.test.ts","Aether Peer Mesh (Phase 3A)","parses aether peer CLI arguments cleanly","通过","","","",""],["能力专项","ai-agent-engine","src/portability/__tests__/portability-roundtrip.test.ts","session portability end-to-end roundtrip","exports allowlisted bundle, strips secrets/sensitive files, and supports fast inspect","通过","","","",""],["能力专项","ai-agent-engine","src/portability/__tests__/portability-roundtrip.test.ts","session portability end-to-end roundtrip","overwrites same sessionId atomically with L1 zero-copy local ref and supports one-click rollback","通过","","","",""],["能力专项","ai-agent-engine","src/portability/__tests__/portability-roundtrip.test.ts","session portability end-to-end roundtrip","supports cross-machine L3 materialize, L2 git smart-relink, cross-tenant CAS re-sharding, and asCopy","通过","","","",""],["能力专项","ai-agent-engine","src/portability/__tests__/portability-roundtrip.test.ts","session portability end-to-end roundtrip","supports AES-256-GCM encrypted bundles and rejects missing/wrong passphrase or tampered files","通过","","","",""],["能力专项","ai-agent-engine","src/security/__tests__/guardian-stream-and-override.test.ts","P5-3: Guardian live review stream events, projection snapshot, override audit & hard redlines","emits phase=started immediately during a 3s delayed mock Guardian review and preserves started/completed in CurrentTurnProjection.snapshot()","失败","清理临时目录时 EPERM，见 afterEach 第 88 行","","夹具等待 closeDb()","通过"],["能力专项","ai-agent-engine","src/security/__tests__/guardian-stream-and-override.test.ts","P5-3: Guardian live review stream events, projection snapshot, override audit & hard redlines","always emits phase=completed with Fail-Closed escalate + fallback=true when Guardian throws or times out","失败","清理临时目录时 EPERM，见 afterEach 第 88 行","","夹具等待 closeDb()","通过"],["能力专项","ai-agent-engine","src/security/__tests__/guardian-stream-and-override.test.ts","P5-3: Guardian live review stream events, projection snapshot, override audit & hard redlines","records guardian_overridden audit when user approves a pendingAction escalated/fallback by Guardian","失败","清理临时目录时 EPERM，见 afterEach 第 88 行","","夹具等待 closeDb()","通过"],["能力专项","ai-agent-engine","src/security/__tests__/guardian-stream-and-override.test.ts","P5-3: Guardian live review stream events, projection snapshot, override audit & hard redlines","strictly enforces hard redlines: delete, injection, explicit deny, safe host-interpreter, and path traversal are never guardianEligible","失败","清理临时目录时 EPERM，见 afterEach 第 88 行","","夹具等待 closeDb()","通过"],["能力专项","ai-agent-engine","src/api/rpc/__tests__/local-rpc-server.test.ts","LocalRpcServer (JSON-RPC 2.0 over Named Pipe / UDS)","resolves env config strictly according to AETHER_RPC_* flags","通过","","","",""],["能力专项","ai-agent-engine","src/api/rpc/__tests__/local-rpc-server.test.ts","LocalRpcServer (JSON-RPC 2.0 over Named Pipe / UDS)","handles NDJSON sticky frames, multi-byte Chinese UTF-8 split across chunks, and oversized frame rejection","通过","","","",""],["能力专项","ai-agent-engine","src/api/rpc/__tests__/local-rpc-server.test.ts","LocalRpcServer (JSON-RPC 2.0 over Named Pipe / UDS)","enforces first-frame authentication: valid token, wrong token (-32001), unauthenticated method (-32001), handshake timeout (-32001), and oversized frame (-32002)","通过","","","",""],["能力专项","ai-agent-engine","src/api/rpc/__tests__/local-rpc-server.test.ts","LocalRpcServer (JSON-RPC 2.0 over Named Pipe / UDS)","multiplexes 30+ concurrent engine.request calls over one pipe (GET/POST/404/JSON/text/binary + sticky/split UTF-8) and blocks SSE routes (-32003)","通过","","","",""],["能力专项","ai-agent-engine","src/api/rpc/__tests__/local-rpc-server.test.ts","LocalRpcServer (JSON-RPC 2.0 over Named Pipe / UDS)","pushes subagent.lifecycle, mcp.elicitation.request -\u003e respond round-trip, mcp.server.event, and command.output.delta (batched) with clean teardown","通过","","","",""],["能力专项","ai-agent-engine","src/api/http/__tests__/chat-subagent-protocol.test.ts","chat subagent protocol boundary","accepts absent v1 and exact version2 while rejecting ambiguous headers","通过","","","",""],["能力专项","ai-agent-engine","src/api/http/__tests__/chat-subagent-protocol.test.ts","chat subagent protocol boundary","protocol 1 replaces only the active turn at its exact published cursor","通过","","","",""],["能力专项","ai-agent-engine","src/api/http/__tests__/chat-subagent-protocol.test.ts","chat subagent protocol boundary","protocol 2 replaces only the active turn at its exact published cursor","通过","","","",""],["能力专项","ai-agent-engine","src/api/http/__tests__/chat-subagent-protocol.test.ts","chat subagent protocol boundary","legacy output retains all 4100 canonical tools, and rejects a summary passed as legacy","通过","","","",""],["能力专项","ai-agent-engine","src/api/http/__tests__/chat-subagent-protocol.test.ts","chat subagent protocol boundary","legacy projection materializes event and nested result from exact canonical records","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","returns unresolved plan ids and closeout evidence without mutating plan status","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","does not turn a saved-plan read failure into a failed file registration or an empty plan","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","offers one evidence-based plan update, then only a final answer without completing anything automatically","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","a failed plan update still ends closeout, preserving the unresolved saved plan","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","blocks document editing after registration and does not repeatedly offer a closeout opportunity","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","blocks later editing and commands in the same batch as a successful registration","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","successful withdrawal before a repair in the same batch permits the repair","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","empty registration never enters closeout (failed=false)","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","empty registration never enters closeout (failed=true)","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","failed nonempty delivery never enters closeout","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","explicitly clearing the list reopens repair work","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","a new user instruction reopens work inside the same root","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","a later root does not inherit closeout from prior delivery","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","changed staged sources reopen targeted validation and require registration again","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","failed withdrawal and repeated nonempty registration cannot renew closeout","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/delivery-closeout.test.ts","bounded delivery closeout","restores current-root closeout but peer-agent mail cannot unlock it","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/tool-output-spill.test.ts","tool-output-spill","spills oversized plain text output and attaches notice within outputLimit","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/tool-output-spill.test.ts","tool-output-spill","spills oversized JSON output as .json and preserves valid JSON with _spill metadata","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/tool-output-spill.test.ts","tool-output-spill","exempts read_file, search_history, execute_cmd, and image payloads from spilling","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/tool-output-spill.test.ts","tool-output-spill","respects AETHER_TOOL_SPILL_ENABLED=false kill switch","通过","","","",""],["能力专项","ai-agent-engine","src/core/agent-loop/__tests__/tool-output-spill.test.ts","tool-output-spill","prunes oldest and expired spill files when quota is exceeded","通过","","","",""],["能力专项","ai-agent-engine","src/core/sandbox/__tests__/policy-proxy.test.ts","SandboxPolicyProxy & evaluateSandboxProxyTarget","matches exact and subdomain rules while rejecting look-alike suffixes","通过","","","",""],["能力专项","ai-agent-engine","src/core/sandbox/__tests__/policy-proxy.test.ts","SandboxPolicyProxy & evaluateSandboxProxyTarget","fails closed when allowDomains is empty, blocks private IPs (SSRF), denylists, and non-allowed ports","通过","","","",""],["能力专项","ai-agent-engine","src/core/sandbox/__tests__/policy-proxy.test.ts","SandboxPolicyProxy & evaluateSandboxProxyTarget","enforces Proxy-Authorization (407), audits denied requests, strips Proxy-Authorization on HTTP forwarding, and tunnels HTTPS CONNECT to the pre-resolved IP","通过","","","",""],["能力专项","ai-agent-engine","src/core/sandbox/__tests__/policy-proxy.test.ts","SandboxPolicyProxy & evaluateSandboxProxyTarget","auto-enables sandbox proxy only when sandboxProxyEnabled=true and allowDomains is non-empty","通过","","","",""],["Windows 原生","ai-agent-engine","src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts","Windows OS sandbox runner (aether-sandbox-runner.exe)","passes --self-test with Protocol v2 AppContainer SID (S-1-15-2-*) and v1 Low IL backward compatibility","通过","","","",""],["Windows 原生","ai-agent-engine","src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts","Windows OS sandbox runner (aether-sandbox-runner.exe)","fails closed with SANDBOX_BINARY_MISSING and SANDBOX_INTEGRITY_MISMATCH on missing or tampered runner","通过","","","",""],["Windows 原生","ai-agent-engine","src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts","Windows OS sandbox runner (aether-sandbox-runner.exe)","executes cmd.exe /c echo ok and node.exe version cleanly inside read-only sandbox","通过","","","",""],["Windows 原生","ai-agent-engine","src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts","Windows OS sandbox runner (aether-sandbox-runner.exe)","genuinely blocks writes to Medium IL directory via OS MIC NO_WRITE_UP (control succeeds, read-only fails)","通过","","","",""],["Windows 原生","ai-agent-engine","src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts","Windows OS sandbox runner (aether-sandbox-runner.exe)","supports isolated --sandbox-temp-dir for scratch TEMP without altering workspace ACL and cleans it up on exit","通过","","","",""],["Windows 原生","ai-agent-engine","src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts","Windows OS sandbox runner (aether-sandbox-runner.exe)","enforces selective workspace-write, .git/hooks read-only protection, and kernel network=none isolation via AppContainer v2","未选择","","","",""],["Windows 原生","ai-agent-engine","src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts","Windows OS sandbox runner (aether-sandbox-runner.exe)","kills entire process tree including grandchildren on cancel() with no orphans","通过","","","",""],["Windows 原生","ai-agent-engine","src/core/command-jobs/__tests__/windows-sandbox-runner.test.ts","Windows OS sandbox runner (aether-sandbox-runner.exe)","runs pty=true inside Windows AppContainer ConPTY without weakening sandbox isolation or breaking unsandboxed ConPTY","通过","","","",""]];
+const filter=$('filter-result'),batch=$('filter-batch'),term=$('filter-term'),list=$('results');
+const step=10;let page=0;
+function node(tag,text){const el=document.createElement(tag);el.textContent=text;return el}
+function draw(){
+ const q=term.value.trim().toLowerCase(),mode=filter.value;
+ const filtered=records.filter(row=>(!batch.value||row[0]===batch.value)&&(!mode||(mode==='control'?row[9]:mode==='fixed'?row[7]==='失败'&&row[5]==='通过':row[5]===mode))&&(!q||row.join(' ').toLowerCase().includes(q)));
+ const n=filtered.length;page=Math.max(0,Math.min(page,Math.ceil(n/step)-1));const from=page*step;
+ $('matches').textContent=n?`${from+1}–${Math.min(n,from+step)} / ${n} 条`:'没有匹配的用例';$('prev').disabled=!page;$('next').disabled=from+step>=n;
+ list.replaceChildren();for(const r of filtered.slice(from,from+step)){
+  const li=document.createElement('li');if(r[5]==='失败')li.className='failed';const a=node('a',r[2].split('/').at(-1));a.title=r[1]+'/'+r[2];a.href=(r[1]==='aether-code'?'../../':'../../../ai-agent-engine/')+r[2];
+  li.append(node('span',r[5]+' · '+r[0]),a,node('b',r[4]),node('p',r[3]||r[2]));if(r[6])li.append(node('p','失败特征：'+r[6]));if(r[7]||r[8])li.append(node('p',[r[7]&&'旧记录：'+r[7],r[8]&&r[8]+' → '+r[9]].filter(Boolean).join('　/　')));list.append(li)
+ }
+ enqueue();
+}
+for(const el of [filter,batch,term])el.addEventListener('input',()=>{page=0;draw()});
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};$('test-browser').hidden=false;$('test-browser').addEventListener('toggle',enqueue);draw();
+document.documentElement.classList.add('js');scrollUpdate();
+</script>
+</body></html>

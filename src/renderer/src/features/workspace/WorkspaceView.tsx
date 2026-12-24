@@ -1,16 +1,15 @@
-import { memo, type JSX, useRef, useState, useCallback, useEffect, type KeyboardEvent, useLayoutEffect, type DragEvent, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction, type FormEvent } from 'react'
+import { lazy, memo, Suspense, type JSX, useRef, useState, useCallback, useEffect, type KeyboardEvent, useLayoutEffect, type DragEvent, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction, type FormEvent } from 'react'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { toast } from '@renderer/core/toast'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { getEngineSource, getEngineStorageKey, isRemoteEngine } from '@renderer/core/engine/source'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { type IconName, Icon } from '@renderer/ui/icons'
-import { IconButton } from '@renderer/ui/ui-primitives'
+import { IconButton, Spinner } from '@renderer/ui/ui-primitives'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { openFileFromChat } from '../conversation/shared/open-file'
-import { Browser } from '../browser/Browser'
 import { useSessionReferenceNavigation } from '../conversation/ReferenceNavigation'
-import { ArtifactPanel, type ArtifactPanelProps } from '../artifacts/ArtifactPanel'
+import type { ArtifactPanelProps } from '../artifacts/ArtifactPanel'
 import { fileContentBytes } from '@renderer/core/workspace/file-content-bytes'
 import { resourcePreviewEntries } from './resource-preview-policy'
 import { useRetainedPreviews } from '@renderer/core/editor/useRetainedPreviews'
@@ -19,16 +18,12 @@ import { attachmentIdentity } from '../conversation/shared/attachment-references
 import { useAttachmentImageThumbnail } from '../conversation/shared/AttachmentChip'
 import { SourcePreview } from './SourcePreview'
 import { assertSessionFileTarget, paths, readLocalRecoveryFile, resolveExistingSessionFilePath, workspaceRecoveryCandidates, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
-import { GitPanel } from '../git/GitPanel'
-import { type SessionFileRevealRequest, WorkspacePanel } from './WorkspacePanel'
-import { SubagentsPanel } from '../collaboration/SubagentsPanel'
-import { ArtifactsWorkspace } from '../artifacts/ArtifactsWorkspace'
+import type { SessionFileRevealRequest } from './WorkspacePanel'
 import type { SessionArtifactSelection } from '../artifacts/session-artifacts'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { getSessionState, type SessionArtifact } from '../sessions/state'
 import { useBrowserState, selectBrowserTab, browserAction, closeBrowserTab, openBrowser, openLocalBrowserFile } from '../browser/browser-store'
 import { localBrowserInput } from '@shared/browser-local-file'
-import { SessionCanvas } from '../canvas/SessionCanvas'
 import { useSessionCanvas, useSessionCanvasSummary } from '../canvas/CanvasSessionProvider'
 import { formatSubagentCountSummary, type SessionSubagentCounts } from '../collaboration/subagents'
 import { workspaceSurfaceTabs } from './workspace-tabs'
@@ -36,7 +31,7 @@ import './resource-tabs.css'
 import { useSessionResources, sessionResourceBrowserTabs, resolvedSessionResourceId, selectSessionResource, closeSessionResource, openExternalSessionFileResource, openSessionFileResource, type WorkspaceFileSelection } from './resource-store'
 import { confirmUnsavedPreviewChanges } from './unsaved-preview-guard'
 import { type SessionFileChange, sessionChangePathKey } from '../artifacts/file-changes'
-import { type TerminalPanelProps, TerminalPanel } from '../terminal/TerminalPanel'
+import type { TerminalPanelProps } from '../terminal/TerminalPanel'
 import { type SessionSubagentReveal } from '../collaboration/subagent-navigation'
 import { type SessionController, type FinalSelection, type ArtifactNavigation, reportError, useSessionTools, EmptyState, filename, fileSize } from '../sessions/session-presentation'
 import { type WorkspaceTab, type WorkspaceEntry } from '../../app/navigation'
@@ -46,9 +41,26 @@ import { isExtensionDestination } from '../../app/navigation'
 import { useWorkspaceActivity, type WorkspaceActivityItem } from '../services/workspace-activity'
 import { registerCommand } from '@renderer/core/platform/commands'
 
+const Browser = lazy(() => import('../browser/Browser').then(m => ({ default: m.Browser })))
+const ArtifactPanel = lazy(() => import('../artifacts/ArtifactPanel').then(m => ({ default: m.ArtifactPanel })))
+const GitPanel = lazy(() => import('../git/GitPanel').then(m => ({ default: m.GitPanel })))
+const WorkspacePanel = lazy(() => import('./WorkspacePanel').then(m => ({ default: m.WorkspacePanel })))
+const SubagentsPanel = lazy(() => import('../collaboration/SubagentsPanel').then(m => ({ default: m.SubagentsPanel })))
+const ArtifactsWorkspace = lazy(() => import('../artifacts/ArtifactsWorkspace').then(m => ({ default: m.ArtifactsWorkspace })))
+const SessionCanvas = lazy(() => import('../canvas/SessionCanvas').then(m => ({ default: m.SessionCanvas })))
+const TerminalPanel = lazy(() => import('../terminal/TerminalPanel').then(m => ({ default: m.TerminalPanel })))
+
 const StableSessionSubagentsPanel = memo(SubagentsPanel)
 
 const StableSessionGitPanel = memo(GitPanel)
+
+function WorkspacePanelFallback(): JSX.Element {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: 160 }}>
+      <Spinner size={16} />
+    </div>
+  )
+}
 
 export function Workspace({
   motionProps,
@@ -573,6 +585,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     id={`work-panel-${id}`}
     aria-labelledby={`work-tab-${id}`}
   >
+    <Suspense fallback={<WorkspacePanelFallback />}>
     {id === 'canvas' ? (active ? (canvas?.ready ? <SessionCanvas board={canvas.board} sessionId={canvas.sessionId} getMessages={getCanvasMessages} detailsVersion={canvasDetailsRef.current.version} onPrepare={canvas.prepare} onAttach={canvas.attach} imageEditBaseStatus={canvas.imageEditBaseStatus} mediaReady={controller.historyReady} positions={canvas.positions} /> : <EmptyState icon="canvas-board" title="正在读取画布" description="已有内容恢复后即可编辑，不会覆盖旧画布。" />) : null) : !active && id === 'sources' ? null : id === 'files' ? (
             <ArtifactsWorkspace sessionId={controller.activeTask!.id} workspacePath={controller.activeTask?.workspacePath}
               ready={controller.ready} streaming={controller.streaming || controller.launching || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')}
@@ -646,6 +659,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
           ) : (
             <SessionResourcePane key={JSON.stringify([getEngineSource(), controller.activeTask?.id, controller.activeTask?.workspacePath])} controller={controller} onOpenArtifacts={onOpenArtifacts} active={active} />
           )}
+    </Suspense>
   </div>
 }, (previous, next) => !previous.active && !next.active && previous.hidden === next.hidden && previous.source === next.source && previous.controller.activeTask?.id === next.controller.activeTask?.id && previous.controller.activeTask?.workspacePath === next.controller.activeTask?.workspacePath)
 
@@ -668,7 +682,7 @@ function SessionResourcePane({ controller, onOpenArtifacts, active }: {
   if (active && selectedFileId) retainedIds.add(selectedFileId)
   return <>
     {/* Native browser bounds are released on hide; only file previews stay mounted. */}
-    {active && web ? <div className="work-resource-browser"><Browser tabId={web.tabId} hideTabStrip /></div> : null}
+    {active && web ? <div className="work-resource-browser"><Suspense fallback={<WorkspacePanelFallback />}><Browser tabId={web.tabId} hideTabStrip /></Suspense></div> : null}
     {!file && !web ? <EmptyState icon="file" title="文件和网页，在同一个地方查看" description="从成果、附件或对话中打开文件，也可以拖入电脑文件，或在“更多工作区”菜单中打开文件与网页。" /> : null}
     {resources.files.filter(item => retainedIds.has(item.id)).map(item => <SessionResourceFile
       key={JSON.stringify([getEngineSource(), sessionId, item.id])} controller={controller} file={item} onOpenArtifacts={onOpenArtifacts} active={active && item.id === file?.id} />)}
@@ -746,6 +760,7 @@ function SessionResourceFile({ controller, file, onOpenArtifacts, active }: {
     toast.success('已加入对话附件，发送时将上传副本')
   }
   return <div className="work-artifacts-shell__detail work-resource-file" hidden={!active}>
+    <Suspense fallback={<WorkspacePanelFallback />}>
     <ArtifactPanel
     artifact={{ id: file.id, path: file.path, name: file.name, content: null, status: 'ready', createdAt: 0 }}
     workspaceRoot={file.target?.root ?? controller.activeTask?.workspacePath} sessionId={sessionId} externalFile={file.externalFile} externalPath={file.externalPath}
@@ -767,6 +782,7 @@ function SessionResourceFile({ controller, file, onOpenArtifacts, active }: {
       }
     }}
   />
+    </Suspense>
   </div>
 }
 
@@ -792,9 +808,9 @@ function TaskArtifactPanel({ controller, active, selectedId, selection, onOpenFi
   const path = selectedId?.startsWith('path:') ? selectedId.slice(5) : null
   const artifact = path ? { id: selectedId!, path, name: filename(path), content: null, status: 'ready' as const, createdAt: 0 }
     : controller.artifacts.find(item => item.id === selectedId) ?? null
-  return <ArtifactPanel artifact={artifact} sessionId={controller.activeTask?.id} workspaceRoot={selection?.target.root ?? controller.activeTask?.workspacePath}
+  return <Suspense fallback={<WorkspacePanelFallback />}><ArtifactPanel artifact={artifact} sessionId={controller.activeTask?.id} workspaceRoot={selection?.target.root ?? controller.activeTask?.workspacePath}
     active={active} fileTarget={selection?.target} reveal={selection?.reveal} onOpenFile={onOpenFile} showGitChanges
-    onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'workspace', ...args)} />
+    onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'workspace', ...args)} /></Suspense>
 }
 
 function SourcePanel({ controller }: { controller: SessionController }): JSX.Element {
