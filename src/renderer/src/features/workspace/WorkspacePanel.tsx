@@ -98,9 +98,8 @@ function reconcileTreeMemory(scope: FileTreeScope, saved: FileTreeMemory, restor
 }
 
 /**
- * Work 的文件树和 Code Explorer 保持同一套交互语义，但所有读取仍走
- * session-scoped workspace API。不能直接复用 ExplorerView：ExplorerView
- * 订阅的是本地 workspace-store，接入这里会把任务沙箱泄露到 Code 工作区。
+ * 任务文件树复用交互组件，但只通过会话工作区 API 读取，
+ * 不把任务沙箱注册到全局 workspace-store。
  */
 export function WorkspacePanel({ sessionId, workspaceRoot, active = true, revealRequest, onDidReveal, onOpenFile, onRestoreFile, onAddToConversation }: WorkspacePanelProps): JSX.Element {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -936,7 +935,7 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
       onStickyMouseDown={(_event, entry) => { setCursorPath(entry.path); revealRow(entry.path) }}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onKeyDown={onTreeKeyDown} />
     </div>
-    {active && menu?.owner === requestKey ? <ContextMenu key={`menu:${menu.owner}:${menu.revision}`} x={menu.x} y={menu.y} items={menuItems()} anchor={treeRef.current}
+    {active && menu?.owner === requestKey ? <ContextMenu key={`menu:${menu.owner}:${menu.revision}`} x={menu.x} y={menu.y} items={menuItems()} anchor={treeRef.current} closeOnAnchorPointerDown
       onClose={() => setMenu(previous => previous === menu ? null : previous)} /> : null}
     {active && nameAction?.owner === requestKey ? <PromptDialog key={`name:${nameAction.owner}:${nameAction.revision}`}
       title={nameAction.action.kind === 'rename' ? '重命名' : nameAction.action.kind === 'file' ? '新建文件' : '新建文件夹'}

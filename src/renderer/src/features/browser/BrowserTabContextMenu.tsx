@@ -7,8 +7,7 @@ import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
  * Context menu for a browser tab.
  *
  * The menu receives operations from BrowserView instead of calling the browser
- * bridge directly. This keeps the menu useful for both Code and Work surfaces,
- * and lets the owner serialize destructive actions and session sharing.
+ * bridge directly. The owner serializes destructive actions and session sharing.
  */
 export function BrowserTabContextMenu({
   tab,
@@ -132,7 +131,7 @@ export function BrowserTabContextMenu({
   // needs viewport coordinates and must also cover the native page surface.
   return createPortal(
     <div ref={host} className="browser-tab-menu-host" onKeyDownCapture={navigate}>
-      <ContextMenu x={x} y={y} anchor={anchor} items={items} onClose={onClose} onDismiss={restoreFocus} inline />
+      <ContextMenu x={x} y={y} anchor={anchor} closeOnAnchorPointerDown items={items} onClose={onClose} onDismiss={restoreFocus} inline />
     </div>,
     document.body
   )

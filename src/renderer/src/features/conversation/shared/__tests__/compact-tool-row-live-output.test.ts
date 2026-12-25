@@ -5,7 +5,6 @@ import type { ToolActivity } from '@renderer/core/engine/useChat'
 
 let mockedMemory: boolean | undefined
 
-vi.mock('@renderer/core/app-context', () => ({ useApp: () => ({ engine: { snapshot: {} } }) }))
 vi.mock('../useCollapseMemory', () => ({ useCollapseMemory: () => [mockedMemory, vi.fn()] }))
 
 import { CompactToolRow, resolveToolGuardianBadge } from '../CompactToolRow'
@@ -24,12 +23,9 @@ describe('CompactToolRow live command output disclosure', () => {
     mockedMemory = undefined
   })
 
-  it.each([
-    { quiet: true, defaultOpen: false, label: 'Work (quiet, defaultOpen=false)' },
-    { quiet: true, defaultOpen: undefined, label: 'Work (quiet, defaultOpen=undefined)' },
-    { quiet: false, defaultOpen: undefined, label: 'Code (default)' }
-  ])('keeps running command live output collapsed by default in $label', ({ quiet, defaultOpen }) => {
-    const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: runningCommand, quiet, defaultOpen }))
+  it.each([undefined, false])('keeps live output collapsed with saved expansion %s', saved => {
+    mockedMemory = saved
+    const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: runningCommand }))
     expect(html).toContain('aria-expanded="false"')
     expect(html).not.toContain('disabled=""')
     expect(html).not.toContain('data-live-output="true"')
@@ -38,7 +34,7 @@ describe('CompactToolRow live command output disclosure', () => {
 
   it('renders live command output inside logline__detail only when explicitly expanded', () => {
     mockedMemory = true
-    const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: runningCommand, quiet: true, defaultOpen: false }))
+    const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: runningCommand }))
     expect(html).toContain('aria-expanded="true"')
     expect(html).toContain('class="logline__detail"')
     expect(html).toContain('data-live-output="true"')
@@ -48,7 +44,7 @@ describe('CompactToolRow live command output disclosure', () => {
   it('does not render live output preview after the command settles', () => {
     mockedMemory = true
     const settled: ToolActivity = { ...runningCommand, state: 'done', result: 'ok', liveOutput: undefined }
-    const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: settled, quiet: true, defaultOpen: false }))
+    const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: settled }))
     expect(html).not.toContain('data-live-output="true"')
   })
 
@@ -60,7 +56,7 @@ describe('CompactToolRow live command output disclosure', () => {
         startedAt: 1700000000000
       }
     }
-    const reviewingHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: reviewing, quiet: true }))
+    const reviewingHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: reviewing }))
     expect(reviewingHtml).toContain('logline__guardian-badge--reviewing')
     expect(reviewingHtml).toContain('Guardian 正在安全评估…')
 
@@ -77,7 +73,7 @@ describe('CompactToolRow live command output disclosure', () => {
         reviewedAt: 1700000000420
       }
     }
-    const approvedHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: approved, quiet: true }))
+    const approvedHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: approved }))
     expect(approvedHtml).not.toContain('logline__guardian-badge--reviewing')
     expect(approvedHtml).toContain('logline__guardian-badge--approved')
     expect(approvedHtml).toContain('Guardian 已放行')
@@ -96,7 +92,7 @@ describe('CompactToolRow live command output disclosure', () => {
       }
     }
     expect(resolveToolGuardianBadge(escalated)).toBeNull()
-    const escalatedHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: escalated, quiet: true }))
+    const escalatedHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: escalated }))
     expect(escalatedHtml).not.toContain('Guardian 正在安全评估…')
     expect(escalatedHtml).not.toContain('Guardian 已放行')
   })

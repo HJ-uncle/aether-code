@@ -1,7 +1,6 @@
 export interface StreamOwner {
   source: number
   sessionId: string
-  profile: 'code' | 'general'
 }
 
 /** IPC stream IDs are opaque. Retain a bounded ownership index so background

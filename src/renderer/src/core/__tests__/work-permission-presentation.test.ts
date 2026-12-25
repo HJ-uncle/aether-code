@@ -567,6 +567,37 @@ test('explicitly cleared resources and model remain visible as update changes', 
   ])
 })
 
+test('only an explicit command escalation requests a one-shot host approval', () => {
+  const escalationReason = '需要读取工作区外的配套引擎源码。'
+  const args = { command: 'npm', args: ['run', 'docs:review'], unsandboxed: true, escalationReason }
+  const question = `安全策略拦截了此操作，是否允许执行？\n原因：批准后将在 OS 沙箱外运行。 [脱离 OS 沙箱在宿主执行] ${escalationReason}`
+  const item = pending('execute_cmd', question, args)
+  const result = permissionPresentation(item)
+  expect(result).toMatchObject({ title: '在沙箱外执行命令', confirmLabel: '仅允许本次', sandboxEscalation: escalationReason })
+  expect(result.sections.map(section => section.id)).toEqual(['command', 'command-arguments'])
+  expect(result.raw).toContain(JSON.stringify(args, null, 2))
+  expect(buildToolResponse(item, ['approved'])).toEqual({ toolCallId: 'call-1', name: 'execute_cmd', output: 'approved' })
+  for (const unsandboxed of [false, 'true', undefined]) {
+    const normal = permissionPresentation(pending('execute_cmd', question, { ...args, unsandboxed }))
+    expect(normal.sandboxEscalation).toBeUndefined()
+    expect(normal.confirmLabel).toBe('允许执行')
+  }
+  expect(permissionPresentation(pending('other_tool', question, args)).sandboxEscalation).toBeUndefined()
+})
+
+test('only a matching engine option on a command escalation can offer this turn’s build choice', () => {
+  const options = ['approved', 'rejected', 'approved_npm_build']
+  const args = { command: 'npm', args: ['run', 'build'], unsandboxed: true, options, npmBuildApproval: true }
+  const request = { requestId: 'call-1', toolName: 'execute_cmd', args }
+  expect(normalizePending({ permissionRequest: request })?.npmBuildApproval).toBeUndefined()
+  expect(normalizePending({ permissionRequest: { ...request, options, toolName: 'other' } })?.npmBuildApproval).toBeUndefined()
+  expect(normalizePending({ permissionRequest: { ...request, options, args: { ...args, unsandboxed: false } } })?.npmBuildApproval).toBeUndefined()
+  const item = normalizePending({ permissionRequest: { ...request, options } })!
+  expect(item.npmBuildApproval).toBe(true)
+  expect(item.options.map(option => option.value)).toEqual(['approved', 'rejected'])
+  expect(buildToolResponse(item, ['approved_npm_build']).output).toBe('approved_npm_build')
+})
+
 test('generic approvals display the actual brief reason without the engine security wrapper', () => {
   const reason = '命令将覆盖指定文件，请确认输出路径。'
   const question = `安全策略拦截了此操作，是否允许执行？\n原因：${reason}`

@@ -64,7 +64,6 @@ export async function sendSteer(input: {
   runId?: string
   message: string
   attachments?: ChatAttachment[]
-  toolProfile: 'code' | 'general'
 }): Promise<SendSteerResult> {
   const clientMessageId = crypto.randomUUID()
   const entry: PendingSteer = {
@@ -84,7 +83,6 @@ export async function sendSteer(input: {
     const response = await request({
       method: 'POST',
       path: `/sessions/${encodeURIComponent(input.sessionId)}/steer`,
-      toolProfile: input.toolProfile,
       body: {
         message: input.message,
         clientMessageId,

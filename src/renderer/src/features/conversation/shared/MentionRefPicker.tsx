@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
-import { selectedAgentReference, useAgentReferences } from './AgentRefPicker'
+import { useAgentCatalogue } from '@renderer/core/engine/use-agent-catalogue'
+import { BUILTIN_AGENTS, builtinAgentReference } from '@shared/builtin-agents'
 import { agentMentionSearch, type AgentReferenceIdentity } from './agent-references'
 import { isRemoteEngine } from '@renderer/core/engine/source'
 import { useFileReferences, type FileReferenceEntry } from './FileRefPalette'
@@ -19,6 +20,9 @@ import { isTopOverlay } from '@renderer/ui/overlay'
 import { usePickerPointerSelection } from '@renderer/ui/usePickerPointerSelection'
 import './mention-ref-picker.css'
 
+const builtinAgents: AgentReferenceIdentity[] = BUILTIN_AGENTS.map(item => ({
+  id: `builtin:${item.role}`, name: item.name, description: item.description, builtinRole: item.role
+}))
 const NO_ATTACHMENTS: readonly AttachmentReference[] = []
 const NO_TOOLKITS: readonly string[] = []
 type ReferenceOption = { id: string } & (
@@ -61,7 +65,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   const agentAlias = agentMentionSearch(keyword)
   const explicitToolkitQuery = onSelectToolkit ? parseExplicitMentionToolkitQuery(keyword) : null
   const materialOptions = useMaterialOptions(materials, keyword)
-  const agents = useAgentReferences(keyword)
+  const agents = useAgentCatalogue(open && explicitToolkitQuery === null)
   const files = useFileReferences(root, keyword, sessionId, open && agentAlias === null && explicitToolkitQuery === null && (Boolean(sessionId) || !isRemoteEngine()))
   const toolkits = useToolkitCatalogue(open && Boolean(onSelectToolkit) && explicitToolkitQuery !== null, toolkitSessionId, toolkitAgentId, root)
   const attachmentOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null || explicitToolkitQuery !== null ? [] : attachments
@@ -72,8 +76,13 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
     .map(reference => ({ id: `history-image:${reference.id}`, kind: 'history-image', reference })), [historyImages, keyword, agentAlias, explicitToolkitQuery])
   const fileOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null || explicitToolkitQuery !== null ? [] : (keyword.trim() ? files.filtered : files.filtered.slice(0, 3))
     .map(entry => ({ id: `${entry.isDir ? 'dir' : 'file'}:${entry.path}`, kind: 'file', entry })), [files.filtered, agentAlias, explicitToolkitQuery, keyword])
-  const agentOptions = useMemo<ReferenceOption[]>(() => explicitToolkitQuery !== null ? [] : agents.filtered
-    .map(agent => ({ id: `agent:${agent.id}`, kind: 'agent', agent })), [agents.filtered, explicitToolkitQuery])
+  const agentOptions = useMemo<ReferenceOption[]>(() => {
+    if (!open || explicitToolkitQuery !== null) return []
+    const needle = (agentAlias ?? keyword).trim().toLowerCase()
+    const choices: AgentReferenceIdentity[] = [...builtinAgents, ...(agents.value ?? [])]
+    return choices.filter(agent => !needle || `${agent.name} ${agent.id} ${agent.description ?? ''}`.toLowerCase().includes(needle))
+      .slice(0, 20).map(agent => ({ id: `agent:${agent.id}`, kind: 'agent', agent }))
+  }, [open, agentAlias, keyword, agents.value, explicitToolkitQuery])
   // Toolkits live in `/` by default; only an explicit `@toolkit` prefix surfaces them here for compatibility.
   const toolkitOptions = useMemo<ReferenceOption[]>(() => !onSelectToolkit ? [] : filterExplicitMentionToolkits(toolkits.items, keyword, toolkitSelectionReady),
     [keyword, onSelectToolkit, toolkits.items, toolkitSelectionReady])
@@ -109,8 +118,9 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
     if (option.kind === 'attachment' || option.kind === 'history-image') onSelect(attachmentMention(option.reference))
     else if (option.kind === 'file') onSelect({ source: option.entry.isDir ? 'dir' : 'file', path: option.entry.path, displayText: formatPathDisplay(option.entry.path) })
     else if (option.kind === 'agent') {
-      const agent = selectedAgentReference(option.agent)
-      onSelect({ source: 'agent', path: agent.id, displayText: agent.name })
+      const { builtinRole, id, name } = option.agent
+      const path = builtinRole ? builtinAgentReference(builtinRole, crypto.randomUUID()) : id
+      onSelect({ source: 'agent', path, displayText: name })
     } else onSelectToolkit?.(option.toolkitId, option.name)
     onClose()
   }, [onSelect, onSelectToolkit, materials, onClose])

@@ -22,7 +22,6 @@ import './inline-activity.css'
 interface ToolActivityProps {
   tool: ToolActivityRecord
   fileContext: ChatFileContext
-  onOpenFile?: (path: string) => void
   onOpenChange?: (change: EngineFileChange) => void
   revealRevision?: number
   turnRunning?: boolean
@@ -99,7 +98,7 @@ function BodyReader({ tool, fileContext, active = true, onLoaded }: ToolActivity
   </div> : <span role="status">正在加载工具输出…</span>
 }
 
-function Activity({ tool, fileContext, onOpenFile, onOpenChange, revealRevision, turnRunning, active = true, readOnly = false, recovered = false, deferredStatus }: ToolActivityProps & { deferredStatus?: ReactNode }): JSX.Element {
+function Activity({ tool, fileContext, onOpenChange, revealRevision, turnRunning, active = true, readOnly = false, recovered = false, deferredStatus }: ToolActivityProps & { deferredStatus?: ReactNode }): JSX.Element {
   const displayListing = useMemo(() => presentDirectoryListing(tool, fileContext), [tool, fileContext])
   const kind = sessionToolKind(displayListing)
   const outputOnly = displayListing.metadata?.archiveOutputOnly === true
@@ -122,10 +121,8 @@ function Activity({ tool, fileContext, onOpenFile, onOpenChange, revealRevision,
   const imageFiles = imageOutput ? changes.map(change => <FileChangeRow key={change.id} change={change} state={fileChangeState} onOpenChange={onOpenChange} />) : undefined
   const details = <CompactToolRow tool={displayTool} deferredStatus={deferredStatus} state={state} summary={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, fileContext.workspaceRoot)}
     summaryDetail={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, undefined, true)}
-    memoryKey={`work-tool:${getEngineSource()}:${fileContext.sessionId}:${tool.id}${previewScope}`} fileContext={fileContext} onOpenFile={onOpenFile}
-    structuredResult={tool.name !== 'read_file'} readRange={readPreview?.range} readFiles={readFiles} quiet
-    recovered={recovered}
-    defaultOpen={false} detailFooter={imageFiles}
+    memoryKey={`work-tool:${getEngineSource()}:${fileContext.sessionId}:${tool.id}${previewScope}`} fileContext={fileContext}
+    readRange={readPreview?.range} readFiles={readFiles} recovered={recovered} detailFooter={imageFiles}
     revealRevision={revealRevision} active={active} />
   return <div className="work-tool-activity" data-tool-kind={kind} data-work-tool-id={tool.id}>
     {imageOutput ? details : outputOnly ? <>

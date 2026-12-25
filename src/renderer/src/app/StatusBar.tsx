@@ -10,7 +10,6 @@ import { ServiceTray } from '@renderer/features/services/ServiceTray'
 import { GitStatusBarWidget } from '@renderer/features/git/GitStatusBarWidget'
 import { extensionIcon } from './navigation'
 import { Icon } from '@renderer/ui/icons'
-import { NotesButton } from '@renderer/features/notes/NotesButton'
 import '../ui/status-bar.css'
 
 /**
@@ -52,7 +51,6 @@ export function StatusBar(): JSX.Element {
         </button>
       </div>
 
-      <NotesButton />
       <div className="status-bar__spacer" />
       {extensions.statusBar.filter(item => extensionVisible(item.scope ?? 'global', item.when, context)).map(item => <button key={item.id} type="button" className="status-bar__item" title={item.title} aria-label={item.title} onClick={() => {
         const registration = extensionRegistry.getRegistration(item.identity.pluginId)

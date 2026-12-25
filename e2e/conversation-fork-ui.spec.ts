@@ -314,7 +314,7 @@ const server = createServer((request, response) => { void (async () => {
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? {
       version: '2.0.0', buildId: `sha256:${'a'.repeat(64)}`, protocolVersion: 1,
-      toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'fork-fixture'
+      toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'fork-fixture'
     }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '分支测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/snapshot' ? {

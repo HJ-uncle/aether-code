@@ -90,7 +90,6 @@ test.beforeEach(async () => {
     window.dispatchEvent(new Event('blur'))
     localStorage.setItem(key, JSON.stringify({ tasks: tasks.map(task => ({ ...task, status: 'done', draft: '', mentions: [],
       createdAt: Date.now(), updatedAt: Date.now(), modelId: model, attachments: [], sources: [] })), activeTaskId: tasks[0].id, homeDraft: '', homeWorkspacePath: workspace }))
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
   }, { key, tasks: resourceTasks, model: resourceModel, workspace: resourceWorkspace })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })

@@ -47,7 +47,7 @@ export function McpSettingsView(): JSX.Element {
   const projectRoot = task ? task.workspacePath : sessionState.homeWorkspacePath
   const scope = JSON.stringify([source, task?.id, projectRoot])
   // A Work task may own a private engine directory even when its saved folder is null.
-  // Resolve the same read-only binding as its file panel; never rebind it to Code's project.
+  // Resolve the same read-only binding as its file panel; never rebind it to the default project.
   if (task && task.status !== 'draft') return <McpSessionSettings key={scope}
     source={source} remote={remote} ready={ready} sessionId={task.id} workspaceHint={projectRoot} />
   return <McpSettingsContent key={scope} source={source} remote={remote} projectRoot={projectRoot} />

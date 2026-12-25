@@ -1,7 +1,7 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>左侧 7 个主导航入口、底部「引擎监控」「设置」按钮与右侧 7 个固定页签及首页/网页/文件标签</li>
+    <li>左侧栏的 Agent 切换、常用入口与「更多」菜单，以及右侧工作区标签</li>
     <li>输入栏模型切换、安全模式、对话偏好弹窗、AI 润色与 <code>/</code>、<code>@</code> 引用用法</li>
     <li>后台自动生成会话标题的规则，以及运行中立即补充与「下一轮」队列控制</li>
     <li>输入栏上方待处理托盘如何承接权限审批、AI 提问确认与源码冲突提示</li>
@@ -12,8 +12,8 @@
 <h2 id="unified-layout">统一界面结构</h2>
 <p>Aether 采用单一默认界面设计，没有割裂的模式切换。无论当前任务是代码重构、脚本排障、文档撰写还是视觉创作，窗口都保持一致的三栏空间结构：最左侧是全局主导航，中间为会话消息流与输入区，右侧为可随时展开与切换的工作区面板。</p>
 
-<h3 id="primary-navigation">左侧主导航（7 个内置入口）</h3>
-<p>左侧主导航覆盖任务推进、项目管理与角色扩展等全局能力。除 7 个内置主入口外，左侧栏底部固定提供「引擎监控」与「设置」按钮：「引擎监控」用于运行状态、资源与连接诊断（见 <a href="config-engine-ops.html#monitor-and-admin">引擎监控与管理后台</a>）；「设置」快捷键 <kbd>Ctrl</kbd>+<kbd>,</kbd>，管理模型、外观、快捷键与安全偏好（见 <a href="config-settings.html">桌面设置与指令文件</a>）。</p>
+<h3 id="primary-navigation">左侧导航与「更多」菜单</h3>
+<p>点击侧栏顶部的名称切换 Agent。「工作台」和「项目」常驻侧栏。底部「更多」收纳 Agent、Skill、MCP、插件、自动化、<a href="config-engine-ops.html#monitor-and-admin">引擎监控</a>和<a href="config-settings.html">设置</a>。也可按 <kbd>Ctrl</kbd>+<kbd>,</kbd> 打开设置。</p>
 <p>内置浏览器不在左侧栏，可通过 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd>、「查看 → 浏览器 → 打开内置浏览器」、会话顶栏「更多工作区 → 新建网页」或首页地址栏打开。</p>
 
 <table>
@@ -37,8 +37,8 @@
     </tr>
     <tr>
       <td class="nowrap"><code>Agent</code></td>
-      <td>内置主 Agent 与自定义角色管理</td>
-      <td>选择只读的「Aether Code」或默认「Aether Work」，或创建、编辑自定义 Agent（见 <a href="ext-agents-automation.html">Agent 与自动化</a>）</td>
+      <td>自定义角色管理</td>
+      <td>点「更多 → Agent」创建、编辑和选用自定义助手。内置主 Agent 从侧栏顶部切换（见 <a href="ext-agents-automation.html#agent-sources">Agent 与自动化</a>）</td>
     </tr>
     <tr>
       <td class="nowrap"><code>Skill</code></td>
@@ -148,7 +148,7 @@
 <p>当你只有零散想法、想把口语整理成清晰的任务描述时，点击输入栏的<strong>「AI 润色」</strong>按钮即可改写草稿。该按钮仅在选用对话模型时显示，调用已配置的轻任务模型生成条理化描述并直接<strong>替换当前草稿正文</strong>，供你确认或微调后再发出。轻任务模型可在「设置 → 工作区 → 模型 → 按用途指派 → 轻任务」配置（见 <a href="models-overview.html#utility-model">轻任务模型</a>）。</p>
 
 <h3 id="notes">备忘录：记录、插入与 AI 润色</h3>
-<p>点击底部状态栏「引擎」右侧的「备忘录」，在应用内打开可拖动、可调整大小的双栏窗口。在左栏搜索备忘录，在右栏编辑正文，首行就是标题。列表不显示分组标题，置顶的条目排在前面。</p>
+<p>点击输入框下方「工作区」左侧的「备忘录」图标按钮，在应用内打开可拖动、可调整大小的双栏窗口。在左栏搜索备忘录，在右栏编辑正文，首行就是标题。列表不显示分组标题，置顶的条目排在前面。</p>
 <p>备忘录自动保存在本机的应用存储（<code>localStorage</code>）中，切换项目或会话后仍可使用。若提示保存失败，请先复制内容另存。</p>
 <ul>
   <li><strong>编辑区操作</strong>：复制、插入和润色优先使用选中文字，未选中时使用全文。点「复制选中内容或全文」可写入剪贴板。</li>
@@ -186,7 +186,7 @@
 <h2 id="pending-interaction-tray">会话内嵌待处理交互托盘</h2>
 <p>需要你拍板时，Aether 不会弹出遮挡阅读的全屏对话框，所有待确认请求都统一停靠在<strong>输入栏正上方的待处理交互托盘</strong>中：</p>
 <ul>
-  <li><strong>权限审批</strong>：在默认的「标准模式」下，常规文件写入与安全命令自动放行，命中禁止规则或命令注入特征时会降级进入托盘确认；切到「安全模式」后，跨目录访问、禁止规则与外部扩展会被直接阻断，命中询问规则的命令才进入托盘逐项允许或拒绝。</li>
+  <li><strong>权限审批</strong>：在默认的「标准模式」下，常规文件写入与普通命令自动放行，命中禁止规则或命令注入特征时进入托盘确认。若卡片显示「在沙箱外执行命令」，先查看申请原因，再选择「拒绝」或「仅允许本次」。Windows 本地可信项目还可按卡片提示<a href="config-security.html#npm-build-approval">允许本轮构建</a>。切到「安全模式」后，工作区外访问和禁止规则会被直接阻断，命中询问规则的命令需逐项确认。</li>
   <li><strong>AI 向你提问确认</strong>：当方案存在歧义、需要你确认产品取舍或补充参数时，AI 会通过结构化提问卡片在托盘中收集你的选择。</li>
   <li><strong>外部源码变更确认</strong>：当你或外部编辑器在会话期间改动了同一文件，AI 写回前会触发源码冲突保护确认，避免覆盖你的手改代码（详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>）。</li>
 </ul>
@@ -202,7 +202,7 @@
 
 <ol>
   <li>
-    <strong>需求探索与范围界定</strong>：在「项目」中选择目标仓库；目录还不在列表里时，先<a href="config-workspace.html#add-workspace">添加工作区</a>。新建会话默认使用「Aether Work」，可在顶栏或「管理与选择 Agent」中随时切换到「Aether Code」（空闲时切换，下一轮生效）。可用 <code>@</code> 引用关键文件，让它「先查清原因和影响范围，不改文件」。
+    <strong>需求探索与范围界定</strong>：在「项目」中选择目标仓库；目录还不在列表里时，先<a href="config-workspace.html#add-workspace">添加工作区</a>。新建会话默认使用「Aether Work」，空闲时可在侧栏顶部切换到内置开发 Agent「Aether Code」，下一轮生效。可用 <code>@</code> 引用关键文件，让它「先查清原因和影响范围，不改文件」。
   </li>
   <li>
     <strong>分步实现与排队安排</strong>：要动手时，明确让 AI 实施修改并运行相关检查。局部改动定点核查，跨模块改动还需验证关联行为。AI 编辑多个文件期间，可在输入栏选「排到下一轮」提前加入「补充对应单元测试」，并在托盘中按需放行风险命令。

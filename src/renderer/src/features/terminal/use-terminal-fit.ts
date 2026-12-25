@@ -23,7 +23,7 @@ export function useTerminalFit(
       frame = window.requestAnimationFrame(() => {
         frame = undefined
         if (disposed || !container.isConnected || container.clientWidth <= 0 || container.clientHeight <= 0) return
-        // A keep-alive Code/Work view can still have a queued frame after the
+        // A hidden terminal view can still have a queued frame after the
         // other view claimed this xterm. Only its current host may resize it.
         if (session.term.element?.parentElement !== container) return
 

@@ -127,7 +127,6 @@ test.beforeEach(async () => {
     window.dispatchEvent(new Event('blur'))
     localStorage.setItem(storageKey, JSON.stringify({ tasks: [{ ...task, status: 'done', draft: '', mentions: [],
       createdAt: 1, updatedAt: 2, modelId: model, attachments: [], sources: [] }], activeTaskId: task.id, homeDraft: '' }))
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
   }, { storageKey, task: mcpSettingsTask, model: mcpSettingsModel })
   await page.reload()

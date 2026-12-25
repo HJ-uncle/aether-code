@@ -11,7 +11,6 @@ export function useRootFollowup(input: {
   source: number
   active: boolean
   ready: boolean
-  toolProfile: 'code' | 'general'
 }): {
   busy: boolean
   error: string
@@ -58,8 +57,7 @@ export function useRootFollowup(input: {
         sessionId: input.sessionId,
         runId: input.rootRunId,
         message,
-        attachments: attachments?.length ? [...attachments] : undefined,
-        toolProfile: input.toolProfile
+        attachments: attachments?.length ? [...attachments] : undefined
       })
       if (result.outcome !== 'queued') {
         setErrorState({ scope, message: result.error })
@@ -69,7 +67,7 @@ export function useRootFollowup(input: {
       busyRef.current = false
       setBusy(false)
     }
-  }, [input.active, input.rootRunId, input.sessionId, input.toolProfile, scope])
+  }, [input.active, input.rootRunId, input.sessionId, scope])
 
   return {
     busy,

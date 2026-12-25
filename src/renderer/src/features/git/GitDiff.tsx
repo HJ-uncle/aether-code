@@ -20,7 +20,7 @@ import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { toast } from '@renderer/core/toast'
 
-/** Snapshot models never enter Code's editor registry or its workspace resolver. */
+/** Snapshot models stay outside the shared editor registry and workspace resolver. */
 export function GitDiff({
   store,
   path,

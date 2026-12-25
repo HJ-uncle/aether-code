@@ -1,5 +1,5 @@
 /** Real Electron + isolated HTTP/disk fixture: default-off memory preferences,
- * Code/Work session overrides, nested preference menus and responsive layout.
+ * independent session overrides, nested preference menus and responsive layout.
  * Reset and renderer reload retain their disk/HTTP checks. No model calls.
  * This verifies the client contract; engine default/storage tests remain separate.
  * AETHER_E2E_APP_ENTRY selects an independently built application snapshot. */
@@ -11,9 +11,9 @@ import type { RootRun } from '../src/shared/root-run'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
 const root = resolve(__dirname, '..'), fixtures = join(root, '.e2e-tmp')
-const codeId = 'memory-default-code', sessionId = 'work-memory-default', modelId = 'memory-ui-fixture'
+const otherSessionId = 'work-memory-other', sessionId = 'work-memory-default', modelId = 'memory-ui-fixture'
 const token = 'disposable-memory-ui-token', remoteRoot = '/remote/memory-ui', now = Date.now() - 1000
-const titles = new Map([[codeId, 'Code 记忆默认测试'], [sessionId, 'Work 记忆默认测试']])
+const titles = new Map([[otherSessionId, '对照会话记忆测试'], [sessionId, 'Work 记忆默认测试']])
 type MemoryDisk = { globalEnabled: boolean; sessionDefaultEnabled: boolean; overrides: Record<string, boolean | null> }
 const initial: MemoryDisk = { globalEnabled: false, sessionDefaultEnabled: false, overrides: {} }
 const errors: string[] = [], forbidden: string[] = [], writes: Array<{ path: string; body: Record<string, unknown> }> = []
@@ -85,7 +85,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'memory-ui-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'memory-ui-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '不调用的测试模型', isEnabled: true, capabilities: { toolCalling: true, supportedReasoningEfforts: testEfforts } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
       history: rows, projection: [], run: current, runs: current ? [current] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -94,7 +94,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/sessions' ? [...titles].map(([sessionId, title]) => ({ sessionId, title, lastAt: now, messageCount: 2 }))
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'memory-fixture', sessionId: id,
-      namespace: { id: 'memory-fixture-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
+      namespace: { id: 'memory-fixture-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
@@ -168,7 +168,6 @@ test.describe.serial('记忆默认关闭与明确开启', () => {
     await page.evaluate(({ key, sessionId, title, now, modelId }) => {
       localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
         workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId, homeDraft: '' }))
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title: titles.get(sessionId)!, now, modelId })
     await reload()
@@ -232,7 +231,7 @@ test.describe.serial('记忆默认关闭与明确开启', () => {
   })
 
   for (const mode of ['work'] as const) test(`${mode} 会话开启经重载保留，恢复默认后关闭`, async () => {
-    const id = sessionId, other = codeId, start = writes.length
+    const id = sessionId, other = otherSessionId, start = writes.length
     await (await openPreference(mode)).click()
     await page.getByRole('menuitem', { name: /^本会话开启/ }).click()
     await expect(page.getByRole('button', { name: '本会话记忆：本会话开启', exact: true })).toBeEnabled()

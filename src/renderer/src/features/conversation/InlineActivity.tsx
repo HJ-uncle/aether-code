@@ -20,8 +20,8 @@ import './inline-activity.css'
 const pagePositions = new Map<string, number | null>()
 
 /** Keep paged receipts and their original diagnostics beside the conversation. */
-export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpenChange, revealTool, expanded = false, contained = false, groupRepeated = true, turnRunning, active = true, readOnly = false }: {
-  tools: ToolActivity[]; fileContext: ChatFileContext; onOpenFile?: (path: string) => void
+export function InlineActivity({ tools: receipts, fileContext, onOpenChange, revealTool, expanded = false, contained = false, groupRepeated = true, turnRunning, active = true, readOnly = false }: {
+  tools: ToolActivity[]; fileContext: ChatFileContext
   onOpenChange?: (change: EngineFileChange) => void
   revealTool?: { toolId: string; revision: number } | null
   expanded?: boolean
@@ -84,7 +84,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpe
   const groups = contained && groupRepeated && !turnRunning ? sessionActivityGroups(visible) : visible.map(tool => [tool])
   const recoveredIds = useMemo(() => recoveredInvalidArgumentToolIds(tools), [tools])
   const renderTool = (item: ToolActivity): ReactNode => <ToolActivityRow key={item.id} tool={item} fileContext={fileContext}
-    onOpenFile={onOpenFile} onOpenChange={onOpenChange} turnRunning={turnRunning} active={active && open} readOnly={readOnly}
+    onOpenChange={onOpenChange} turnRunning={turnRunning} active={active && open} readOnly={readOnly}
     recovered={recoveredIds.has(item.id)}
     revealRevision={revealTool?.toolId === item.id ? revealTool.revision : undefined} />
   const body = <div id={detailId} className="process__body work-inline-activity__body" role="region" aria-label="活动详情">

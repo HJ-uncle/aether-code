@@ -43,7 +43,6 @@ export interface ModelPickerProps {
   thinkingPanel?: JSX.Element | null
 }
 
-/** Both modes use the same quiet Select, with management actions inside its menu. */
 export function ModelPicker({
   value,
   disabled = false,

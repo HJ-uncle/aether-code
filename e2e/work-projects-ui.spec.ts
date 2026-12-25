@@ -232,7 +232,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'a'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'projects-ui-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'a'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'projects-ui-fixture' }
     : path === '/api/v1/models' ? []
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: current?.status !== 'running',
       history: rows, projection: [], run: current, runs: current ? [current] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -287,7 +287,6 @@ async function seed(seedTasks = tasks, home: Partial<Pick<SessionState, 'homeDra
   await page.evaluate(({ storageKey, preferencesKey, tasks, home }) => {
     localStorage.setItem(storageKey, JSON.stringify({ tasks, activeTaskId: null, homeDraft: '', ...home }))
     localStorage.removeItem(preferencesKey)
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'projects', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { storageKey, preferencesKey, tasks: seedTasks, home })
   await page.reload()
@@ -639,7 +638,7 @@ test.describe.serial('Work 项目页', () => {
     expect(mounted).toBeGreaterThan(1); expect(mounted).toBeLessThan(60)
     await expect(detail().locator('.work-project-task')).toHaveCount(40)
     const taskScroll = projects().locator('.work-projects__task-scroll')
-    // The Work mode surface can already be "open" while its entry transition
+    // The workbench can already be "open" while its entry transition
     // is still moving. Measure fixed controls only after ancestor motion ends.
     await search().evaluate(async element => {
       const animations: Animation[] = []

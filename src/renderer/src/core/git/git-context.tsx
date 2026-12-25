@@ -1,5 +1,5 @@
 import { createContext, useContext, type JSX, type ReactNode } from 'react'
-import { codeGitStore } from './git-store'
+import { workspaceGitStore } from './git-store'
 import type { GitStore } from './git-store-instance'
 import type { GitCommitFileChange } from '@shared/git-types'
 
@@ -10,7 +10,7 @@ export interface GitPanelHost {
   onOpenDiff?: (path: string, staged: boolean) => void | Promise<void>
   onOpenCommitDiff?: (file: GitCommitFileChange, hash: string) => void | Promise<void>
   onClone?: () => void
-  /** Task panels own their lifecycle and must never replace Code's workspace. */
+  /** Task panels own their lifecycle and must never replace the connection workspace. */
   task?: boolean
 }
 
@@ -30,7 +30,7 @@ export function GitProvider({
 }
 
 export function useGitActions(): GitStore {
-  return useContext(GitContext)?.store ?? codeGitStore
+  return useContext(GitContext)?.store ?? workspaceGitStore
 }
 export function useGitStore(): ReturnType<GitStore['getGitState']> {
   return useGitActions().useGitStore()

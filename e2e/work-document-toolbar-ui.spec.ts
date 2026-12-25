@@ -46,7 +46,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'f'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'document-toolbar-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'f'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'document-toolbar-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '文档工具栏夹具', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
       history: owned ? history : [], projection: [], run: owned ? run : undefined, runs: owned ? [run] : [], subagentRuns: [], todos: [], changes: owned ? changes : [], commandJobs: [] }
@@ -109,7 +109,6 @@ test.beforeAll(async () => {
   await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
   await page.evaluate(({ key, sessionId, title, modelId, now }) => {
     localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now, workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }))
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title, modelId, now })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')

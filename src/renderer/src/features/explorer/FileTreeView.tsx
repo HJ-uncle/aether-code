@@ -188,7 +188,7 @@ function TreeRow({ row, cursor, filter, dropTarget, settling = false, onContextM
     onMouseDown={event => onMouseDown(event, entry)} onContextMenu={event => onContextMenu(event, entry)} />
 }
 
-/** The actual virtualized tree used by Code and Work. Mutations and transport
+/** Shared virtualized file tree. Mutations and transport
  * stay outside this component; neither workspace can acquire the other's rights. */
 export function FileTreeView({ rows, treeRef, focused, viewportHeight, scrollTop, cursorPath, filter, motionScope = '', empty, emptyText = '目录为空', onScroll, onRowContextMenu, onRowMouseDown, onStickyMouseDown, isDropTarget, multiSelect = false, ...treeProps }: {
   rows: readonly FileTreeRowModel[]

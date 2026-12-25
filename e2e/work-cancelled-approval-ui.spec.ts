@@ -77,7 +77,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/chat/admission/context') {
     const matching = current?.sessionId === sessionId ? { ...current, attemptId: attempt() } : null
     response.end(envelope({ protocolVersion: 1, tenantId: 'cancel-tenant', sessionId,
-      namespace: { id: 'cancel-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general',
+      namespace: { id: 'cancel-db', generation: 'one' }, transport: { toolProfile: 'general',
         runLifetime: 'durable', subagentProtocol: 2 }, root: matching,
       predecessor: matching ? { runId: matching.runId, attemptId: matching.attemptId, version: matching.version } : null })); return
   }
@@ -170,7 +170,7 @@ const server = createServer((request, response) => { void (async () => {
   const matching = current?.sessionId === sessionId ? current : undefined
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1,
-      toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'cancel-fixture' }
+      toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'cancel-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '取消审批测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: matching ? 'live' : 'persisted', eventId: matching ? `${matching.runId}:${projection.length}` : null,
       finished: matching?.status !== 'running', projection: matching ? projection : [], history: matching ? history : [], run: matching,

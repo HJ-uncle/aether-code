@@ -20,7 +20,7 @@ export function isLargeText(content: string): boolean {
   return content.length > VIRTUAL_CHARACTERS || content.split('\n', VIRTUAL_LINES + 1).length > VIRTUAL_LINES
 }
 
-/** Code and Work share the same bounded, selectable read-only surface. */
+/** Bounded, selectable read-only text preview. */
 export function TextPreview({ content, name, reveal, active = true }: {
   content: string
   name: string

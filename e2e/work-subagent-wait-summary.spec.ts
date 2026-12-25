@@ -35,19 +35,17 @@ test.describe('wait header DOM', () => {
       import { createRoot } from 'react-dom/client'
       import { AppContext } from './src/renderer/src/core/app-context'
       import { DEFAULT_SETTINGS } from './src/shared/ipc'
-      import { CompactToolRow } from './src/renderer/src/features/conversation/shared/CompactToolRow'
       import { ToolActivity } from './src/renderer/src/features/conversation/ToolActivity'
       import { serializeMessages } from './src/renderer/src/features/conversation/shared/message-export'
       const root = createRoot(document.getElementById('fixture'))
       const context = { engine: { snapshot: { mode: 'local' } }, settings: DEFAULT_SETTINGS, userSettings: DEFAULT_SETTINGS,
         ready: false, settingsLoaded: true, updateSettings: async () => { throw Error('No settings writes') } }
-      window.renderWait = ({ mode = 'work', ...tool }) => root.render(<AppContext.Provider value={context}>
-        {mode === 'work' ? <ToolActivity tool={tool} fileContext={{sessionId:'wait-fixture',workspaceRoot:'D:/fixture'}} defaultOpen={false} />
-          : <CompactToolRow tool={tool} defaultOpen={false} />}
+      window.renderWait = tool => root.render(<AppContext.Provider value={context}>
+        <ToolActivity tool={tool} fileContext={{sessionId:'wait-fixture',workspaceRoot:'D:/fixture'}} />
       </AppContext.Provider>)
       window.exportWait = tool => serializeMessages([{ id:'message',role:'assistant',content:'',thinking:'',tools:[tool],items:[],status:'done',createdAt:0 }])
     ` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
-      tsconfig: resolve(root, 'tsconfig.web.json'), loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"test"' },
+      tsconfig: resolve(root, 'tsconfig.web.json'), loader: { '.css': 'empty', '.png': 'dataurl' }, define: { 'process.env.NODE_ENV': '"test"' },
       plugins: [{ name: 'fixture-vite-imports', setup(build) {
         build.onResolve({ filter: /\?worker$/ }, args => ({ path: args.path, namespace: 'blocked-worker' }))
         build.onLoad({ filter: /.*/, namespace: 'blocked-worker' }, () => ({ contents: 'export default class { constructor() { throw Error("Editor launch forbidden") } }' }))
@@ -77,7 +75,7 @@ test.describe('wait header DOM', () => {
     await expect(page.locator('.compact-tool-row')).toBeVisible()
   }
 
-  test('one Work row identifies all targets before results arrive, retaining the count through settlement', async () => {
+  test('one row identifies all targets before results arrive, retaining the count through settlement', async () => {
     await render()
     const header = page.locator('.compact-tool-row > button')
     await expect(page.locator('.compact-tool-row')).toHaveCount(1)
@@ -101,22 +99,18 @@ test.describe('wait header DOM', () => {
     await expect(header).toHaveAttribute('aria-expanded', 'false')
   })
 
-  test('legacy single waits remain readable in Work and exported transcript', async () => {
-    for (const mode of ['work']) {
-      await render({ mode, args: '{"runId":"legacy-child","timeoutMs":1000}', state: 'done', result: 'completed' })
-      await expect(page.locator('.logline__summary')).toHaveText('1 个任务')
-      await expect(page.locator('.logline__name')).toHaveText('等待子代理')
-    }
+  test('legacy single waits remain readable in the conversation and exported transcript', async () => {
+    await render({ args: '{"runId":"legacy-child","timeoutMs":1000}', state: 'done', result: 'completed' })
+    await expect(page.locator('.logline__summary')).toHaveText('1 个任务')
+    await expect(page.locator('.logline__name')).toHaveText('等待子代理')
     const exported = await page.evaluate(value => (window as unknown as { exportWait: (tool: unknown) => string }).exportWait(value), base)
     expect(exported).toContain('等待子代理：4 个任务')
   })
 
   test('partial arguments show neither a fabricated count nor opaque JSON identifiers', async () => {
-    for (const mode of ['work']) {
-      await render({ mode, args: '{"runIds":["private-child-id",' })
-      await expect(page.locator('.logline__summary')).toHaveCount(0)
-      await expect(page.locator('.compact-tool-row > button')).not.toContainText('private-child-id')
-    }
+    await render({ args: '{"runIds":["private-child-id",' })
+    await expect(page.locator('.logline__summary')).toHaveCount(0)
+    await expect(page.locator('.compact-tool-row > button')).not.toContainText('private-child-id')
   })
 
   test('all:true wait and cancel rows display 当前全部任务 without exposing IDs', async () => {

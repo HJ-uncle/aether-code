@@ -67,7 +67,7 @@ test('真实引擎完成插件编辑、子进程测试、版本固定、导入�
     await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 45_000 })
     await page.evaluate(key => {
       localStorage.setItem(key, JSON.stringify({ tasks: [], activeTaskId: null, homeDraft: '', homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] } }))
-      localStorage.setItem('aether.app.mode','work'); localStorage.setItem('aether.work.view.v1',JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
+      localStorage.setItem('aether.work.view.v1',JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
     }, stateKey)
     await page.reload()
     await manager().getByRole('button',{ name: '新建插件', exact: true }).click()

@@ -61,8 +61,8 @@ function matchesLegacyWorkTreeKey(key: string, source: string, rootKey: string):
   }
 }
 
-/** Runtime generations expire on reconnect. Work preferences share by normalized
- * root (with legacy per-session fallback); Code keeps its connection-scoped key. */
+/** Runtime generations expire on reconnect. Task preferences share by normalized
+ * root (with per-session fallback); connection roots keep their legacy `code` key. */
 export function createFileTreeScope(mode: 'code' | 'work', source: string, sessionId: string, root: string): FileTreeScope {
   const rootKey = fileTreePathKey(root)
   const legacyKey = JSON.stringify([mode, source, sessionId, rootKey])
@@ -142,7 +142,7 @@ export function writeFileTreeMemory(scope: FileTreeScope, patch: Partial<FileTre
   }
   delete table[scope.key]
   table[scope.key] = next
-  // Keep recent scopes bounded without ever rewriting Code's legacy expandedDirs.
+  // Keep recent scopes bounded without ever rewriting the legacy expandedDirs key.
   for (const key of Object.keys(table).slice(0, Math.max(0, Object.keys(table).length - 80))) delete table[key]
   try { storage?.setItem(FILE_TREE_MEMORY_KEY, JSON.stringify(table)) } catch { /* A full/disabled store must not block browsing. */ }
   for (const listener of memoryListeners) listener(scope.key)

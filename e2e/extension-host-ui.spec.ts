@@ -110,7 +110,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (request.method !== 'GET' && path !== '/api/v1/workspace/bind') throw new Error(`Unexpected write: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'8'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: token }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'8'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: token }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '插件测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: 'persisted', eventId: null, finished: true, history: history(sessionId), projection: [], runs: [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: false, finished: true, lastEventId: null }

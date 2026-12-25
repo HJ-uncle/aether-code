@@ -395,7 +395,7 @@ interface MentionInputProps {
   className?: string
   /** Base class used by the input. Chat keeps `chat__input` by default. */
   baseClassName?: string
-  /** Keep the generic selector opt-in so keep-alive surfaces cannot collide with Code selectors. */
+  /** Keep the generic selector opt-in so keep-alive surfaces cannot collide with another mounted input. */
   includeMentionClass?: boolean
   attachmentReferences?: readonly AttachmentReference[]
   /** Same-session receipts still retained for undo/paste after an inline chip is cut. */
@@ -484,7 +484,8 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     const dropCaretRef = useRef<HTMLElement | null>(null)
     const dropPointRef = useRef<{ x: number; y: number } | null>(null)
     const caretPinRef = useRef<{ wrap: HTMLSpanElement; chip: HTMLElement; zw: Text } | null>(null)
-    const [chipMenu, setChipMenu] = useState<{ chip: HTMLElement; key: string; scope: string; x: number; y: number } | null>(null)
+    const chipMenuSeqRef = useRef(0)
+    const [chipMenu, setChipMenu] = useState<{ id: number; chip: HTMLElement; key: string; scope: string; x: number; y: number } | null>(null)
     const editHistoryRef = useRef(createMentionEditHistory())
     const restoringHistoryRef = useRef(false)
 
@@ -1853,7 +1854,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           if (!chip || !key || !event.currentTarget.contains(chip) || !mentionsRef.current.has(key)) return
           event.preventDefault(); event.stopPropagation(); releasePointerChip()
           pointerRef.current = null
-          setChipMenu({ chip, key, scope: draftScopeRef.current, x: event.clientX, y: event.clientY })
+          setChipMenu({ id: ++chipMenuSeqRef.current, chip, key, scope: draftScopeRef.current, x: event.clientX, y: event.clientY })
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || composingRef.current) return
@@ -1872,7 +1873,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           if (focusedChip && focusedMention && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
             event.preventDefault(); event.stopPropagation()
             const rect = focusedChip.getBoundingClientRect()
-            setChipMenu({ chip: focusedChip, key: focusedChip.dataset.mentionKey!, scope: draftScopeRef.current, x: rect.left, y: rect.bottom })
+            setChipMenu({ id: ++chipMenuSeqRef.current, chip: focusedChip, key: focusedChip.dataset.mentionKey!, scope: draftScopeRef.current, x: rect.left, y: rect.bottom })
             return
           }
           if ((focusedMention?.source === 'toolkit' || isResourceSource(focusedMention?.source)) && (event.key === 'Enter' || event.key === ' ')) {
@@ -2006,8 +2007,8 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
       {attachmentReferences.filter(reference => reference.file.type.startsWith('image/')).map(reference =>
         <AttachmentImageSource key={attachmentImageKey(reference)} reference={reference} root={attachmentRoot} sessionId={attachmentSessionId}
           scope={imageScope} onImage={updateAttachmentImage} />)}
-      {chipMenu && menuMention ? <ContextMenu x={chipMenu.x} y={chipMenu.y} anchor={chipMenu.chip}
-        items={menuItems} onClose={() => setChipMenu(null)} /> : null}
+      {chipMenu && menuMention ? <ContextMenu key={chipMenu.id} x={chipMenu.x} y={chipMenu.y} anchor={chipMenu.chip} closeOnAnchorPointerDown
+        items={menuItems} onClose={() => setChipMenu(current => current?.id === chipMenu.id ? null : current)} /> : null}
     </>)
   }
 )

@@ -13,7 +13,7 @@ const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'work-local-attachment-fixture', modelId = 'local-attachment-model'
 const homeId = 'work-home-692a5914-8bdb-4613-9801-051398088ede'
 const historyId = 'work-attachment-preview-history'
-const manifest = { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1 }
+const manifest = { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1 }
 interface StoredFile { path: string; name: string; type: string; size: number; attachmentId?: string }
 interface HomeState { homeSessionId: string; homeWorkspacePath: string | null; homeDraft: string; homeAttachments: StoredFile[]; homeMentions: Array<{ attachmentId?: string; displayText: string; source?: string; path?: string }> }
 interface ClipboardSnapshot { text: string; html: string; rtf: string; image: string | null }
@@ -138,7 +138,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/chat/status' ? { running: false, finished: true, lastEventId: null }
     : path === '/api/v1/chat/runs' ? { runs: [] }
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'local-preview', sessionId: owner, namespace: { id: 'test', generation: 'one' },
-      transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
+      transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/conversation/display' ? { schemaVersion: 1, grouping: 'root',
       turns: rows.map(row => ({ userMessageId: row.id, conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })),
       messages: rows, loadedTurnIds: rows.map(row => row.id), revision: `${owner}-${rows.length}`, mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' }
@@ -286,7 +286,6 @@ http.createServer((req, res) => {
       // Seed both the synchronous startup read and the later storage hydration.
       localStorage.setItem(key, JSON.stringify(state))
       if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
     }, { project, homeId })
     await page.reload(); await expect(composer()).toBeVisible(); await expect(work().getByRole('button', { name: `当前工作区：${project}`, exact: true })).toHaveAttribute('title', project)

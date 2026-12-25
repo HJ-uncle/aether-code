@@ -654,9 +654,9 @@ export interface AppSettings {
   showConversationUsage: boolean
   /** Whether follow-up next-step recommendations are generated after an assistant reply finishes. */
   showNextStepRecommendations: boolean
-  /** Whether Work mode collapses execution records into goal cards by default. */
+  /** Default goal grouping for all conversations, unless the Agent has an override. */
   taskModeWork: boolean
-  /** Whether Code mode collapses execution records into goal cards by default. */
+  /** Legacy preference retained on disk. Not used to select a layout for Aether Code. */
   taskModeCode: boolean
   /** Composer send shortcut mode: Enter sends vs Ctrl/Cmd+Enter sends. */
   sendKeyMode: SendKeyMode
@@ -757,8 +757,7 @@ export interface StandardResponse<T = unknown> {
 export interface EngineRequestInput {
   /** Opt in only after the engine confirms its incremental subagent protocol. */
   subagentProtocol?: 2
-  /** Product capability profile for this request. Code and Work share one
-   * engine process but must receive different tool registries. */
+  /** Legacy IPC field. All current requests use general; agentId selects the Agent. */
   toolProfile?: 'code' | 'general'
   /** Reject delayed requests after the user changes the active engine. */
   expectedEngine?: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
@@ -1140,7 +1139,7 @@ export interface StreamStartInput {
   flowControl?: 'ack'
   /** Resume and initial streams must use the same negotiated event contract. */
   subagentProtocol?: 2
-  /** Product capability profile for this stream. */
+  /** Legacy IPC field, normalized like EngineRequestInput.toolProfile. */
   toolProfile?: 'code' | 'general'
   expectedEngine?: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
   streamId: string

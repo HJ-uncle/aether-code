@@ -9,7 +9,7 @@
  *
  * 应答方式只有一条路：再发一次 /chat 带 toolResponse，没有专用端点。
  *    - 提问：name = 'ask_user'，output = 所选 label
- *    - 授权：name = **被拦截的真实工具名**，output 必须精确等于 'approved' / 'rejected'
+ *    - 授权：name = **被拦截的真实工具名**，普通应答为 'approved' / 'rejected'，额外选择须由引擎提供
  *      （引擎侧是严格 === 匹配，写成别的值会被当成拒绝）
  *
  * 因此这里统一成同一形状，并把「回传时要用的工具名」一并算好，
@@ -23,7 +23,7 @@ import { toolDisplayName } from './tool-labels'
 export interface PendingOption {
   /** 选项标题（选项卡第一行） */
   label: string
-  /** 回传给引擎的值（授权场景必须是 approved / rejected） */
+  /** 回传给引擎的选项值 */
   value: string
   description?: string
 }
@@ -101,8 +101,9 @@ export interface PendingInteraction {
   toolCallId: string
   /** 回传时 toolResponse.name 该填什么 */
   toolName: string
-  /** 原始工具参数仅用于审批展示；应答仍沿用原工具名与 approved/rejected。 */
+  /** 原始工具参数仅用于审批展示，不授予额外权限。 */
   args?: Record<string, unknown>
+  npmBuildApproval?: boolean
   multiSelect: boolean
   /** 问题分组（提问场景可能多组；授权场景恒为一组） */
   groups: PendingQuestionGroup[]
@@ -111,6 +112,8 @@ export interface PendingInteraction {
   /** Guardian 自动审批审查结果（升级人工确认或回退时随 pendingAction 下发）。 */
   guardianReview?: GuardianDecisionMeta
 }
+
+export const APPROVE_NPM_BUILD = 'approved_npm_build'
 
 /** 授权场景的固定选项：值必须与引擎严格匹配 */
 export const PERMISSION_OPTIONS: PendingOption[] = [
@@ -250,6 +253,8 @@ export function normalizePendingPermission(raw: unknown): PendingInteraction | n
   const sourceOptions = sourceChangeOptions(permission.options)
   const wait = sourceOptions ? sourceChangeWaitFrom(permission) : undefined
   const options = sourceOptions ?? PERMISSION_OPTIONS
+  const npmBuild = toolName === 'execute_cmd' && args?.unsandboxed === true && !sourceOptions &&
+    Array.isArray(permission.options) && permission.options.includes(APPROVE_NPM_BUILD)
   const guardianReview = normalizeGuardianDecisionMeta(permission.guardianReview ?? permission.guardian_review)
   return {
     kind: 'permission',
@@ -259,6 +264,7 @@ export function normalizePendingPermission(raw: unknown): PendingInteraction | n
     // 关键：授权回传必须用被拦截的真实工具名
     toolName,
     ...(args ? { args } : {}),
+    ...(npmBuild ? { npmBuildApproval: true } : {}),
     multiSelect: false,
     groups: [{ tab: '', question, options, multiSelect: false, allowInput: false }],
     ...(sourceOptions ? { sourceChange: { choices: sourceOptions.map(option => option.value as SourceChangeChoice), ...(wait ? { wait } : {}) } } : {}),

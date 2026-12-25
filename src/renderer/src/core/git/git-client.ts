@@ -1,4 +1,4 @@
-/** Shared task-scoped transport; legacy Code exports retain their signatures. */
+/** Shared transport for session and connection workspaces. */
 import type {
   GitBlameResult,
   GitBranchCompareResult,
@@ -37,7 +37,7 @@ import type {
 import { isRemoteEngine } from '../engine/source'
 import { withBranchMetadata } from './git-branch-metadata'
 import {
-  captureCodeGitTarget,
+  captureWorkspaceGitTarget,
   gitRead,
   gitAction,
   gitFailure,
@@ -174,7 +174,7 @@ export function createGitClient(target: GitTarget) {
     gitCloneRepository: (url: string): Promise<GitCloneResult> =>
       target.route === 'session'
         ? gitAction<GitCloneResult>(target, 'clone', { url })
-        : Promise.resolve({ success: false, error: '请使用 Code 的克隆对话框选择目标目录' }),
+        : Promise.resolve({ success: false, error: '请在克隆对话框中选择目标目录' }),
     gitLeaseStatus: (): Promise<GitLeaseResult> =>
       target.route === 'session'
         ? gitRead<GitLeaseResult>(target, 'lease')
@@ -412,8 +412,7 @@ export function createGitClient(target: GitTarget) {
           const local = await gitRead<GitBranchListResult>(target, 'list-branches')
           if (!local.success) return local
           if (!Array.isArray(local.branches)) return { success: false, error: '未获得本地分支列表，请刷新后重试' }
-          // Checking out a remote ref directly detaches HEAD. Match Code by
-          // selecting its existing local branch or creating one at that ref.
+          // Checking out a remote ref directly detaches HEAD. Use a local tracking branch.
           if (!local.branches.includes(localName)) return client.gitCreateBranch(localName, branch)
           return gitAction(target, 'checkout', { branch: localName })
         }
@@ -610,7 +609,7 @@ async function withCode<T>(
   cwd: string,
   action: (client: ScopedGitClient) => Promise<T>
 ): Promise<T> {
-  return action(createGitClient(await captureCodeGitTarget(cwd)))
+  return action(createGitClient(await captureWorkspaceGitTarget(cwd)))
 }
 export const gitInit = (cwd: string): Promise<GitResult> =>
   withCode(cwd, (client) => client.gitInit())
@@ -810,7 +809,7 @@ export const gitAddSshKey = (passphrase: string): Promise<GitResult> =>
   bridge().git.addSshKey(passphrase)
 export const gitClone = async (options: GitCloneOptions): Promise<GitCloneResult> => {
   if (!isRemoteEngine()) return bridge().git.clone(options)
-  return gitAction<GitCloneResult>(await captureCodeGitTarget(), 'clone', {
+  return gitAction<GitCloneResult>(await captureWorkspaceGitTarget(), 'clone', {
     url: options.url
   })
 }

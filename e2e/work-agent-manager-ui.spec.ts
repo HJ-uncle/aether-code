@@ -20,6 +20,7 @@ interface AgentConfig {
 type AgentPayload = Omit<AgentConfig, 'id'>
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'disposable-agent-manager-ui-token', modelId = 'agent-manager-model', workspace = 'D:\\fixtures\\agent-manager'
+const fixtureTaskId = 'work-agent-locked'
 const alpha: AgentConfig = { id: 'agent-review', name: '资料审阅助手', description: '检查来源、结论与交付材料',
   systemPrompt: '逐项核对事实。\n保留来源并标明尚未核实的信息。', model: modelId, temperature: 0.4,
   skills: ['文档审阅', 'missing-skill'], mcpServers: ['mcp-docs', 'missing-mcp'],
@@ -48,6 +49,7 @@ const skills = [
 ]
 const mcpServers = [{ id: 'mcp-docs', name: '团队文档', description: '读取团队文档资料', enabled: true }]
 const knowledgeBases = [{ id: 'kb-team', name: '团队知识库', description: '已核实的团队知识', documentCount: 12, createdAt: 1 }]
+let agentListReads = 0, developerDetailReads = 0, failNextAgentList = false
 let agents = structuredClone(initialAgents), seededTask: SessionTask | null = null
 const mutations: Array<{ method: string; id: string; body: unknown }> = [], errors: string[] = [], forbidden: string[] = []
 const workspaceBindings: Array<{ sessionId: string; workspaceRoot: string }> = []
@@ -63,9 +65,9 @@ function payload(value: unknown): AgentPayload {
 function currentRun(id: string): RootRun | null {
   if (seededTask?.id !== id) return null
   return { schemaVersion: 1, runId: `run-${id}`, sessionId: id, turnId: `turn-${id}`, userMessageId: `user-${id}`,
-    assistantMessageId: `assistant-${id}`, seq: 1, version: 2, status: 'succeeded', modelId, pending: [],
+    assistantMessageId: `assistant-${id}`, seq: 1, version: 2, status: seededTask.status === 'running' ? 'running' : 'succeeded', modelId, pending: [],
     workspacePaths: [workspace], createdAt: seededTask.createdAt, updatedAt: seededTask.updatedAt,
-    startedAt: seededTask.createdAt, finishedAt: seededTask.updatedAt }
+    startedAt: seededTask.createdAt, finishedAt: seededTask.status === 'running' ? undefined : seededTask.updatedAt }
 }
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, id = url.searchParams.get('sessionId') ?? ''
@@ -76,8 +78,7 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
-  // The remote Code workspace bootstraps before Work is selected; both modes
-  // may bind only the directory owned by this disposable fixture.
+  // Every session may bind only the directory owned by this disposable fixture.
   if (request.method === 'POST' && path === '/api/v1/workspace/bind') {
     if (!record(body) || typeof body.sessionId !== 'string' || !body.sessionId.trim() || body.workspaceRoot !== workspace ||
       Object.keys(body).some(key => key !== 'sessionId' && key !== 'workspaceRoot'))
@@ -85,14 +86,29 @@ const server = createServer((request, response) => { void (async () => {
     workspaceBindings.push({ sessionId: body.sessionId, workspaceRoot: workspace })
     response.end(envelope({ workspaceRoot: workspace, bindingEpoch: 'one', contractVersion: 2 })); return
   }
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') {
+    // An activation can finish after the next test has already seeded Home.
+    if (!record(body) || typeof body.owner !== 'string' || (body.path !== '' && (body.path !== workspace || body.sessionId !== fixtureTaskId)))
+      throw new Error(`Unexpected codegraph target: ${JSON.stringify(body)}`)
+    response.end(envelope({})); return
+  }
   const agentPath = /^\/api\/v1\/agents(?:\/([^/]+))?$/.exec(path)
   if (agentPath) {
     const target = agentPath[1] ? decodeURIComponent(agentPath[1]) : ''
+    if (request.headers['x-aether-tool-profile'] !== undefined) throw new Error('Agent requests must not select a legacy tool profile')
+    if (!target && request.method === 'GET') {
+      agentListReads++
+      if (failNextAgentList) {
+        failNextAgentList = false
+        response.writeHead(503).end(JSON.stringify({ code: 503, message: 'Temporary catalogue failure' })); return
+      }
+    }
     if (target === 'builtin:developer') {
       if (request.method !== 'GET') throw new Error('A read-only built-in Agent must not be mutated')
-      response.end(envelope({ id: target, name: '开发助手', builtIn: true, readOnly: true })); return
+      developerDetailReads++
+      response.end(envelope({ id: target, name: 'Aether Code', builtIn: true, readOnly: true })); return
     }
-    if (request.method === 'GET') { response.end(envelope(target ? agents.find(agent => agent.id === target) : [{ id: 'builtin:developer', name: '开发助手',
+    if (request.method === 'GET') { response.end(envelope(target ? agents.find(agent => agent.id === target) : [{ id: 'builtin:developer', name: 'Aether Code',
       description: '在当前工作区理解需求、修改代码、运行验证并说明结果。', builtIn: true, readOnly: true,
       allowedTools: ['read_file', 'write_file', 'run_command'] }, ...agents])); return }
     if (request.method === 'POST' && !target) {
@@ -115,17 +131,24 @@ const server = createServer((request, response) => { void (async () => {
     { id: current.userMessageId, role: 'user', content: seededTask!.title, createdAt: current.createdAt, conversationId: current.turnId, metadata: { rootRunId: current.runId } },
     { id: current.assistantMessageId, role: 'assistant', content: '已完成资料审阅。', createdAt: current.updatedAt, conversationId: current.turnId, metadata: { rootRunId: current.runId } },
   ] : []
-  if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
+  const running = current?.status === 'running'
+  if (running) rows.pop() // The assistant message is not yet committed.
+  if (path === '/api/v1/chat/stream') {
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (running) response.flushHeaders()
+    else response.end('data: [DONE]\n\n')
+    return
+  }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'a'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'agent-manager-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'a'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'agent-manager-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '配置测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/tools' ? tools
     : path === '/api/v1/skills' ? { list: skills }
     : path === '/api/v1/mcp/servers' ? mcpServers
     : path === '/api/v1/knowledge/bases' ? knowledgeBases
-    : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
+    : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: running ? 'live' : 'persisted', eventId: null, finished: !running,
       history: rows, projection: [], run: current, runs: current ? [current] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
-    : path === '/api/v1/chat/status' ? { running: false, finished: true, run: current, lastEventId: null }
+    : path === '/api/v1/chat/status' ? { running, finished: !running, run: current, lastEventId: null }
     : path === '/api/v1/chat/runs' ? { runs: current ? [current] : [] }
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/display' ? { schemaVersion: 1, grouping: 'root', turns: current ? [{ userMessageId: current.userMessageId, conversationId: current.turnId, preview: seededTask!.title, createdAt: current.createdAt }] : [], messages: rows,
@@ -149,9 +172,16 @@ const server = createServer((request, response) => { void (async () => {
 
 const manager = (): Locator => page.locator('.work-agent-manager-page')
 const form = (): Locator => page.locator('.work-agent-manager__form')
-const state = (): Promise<SessionState> => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState, storageKey)
+const state = (): Promise<SessionState> => page.evaluate(async key => {
+  return (await window.aether.storage.loadAll()).entries[key] as SessionState
+}, storageKey)
+const editRow = (name: string): Locator => manager().locator('.work-agent-manager__choose').and(
+  page.getByRole('button', { name: `编辑 Agent ${name}`, exact: true })
+)
 const tab = (name: string): Locator => form().getByRole('tab', { name: new RegExp(`^${name}`) })
 const checkbox = (name: string): Locator => form().getByRole('checkbox', { name, exact: true })
+const resource = (group: '技能' | 'MCP 服务' | '知识库', name: string): Locator =>
+  form().getByRole('group', { name: group, exact: true }).getByRole('checkbox', { name, exact: true })
 const temperature = (): Locator => form().getByRole('spinbutton', { name: '温度', exact: true })
 const templateSelector = (): Locator => form().getByRole('button', { name: 'Agent 模板', exact: true })
 async function chooseTemplate(label: string): Promise<void> {
@@ -194,18 +224,18 @@ async function assertSemanticButtonStates(button: Locator, kind: 'primary' | 'da
     await page.mouse.move(10, 80); await page.mouse.up()
   }
 }
-async function seed(options: { locked?: boolean; page?: 'agents' | 'home'; selectedId?: string } = {}): Promise<void> {
+async function seed(options: { task?: 'done' | 'running'; page?: 'agents' | 'home'; selectedId?: string } = {}): Promise<void> {
   const timestamp = Date.now() - 60_000
-  seededTask = options.locked ? { id: 'work-agent-locked', title: '已启动且固定 Agent 的任务', status: 'done', agentId: alpha.id,
+  seededTask = options.task ? { id: fixtureTaskId, title: '已有会话的资料审阅任务', status: options.task, agentId: alpha.id,
     agentLocked: true, workspacePath: workspace, createdAt: timestamp, updatedAt: timestamp, draft: '', modelId, attachments: [], sources: [] } : null
   await page.evaluate(({ storageKey, task, selectedId, destination, workspace }) => {
-    localStorage.setItem(storageKey, JSON.stringify({ tasks: task ? [task] : [], activeTaskId: task?.id ?? null,
-      homeDraft: '', homeWorkspacePath: workspace, homeAgentId: selectedId ?? '' }))
-    localStorage.setItem('aether.app.mode', 'work')
+    if (!window.aether.storage.set(storageKey, { tasks: task ? [task] : [], activeTaskId: task?.id ?? null,
+      homeDraft: '', homeWorkspacePath: workspace, homeAgentId: selectedId ?? '' })) throw new Error('Could not seed the isolated session')
+    window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: destination, collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { storageKey, task: seededTask, selectedId: options.selectedId, destination: options.page ?? 'agents', workspace })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
-  if ((options.page ?? 'agents') === 'agents') await expect(manager().getByRole('button', { name: `编辑 Agent ${alpha.name}`, exact: true })).toBeVisible()
+  if ((options.page ?? 'agents') === 'agents') await expect(editRow(alpha.name)).toBeVisible()
 }
 async function setWindow(width: number, height: number): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, size) => {
@@ -213,8 +243,13 @@ async function setWindow(width: number, height: number): Promise<void> {
   }, { width, height })
   await expect.poll(() => page.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual({ width, height })
 }
+async function openFromMore(name: 'Agent' | '设置'): Promise<void> {
+  const navigation = page.getByRole('complementary', { name: '应用导航' })
+  await navigation.getByRole('button', { name: /^更多(?:（当前：Agent）)?$/ }).click()
+  await navigation.getByRole('region', { name: '更多功能' }).getByRole('button', { name, exact: true }).click()
+}
 async function appearance(value: 'light' | 'dark'): Promise<void> {
-  await page.locator('.work-sidebar').getByRole('button', { name: '设置', exact: true }).click()
+  await openFromMore('设置')
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await settings.getByRole('tab', { name: '外观', exact: true }).click()
   await settings.getByRole('radio', { name: value === 'light' ? '浅色' : '深色', exact: true }).click()
@@ -246,7 +281,7 @@ async function shot(name: string): Promise<void> {
   await test.info().attach(name, { path, contentType: 'image/png' })
 }
 async function edit(agent: AgentConfig): Promise<void> {
-  await manager().getByRole('button', { name: `编辑 Agent ${agent.name}`, exact: true }).click()
+  await editRow(agent.name).click()
   await expect(form().getByLabel('名称', { exact: true })).toHaveValue(agent.name)
 }
 
@@ -313,11 +348,73 @@ test.describe.serial('Work Agent 管理', () => {
     }
   })
 
+  test('侧栏按需读取 Agent，切换身份保留原会话并复用目录', async () => {
+    // Simulate a pre-upgrade preference, not an instruction to switch UI.
+    await page.evaluate(() => localStorage.setItem('aether.app.mode', 'code'))
+    agentListReads = developerDetailReads = 0
+    await seed({ page: 'home', task: 'done' })
+    const trigger = page.getByRole('button', { name: '切换 Agent', exact: true })
+    const menu = page.getByRole('menu', { name: '选择 Agent', exact: true })
+    await expect(trigger).toContainText(alpha.name)
+    expect(await page.evaluate(() => localStorage.getItem('aether.app.mode'))).toBeNull()
+    await expect(page.getByText('已完成资料审阅。', { exact: true })).toBeVisible()
+    expect(agentListReads).toBe(0)
+    await trigger.click()
+    await expect(menu.getByRole('menuitemradio', { name: new RegExp(alpha.name) })).toHaveAttribute('aria-checked', 'true')
+    await expect(menu.getByRole('menuitemradio')).toHaveCount(initialAgents.length + 2)
+    expect(agentListReads).toBe(1)
+    await page.keyboard.press('Escape'); await expect(menu).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    await trigger.press('ArrowDown')
+    await expect(menu.getByRole('menuitemradio', { name: new RegExp(alpha.name) })).toBeFocused()
+    await page.keyboard.press('Home'); await page.keyboard.press('ArrowDown')
+    await expect(menu.getByRole('menuitemradio', { name: /Aether Code/ })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(trigger).toBeFocused()
+    await expect(trigger).toContainText('Aether Code')
+    await expect.poll(async () => (await state()).tasks.find(task => task.id === seededTask!.id)?.agentId).toBe('builtin:developer')
+    await trigger.click()
+    await expect(menu.getByRole('menuitemradio', { name: /Aether Code/ })).toHaveAttribute('aria-checked', 'true')
+    await menu.getByRole('menuitemradio', { name: /Aether Work/ }).click()
+    await expect(trigger).toContainText('Aether Work')
+    await expect.poll(async () => (await state()).tasks.find(task => task.id === seededTask!.id)?.agentId).toBe('')
+    const saved = await state()
+    expect(saved.activeTaskId).toBe(seededTask!.id)
+    expect(saved.tasks).toMatchObject([{ id: seededTask!.id, title: seededTask!.title, workspacePath: workspace }])
+    await expect(page.getByText('已完成资料审阅。', { exact: true })).toBeVisible()
+    expect(developerDetailReads).toBe(0)
+    const input = page.getByRole('textbox', { name: '继续对话', exact: true })
+    await input.fill('@agent')
+    const collaborators = page.getByRole('group', { name: '协作 Agent', exact: true })
+    await expect(collaborators.getByRole('option').filter({ hasText: alpha.name })).toBeVisible()
+    await expect(collaborators).not.toContainText('Aether Code')
+    await expect(collaborators.getByRole('option').filter({ hasText: '调研' }).first()).toBeVisible()
+    await page.keyboard.press('Escape')
+    expect(agentListReads).toBe(1)
+    expect(mutations).toEqual([])
+  })
+
+  test('自定义 Agent 读取失败时保留内置选择，可原地重试', async () => {
+    await seed({ page: 'home' })
+    const trigger = page.getByRole('button', { name: '切换 Agent', exact: true })
+    await expect(trigger).toContainText('Aether Work')
+    const before = agentListReads
+    failNextAgentList = true
+    await trigger.click()
+    const menu = page.getByRole('menu', { name: '选择 Agent', exact: true })
+    await expect(menu.getByRole('menuitemradio', { name: /Aether Code/ })).toBeEnabled()
+    await menu.getByRole('menuitem', { name: /重试加载 Agent/ }).click()
+    await menu.getByRole('menuitemradio', { name: new RegExp(beta.name) }).click()
+    await expect.poll(async () => (await state()).homeAgentId).toBe(beta.id)
+    await expect(trigger).toContainText(beta.name)
+    expect(agentListReads - before).toBe(2)
+  })
+
   test('连续列表可搜索，主行编辑和右侧选用互不误触', async () => {
     const search = manager().getByRole('textbox', { name: '搜索 Agent', exact: true })
     await search.fill('客户说明')
-    await expect(manager().getByRole('button', { name: `编辑 Agent ${beta.name}`, exact: true })).toHaveCount(1)
-    await expect(manager().getByRole('button', { name: `编辑 Agent ${alpha.name}`, exact: true })).toHaveCount(0)
+    await expect(editRow(beta.name)).toHaveCount(1)
+    await expect(editRow(alpha.name)).toHaveCount(0)
     await edit(beta); expect((await state()).homeAgentId).toBe(''); expect(mutations).toEqual([])
     await expect(templateSelector()).toHaveCount(0)
     await form().getByLabel('名称', { exact: true }).fill('临时修改后将恢复')
@@ -330,20 +427,21 @@ test.describe.serial('Work Agent 管理', () => {
     expect(mutations).toEqual([])
   })
 
-  test('内置开发助手 可选但默认不选中，且没有编辑或删除入口', async () => {
-    const system = manager().getByRole('region', { name: '系统', exact: true })
-    const choose = system.getByRole('button', { name: '使用 Agent 开发助手', exact: true })
-    await expect(choose).toBeVisible()
-    await expect(choose).toContainText('内置 · 只读')
-    await expect(system.locator('.is-selected')).toContainText('默认助手')
+  test('内置 Aether Code 仅从选择菜单切换，不出现在自定义助手管理列表', async () => {
+    await expect(manager().getByRole('list', { name: '可用 Agent' }).getByRole('listitem')).toHaveCount(initialAgents.length)
+    await expect(manager()).toContainText(`${initialAgents.length} 个自定义助手`)
+    await expect(manager()).not.toContainText('Aether Code')
+    await expect(manager().getByRole('button', { name: /(?:编辑|删除) Agent Aether Code/ })).toHaveCount(0)
     expect((await state()).homeAgentId).toBe('')
-    await expect(manager().getByRole('button', { name: '编辑 Agent 开发助手', exact: true })).toHaveCount(0)
-    await expect(manager().getByRole('button', { name: '开发助手的操作', exact: true })).toHaveCount(0)
+    const trigger = page.getByRole('button', { name: '切换 Agent', exact: true })
+    await trigger.click()
+    const menu = page.getByRole('menu', { name: '选择 Agent', exact: true })
+    await expect(menu.getByRole('menuitemradio', { name: /Aether Work/ })).toHaveAttribute('aria-checked', 'true')
+    const choose = menu.getByRole('menuitemradio', { name: /Aether Code/ })
+    await expect(choose).toHaveAttribute('aria-checked', 'false')
     await choose.click()
     await expect.poll(async () => (await state()).homeAgentId).toBe('builtin:developer')
     expect(mutations).toEqual([])
-    await seed({ locked: true })
-    await expect(manager().getByRole('button', { name: '使用 Agent 开发助手', exact: true })).toBeDisabled()
   })
 
   test('新建 Agent 保留引擎默认工具并提交完整配置和资源标识', async () => {
@@ -358,16 +456,16 @@ test.describe.serial('Work Agent 管理', () => {
     await form().getByRole('button', { name: 'Agent 默认模型', exact: true }).click()
     await page.getByRole('menuitem', { name: '配置测试模型', exact: true }).click()
     await shot('agent-create-basics')
-    await tab('资源绑定').click(); await checkbox('报告写作').check(); await expect(checkbox('停用技能')).toHaveCount(0)
+    await tab('资源绑定').click(); await resource('技能', '报告写作').check(); await expect(resource('技能', '停用技能')).toHaveCount(0)
     await shot('agent-create-resources')
-    await form().getByRole('button', { name: /^MCP 服务/ }).click(); await checkbox('团队文档').check()
-    await form().getByRole('button', { name: /^知识库/ }).click(); await checkbox('团队知识库').check()
+    await resource('MCP 服务', '团队文档').check()
+    await resource('知识库', '团队知识库').check()
     await tab('工具权限').click(); await selectToolCategory('文件与搜索')
     await expect(checkbox('读取文件')).toBeChecked(); await expect(checkbox('写入文件')).toBeChecked()
     await selectToolCategory('终端命令')
     await expect(checkbox('运行命令')).not.toBeChecked(); await expect(checkbox('内部计划控制')).toHaveCount(0)
     await checkbox('运行命令').check()
-    await form().getByRole('button', { name: '使用默认助手工具', exact: true }).click()
+    await form().getByRole('button', { name: '使用 Aether Work 工具', exact: true }).click()
     await selectToolCategory('文件与搜索')
     await expect(checkbox('读取文件')).toBeChecked(); await expect(checkbox('写入文件')).toBeChecked()
     await selectToolCategory('终端命令')
@@ -379,7 +477,7 @@ test.describe.serial('Work Agent 管理', () => {
     expect(mutations[0]).toEqual({ method: 'POST', id: 'created-agent-1', body: expected })
     expect(agents.find(agent => agent.id === 'created-agent-1')).toEqual({ ...expected, id: 'created-agent-1' })
     await expect(form()).toHaveCount(0); await page.reload()
-    await expect(manager().getByRole('button', { name: `编辑 Agent ${expected.name}`, exact: true })).toBeVisible()
+    await expect(editRow(expected.name)).toBeVisible()
   })
 
   test('五种场景模板填充完整内容，直接切回空白不提交或触发多余确认', async () => {
@@ -409,9 +507,9 @@ test.describe.serial('Work Agent 管理', () => {
     await chooseTemplate('软件开发工程师')
     await form().getByRole('button', { name: 'Agent 默认模型', exact: true }).click()
     await page.getByRole('menuitem', { name: '配置测试模型', exact: true }).click()
-    await tab('资源绑定').click(); await checkbox('报告写作').check()
-    await form().getByRole('button', { name: /^MCP 服务/ }).click(); await checkbox('团队文档').check()
-    await form().getByRole('button', { name: /^知识库/ }).click(); await checkbox('团队知识库').check()
+    await tab('资源绑定').click(); await resource('技能', '报告写作').check()
+    await resource('MCP 服务', '团队文档').check()
+    await resource('知识库', '团队知识库').check()
     await tab('工具权限').click(); await selectToolCategory('文件与搜索')
     await expect(checkbox('读取文件')).toBeChecked(); await expect(checkbox('写入文件')).toBeChecked()
     await selectToolCategory('终端命令')
@@ -437,10 +535,10 @@ test.describe.serial('Work Agent 管理', () => {
     const template = SESSION_AGENT_TEMPLATES.find(item => item.id === 'research-analyst')!
     await assertTemplate(template)
     await expect(form().getByRole('button', { name: 'Agent 默认模型', exact: true })).toContainText('配置测试模型')
-    await tab('资源绑定').click(); await form().getByRole('button', { name: /^技能/ }).click()
-    await expect(checkbox('报告写作')).toBeChecked()
-    await form().getByRole('button', { name: /^MCP 服务/ }).click(); await expect(checkbox('团队文档')).toBeChecked()
-    await form().getByRole('button', { name: /^知识库/ }).click(); await expect(checkbox('团队知识库')).toBeChecked()
+    await tab('资源绑定').click()
+    await expect(resource('技能', '报告写作')).toBeChecked()
+    await expect(resource('MCP 服务', '团队文档')).toBeChecked()
+    await expect(resource('知识库', '团队知识库')).toBeChecked()
     await tab('工具权限').click(); await selectToolCategory('文件与搜索')
     for (const name of ['读取文件', '写入文件']) await expect(checkbox(name)).toBeChecked()
     await selectToolCategory('终端命令'); await expect(checkbox('运行命令')).toBeChecked()
@@ -474,9 +572,9 @@ test.describe.serial('Work Agent 管理', () => {
   test('编辑保留缺失资源，取消和返回确认不会悄悄丢失配置', async () => {
     await edit(alpha)
     await form().getByLabel('名称', { exact: true }).fill('资料审阅助手 · 更新')
-    await tab('资源绑定').click(); await expect(checkbox('missing-skill')).toBeChecked()
-    await form().getByRole('button', { name: /^MCP 服务/ }).click(); await expect(checkbox('missing-mcp')).toBeChecked()
-    await form().getByRole('button', { name: /^知识库/ }).click(); await expect(checkbox('missing-knowledge')).toBeChecked()
+    await tab('资源绑定').click(); await expect(resource('技能', 'missing-skill')).toBeChecked()
+    await expect(resource('MCP 服务', 'missing-mcp')).toBeChecked()
+    await expect(resource('知识库', 'missing-knowledge')).toBeChecked()
     await tab('工具权限').click(); await selectToolCategory('其它工具'); await expect(checkbox('legacy_tool')).toBeChecked()
     await page.getByRole('button', { name: '取消', exact: true }).click()
     const discard = page.getByRole('dialog', { name: '放弃修改？', exact: true })
@@ -608,16 +706,23 @@ test.describe.serial('Work Agent 管理', () => {
     await expect.poll(() => mutations).toEqual([{ method: 'PUT', id, body: { ...original, allowedTools: ['read_file'] } }])
   })
 
-  test('选择弹窗保持编辑与选用独立，标记尺寸固定且删除只影响确认目标', async () => {
+  test('管理页编辑与选用独立，标记尺寸固定且确认删除后侧栏及时刷新', async () => {
+    const openManager = async (): Promise<void> => {
+      await openFromMore('Agent')
+      await expect(editRow(alpha.name)).toBeVisible()
+    }
     await seed({ page: 'home', selectedId: alpha.id })
-    await page.getByRole('button', { name: '管理与选择 Agent', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '自定义 Agent', exact: true })
-    await expect(dialog).toBeVisible()
-    const chosen = dialog.getByRole('button', { name: `使用 Agent ${alpha.name}`, exact: true }).locator('.work-agent-manager__picked')
+    const trigger = page.getByRole('button', { name: '切换 Agent', exact: true })
+    const menu = page.getByRole('menu', { name: '选择 Agent', exact: true })
+    const alphaOption = menu.getByRole('menuitemradio', { name: new RegExp(alpha.name) })
+    await trigger.click()
+    await expect(alphaOption).toHaveAttribute('aria-checked', 'true')
+    await page.keyboard.press('Escape'); await expect(menu).toHaveCount(0)
+    await openManager()
+    const chosen = editRow(alpha.name).locator('.work-agent-manager__picked')
     const box = await chosen.boundingBox(); expect(box?.width).toBeCloseTo(20, 0); expect(box?.height).toBeCloseTo(20, 0)
-    await shot('agent-picker-list')
-    await dialog.getByRole('button', { name: `编辑 Agent ${beta.name}`, exact: true }).click()
-    await expect(form().getByLabel('名称', { exact: true })).toHaveValue(beta.name)
+    await shot('agent-manager-list')
+    await edit(beta)
     expect((await state()).homeAgentId).toBe(alpha.id)
     await tab('工具权限').click(); await selectToolCategory('其它工具')
     const toolList = form().locator('.work-agent-manager__binding-list')
@@ -629,42 +734,44 @@ test.describe.serial('Work Agent 管理', () => {
     await expect.poll(() => toolList.evaluate(element => element.scrollTop)).toBeGreaterThan(100)
     await expect(toolSearch).toBeInViewport()
     await expect(page.getByRole('button', { name: '保存 Agent', exact: true })).toBeInViewport()
-    await shot('agent-picker-editor-tools')
+    await shot('agent-manager-editor-tools')
     await tab('基础配置').click()
     await expect(form().getByLabel('名称', { exact: true })).toHaveValue(beta.name)
-    await shot('agent-picker-editor-basics')
+    await shot('agent-manager-editor-basics')
     await page.getByRole('button', { name: '取消', exact: true }).click(); await expect(form()).toHaveCount(0)
-    await dialog.getByRole('button', { name: `${beta.name}的操作`, exact: true }).click()
-    await page.getByRole('menuitem', { name: '删除 Agent', exact: true }).click()
+    await manager().getByRole('button', { name: `删除 Agent ${beta.name}`, exact: true }).click()
     const deletion = page.getByRole('dialog', { name: '删除 Agent', exact: true })
     await expect(deletion).toContainText(beta.name); await deletion.getByRole('button', { name: '取消', exact: true }).click()
     await expect(deletion).toHaveCount(0); expect(mutations).toEqual([])
-    await dialog.getByRole('button', { name: `使用 Agent ${beta.name}`, exact: true }).click()
-    await expect(dialog).toHaveCount(0); await expect.poll(async () => (await state()).homeAgentId).toBe(beta.id)
-    await page.getByRole('button', { name: '管理与选择 Agent', exact: true }).click()
-    await dialog.getByRole('button', { name: `${alpha.name}的操作`, exact: true }).click()
-    await page.getByRole('menuitem', { name: '删除 Agent', exact: true }).click()
+    await manager().getByRole('button', { name: `使用 Agent ${beta.name}`, exact: true }).click()
+    await expect(manager()).toHaveCount(0); await expect.poll(async () => (await state()).homeAgentId).toBe(beta.id)
+    await openManager()
+    await manager().getByRole('button', { name: `删除 Agent ${alpha.name}`, exact: true }).click()
     await expect(deletion).toContainText(alpha.name)
     await assertSemanticButtonStates(deletion.getByRole('button', { name: '删除', exact: true }), 'danger')
     await deletion.getByRole('button', { name: '删除', exact: true }).click()
     await expect.poll(() => mutations).toEqual([{ method: 'DELETE', id: alpha.id, body: null }])
-    await expect(dialog.getByRole('button', { name: `使用 Agent ${alpha.name}`, exact: true })).toHaveCount(0)
+    await expect(manager().getByRole('button', { name: `使用 Agent ${alpha.name}`, exact: true })).toHaveCount(0)
+    await expect(editRow(beta.name)).toBeVisible()
+    await trigger.click()
+    await expect(menu.getByRole('menuitemradio', { name: new RegExp(beta.name) })).toHaveAttribute('aria-checked', 'true')
+    await expect(alphaOption).toHaveCount(0)
     expect(agents.some(agent => agent.id === alpha.id)).toBe(false)
     expect(agents.find(agent => agent.id === beta.id)).toEqual(beta); expect((await state()).homeAgentId).toBe(beta.id)
   })
 
-  test('已固定 Agent 的任务仍能编辑配置，但不可换绑或删除当前 Agent', async () => {
-    await seed({ locked: true })
+  test('运行中可编辑配置，但不可切换或删除当前 Agent', async () => {
+    await seed({ task: 'running' })
+    await expect(page.getByRole('button', { name: '切换 Agent', exact: true })).toBeDisabled()
     await expect(manager().getByRole('button', { name: `使用 Agent ${alpha.name}`, exact: true })).toBeDisabled()
     await expect(manager().getByRole('button', { name: `使用 Agent ${beta.name}`, exact: true })).toBeDisabled()
-    await expect(manager().getByRole('button', { name: `编辑 Agent ${alpha.name}`, exact: true })).toBeEnabled()
-    await manager().getByRole('button', { name: `${alpha.name}的操作`, exact: true }).click()
-    await expect(page.getByRole('menuitem', { name: '删除 Agent', exact: true })).toBeDisabled()
-    await page.keyboard.press('Escape'); await edit(alpha)
+    await expect(editRow(alpha.name)).toBeEnabled()
+    await expect(manager().getByRole('button', { name: `删除 Agent ${alpha.name}`, exact: true })).toBeDisabled()
+    await edit(alpha)
     await form().getByLabel('用途', { exact: true }).fill('保留已固定身份并更新用途')
     await page.getByRole('button', { name: '保存 Agent', exact: true }).click(); await expect.poll(() => mutations.length).toBe(1)
     expect(mutations[0].method).toBe('PUT'); expect(mutations[0].id).toBe(alpha.id)
-    const current = await state(); expect(current.activeTaskId).toBe('work-agent-locked')
+    const current = await state(); expect(current.activeTaskId).toBe(fixtureTaskId)
     expect(current.tasks.find(task => task.id === current.activeTaskId)?.agentId).toBe(alpha.id)
   })
 

@@ -1,4 +1,4 @@
-/* A single motion contract for Code and Work. Positioning transforms remain
+/* Shared workbench motion contract. Positioning transforms remain
  * untouched: translate is independent of transforms used by portals/editors. */
 :root [data-motion-state] {
   --motion-offset-x: 0px;

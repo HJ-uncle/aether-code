@@ -267,10 +267,6 @@ export interface QueuedMessage {
   reason?: string
 }
 
-/** 队列发送模式：serial 按序逐条 / batch 合并成一条；localStorage 持久化 */
-export type QueueSendMode = 'serial' | 'batch'
-
-
 export interface SendOptions {
   sessionId: string
   /** Authored chips for durable queue editing; the direct wire message is already serialized. */
@@ -366,9 +362,7 @@ export interface DisplayReadOptions {
 
 const DISPLAY_HISTORY_COMMIT_DELAY_MS = 32
 
-export function useChat(options: {
-  commandOwner?: 'work'
-} = {}): {
+export function useChat(): {
   messages: ChatMessage[]
   /** Authoritative lifetime billing plus only usage added after the current snapshot. */
   sessionUsage: UsageTotal
@@ -458,29 +452,6 @@ export function useChat(options: {
   truncateFrom: (sessionId: string, userMessage: ChatMessage, onHistoryChanged?: () => void) => Promise<void>
   /** 消息级回退：恢复该消息之后的所有文件改动（含 kept）并截断对话，不自动重发 */
   revertFrom: (sessionId: string, userMessage: ChatMessage, onHistoryChanged?: () => void) => Promise<boolean>
-  /** 合并发送：把排队中的消息与本条合并成一条立即发出（流中时合并全部队列） */
-  mergeAndSend: (text: string, options: SendOptions) => Promise<void>
-  /** 当前排队中的消息（供队列托盘渲染） */
-  queue: QueuedMessage[]
-  /** 从队列移除一条 */
-  removeQueued: (id: string) => Promise<void>
-  /** 清空队列（不影响正在跑的回合） */
-  clearQueue: () => Promise<void>
-  /** 编辑队列中一条消息的正文与附件 */
-  updateQueued: (id: string, text: string, attachments: ChatAttachment[]) => Promise<void>
-  /** 拖拽排序：把 fromIndex 的消息挪到 toIndex */
-  moveQueued: (fromIndex: number, toIndex: number) => Promise<void>
-  /** 手动发出队列：空闲时按当前模式（serial 发队首 / batch 合并全部）立即发送 */
-  flushQueue: () => Promise<void>
-  mergeQueued: () => Promise<void>
-  queueState: { ready: boolean; saving: boolean; paused: boolean; unknown: boolean; error: string | null }
-  pauseQueue: () => Promise<void>
-  reconcileQueue: (retryIfAbsent?: boolean) => Promise<void>
-  /**
-   * 运行中切换模型时，把队列里所有待发消息的模型改写为新模型
-   * （已发出的回合不受影响，避免出现「正在运行的模型显示成后选的模型」）
-   */
-  retargetQueuedModel: (model: string, sessionId: string) => Promise<void>
   /**
    * 恢复断开的流（刷新页面 / 切回会话后调用）。
    * 返回 true 表示该会话确有进行中的流且已成功挂接；false 表示无需恢复。
@@ -493,10 +464,6 @@ export function useChat(options: {
   /** Detach the active view (e.g. navigating Home or deleting the active session). */
   detachView: (options?: { sessionId?: string; saveSnapshot?: boolean }) => void
 } {
-  // Work is the sole mounted chat owner after Code mode removal. Keep the
-  // optional argument for callers compiled against the older hook contract,
-  // but default every unscoped consumer to the surviving Work transport.
-  const commandOwner = options.commandOwner ?? 'work'
   const renderSource = getEngineSource()
   const sourceRef = useRef(renderSource)
   const [messages, dispatchMessages] = useState<ChatMessage[]>([])
@@ -1079,30 +1046,30 @@ export function useChat(options: {
       void flushPendingDeleteRef.current(pendingDeleteRef.current.sessionId)
     }
     if (viewSessionRef.current === sessionId) {
-      activateCommandSession(sessionId, commandOwner)
+      activateCommandSession(sessionId, 'work')
       return
     }
     if (viewSessionRef.current) freezeCurrentView(viewSessionRef.current)
-    activateCommandSession(sessionId, commandOwner)
+    activateCommandSession(sessionId, 'work')
     const oldStream = activeStreamRef.current
     invalidateRecovery()
     resetViewState(sessionId)
     // Detach only this client. The server owns the old run's eventual outcome.
     if (oldStream) void engine.abortStream(oldStream)
-  }, [commandOwner, freezeCurrentView, invalidateRecovery, resetViewState])
+  }, [freezeCurrentView, invalidateRecovery, resetViewState])
 
   const hydrateCachedView = useCallback((sessionId: string, opts?: CachedViewOptions): boolean => {
     const source = getEngineSource()
     if (!sessionId || !isEngineReady() || renderSource !== source) return false
     const storageKey = getEngineStorageKey()
     if (viewSessionRef.current === sessionId) {
-      activateCommandSession(sessionId, commandOwner)
+      activateCommandSession(sessionId, 'work')
       return restoredSessionRef.current === sessionId && !historyErrorRef.current
     }
     const cached = sessionViewCache.get(source, storageKey, sessionId)
     if (!cached || shouldSkipCachedView(cached, opts)) return false
     if (viewSessionRef.current) freezeCurrentView(viewSessionRef.current)
-    activateCommandSession(sessionId, commandOwner)
+    activateCommandSession(sessionId, 'work')
     const oldStream = activeStreamRef.current
     invalidateRecovery()
     streamBatchSchedulerRef.current?.cancel()
@@ -1175,7 +1142,7 @@ export function useChat(options: {
 
     if (oldStream) void engine.abortStream(oldStream)
     return true
-  }, [commandOwner, commitMessages, freezeCurrentView, invalidateRecovery, publishDisplayHistory, renderSource, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, setTodos, setUsageSyncNotice])
+  }, [commitMessages, freezeCurrentView, invalidateRecovery, publishDisplayHistory, renderSource, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, setTodos, setUsageSyncNotice])
 
   const detachView = useCallback((opts?: { sessionId?: string; saveSnapshot?: boolean }): void => {
     const currentId = viewSessionRef.current
@@ -1189,10 +1156,10 @@ export function useChat(options: {
     const oldStream = activeStreamRef.current
     invalidateRecovery()
     resetViewState(null)
-    deactivateCommandSession(commandOwner)
+    deactivateCommandSession('work')
     if (oldStream) void engine.abortStream(oldStream)
-  }, [commandOwner, freezeCurrentView, invalidateRecovery, resetViewState])
-  useEffect(() => () => deactivateCommandSession(commandOwner), [commandOwner])
+  }, [freezeCurrentView, invalidateRecovery, resetViewState])
+  useEffect(() => () => deactivateCommandSession('work'), [])
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -1263,7 +1230,7 @@ export function useChat(options: {
     const reconcileChildren = (force = false): void => {
       const sessionId = viewSessionRef.current
       if (!sessionId || !mountedRef.current || sourceRef.current !== getEngineSource() || !isEngineReady() ||
-        commandOwner !== 'work' || document.hidden || historyMutationGuard.blocked(recoveryScope(sessionId))) return
+        document.hidden || historyMutationGuard.blocked(recoveryScope(sessionId))) return
       const authority = sessionUsageAnchorRef.current?.publishedChildren
       if (authority) {
         const scope: PublishedUsageScope = { ...recoveryScope(sessionId), historyEpoch: historyRequestRef.current,
@@ -1281,7 +1248,7 @@ export function useChat(options: {
       reconcileChildren()
       if (!sessionId) return
       const scope = recoveryScope(sessionId)
-      const current = (): boolean => scopeIsCurrent(scope) && isEngineReady() && commandOwner === 'work' &&
+      const current = (): boolean => scopeIsCurrent(scope) && isEngineReady() &&
         restoredSessionRef.current === sessionId && !activeStreamRef.current && !stoppingRef.current &&
         !(rejectedSendScopeRef.current && sameRecoveryScope(rejectedSendScopeRef.current, scope)) &&
         !historyMutationGuard.blocked(scope) && !approvalRefreshRef.current && answeringRef.current.size === 0 && recoveryLoop.state().phase === 'idle'
@@ -1674,7 +1641,7 @@ export function useChat(options: {
         }))
       }, { payload, receipt, ownerRunId, eventScope })
     }
-  }, [flushStreamPatches, scheduleCommandOutputDelta, scheduleStreamPatch, recoveryLoop, recoveryScope, scopeIsCurrent, commandOwner, idleRootDiscovery, historyMutationGuard, publishedUsageRefresh, rejectOutgoingSend, acknowledgeOutgoingSend])
+  }, [flushStreamPatches, scheduleCommandOutputDelta, scheduleStreamPatch, recoveryLoop, recoveryScope, scopeIsCurrent, idleRootDiscovery, historyMutationGuard, publishedUsageRefresh, rejectOutgoingSend, acknowledgeOutgoingSend])
 
   /** 统一起流：设置激活流 ID 并发出请求 */
   const runStream = useCallback(async (body: Record<string, unknown>, onAdmitted?: OnChatSendAdmitted) => {
@@ -1718,11 +1685,7 @@ export function useChat(options: {
       ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}),
       streamId,
       path: '/chat',
-      body,
-      // A Work stream may be resumed while its surface is hidden behind Code;
-      // derive the profile from the hook owner so a mode switch cannot turn a
-      // general-profile run into a Code-profile resume.
-      toolProfile: 'general'
+      body
     })
     if (result?.rejection) throw new ChatRequestRejectedError(result.rejection.message)
     if (submission && !submission.admitted) throw new Error('尚未取得这条消息的接纳确认，原稿已保留，请先核对任务状态')
@@ -1743,7 +1706,7 @@ export function useChat(options: {
       }
       throw error
     }
-  }, [commandOwner, renderSource, invalidateRecovery, recoveryLoop, recoveryScope, scopeIsCurrent, rejectOutgoingSend, flushStreamPatches])
+  }, [renderSource, invalidateRecovery, recoveryLoop, recoveryScope, scopeIsCurrent, rejectOutgoingSend, flushStreamPatches])
 
   const send = useCallback(
     async (text: string, options: SendOptions, onAdmitted?: OnChatSendAdmitted) => {
@@ -1784,23 +1747,6 @@ export function useChat(options: {
     },
     [renderSource, hasSessionWork, invalidateRecovery]
   )
-
-  /**
-   * 合并发送：把队列中尚未发出的消息与本条合并成一条（正文用空行拼接）。
-   * 本条已在流中时合并队列全部；本条未发送时只合并队列。
-   */
-  const mergeAndSend = useCallback(
-    async (_text: string, _options: SendOptions): Promise<void> => {
-      assertEngineSource(renderSource)
-      throw new ChatRequestRejectedError('Work 使用任务队列，请从当前任务发送待发消息')
-    },
-    [renderSource]
-  )
-
-  const flushQueue = useCallback(async () => {
-    // The retired Code chat had its own durable queue. Work owns queue
-    // dispatch through work-next-turn-queue and does not use this hook API.
-  }, [])
 
   const sendInternal = useCallback(
     async (text: string, options: SendOptions, onAdmitted?: OnChatSendAdmitted) => {
@@ -1919,7 +1865,7 @@ export function useChat(options: {
   }, [])
   const loadDisplayTurn = useCallback((sessionId: string, userMessageId?: string, options: DisplayReadOptions = {}): Promise<boolean> => {
     const { complete = false, background = false, fullBodies = false, processPage, signal, onTranscript } = options
-    if (commandOwner !== 'work' || !sessionId || !isEngineReady() || renderSource !== getEngineSource() ||
+    if (!sessionId || !isEngineReady() || renderSource !== getEngineSource() ||
       viewSessionRef.current !== sessionId) return Promise.resolve(false)
     const scope = recoveryScope(sessionId)
     // Until DELETE settles the engine still serves the old turn, including on tail refresh.
@@ -2039,7 +1985,7 @@ export function useChat(options: {
       displayForegroundCountRef.current = Math.max(0, displayForegroundCountRef.current - 1)
       if (displayForegroundCountRef.current === 0) setDisplayHistoryLoading(false)
     })
-  }, [commandOwner, historyMutationGuard, publishDisplayHistory, recoveryScope, renderSource, scopeIsCurrent])
+  }, [historyMutationGuard, publishDisplayHistory, recoveryScope, renderSource, scopeIsCurrent])
   let latestUserId: string | undefined
   for (let index = messages.length - 1; index >= 0; index--) {
     if (messages[index].role === 'user') {
@@ -2049,14 +1995,14 @@ export function useChat(options: {
   }
   useEffect(() => {
     const sessionId = viewSessionRef.current
-    if (commandOwner !== 'work' || !sessionId || restoredSessionRef.current !== sessionId || displayUnsupportedRef.current) return
+    if (!sessionId || restoredSessionRef.current !== sessionId || displayUnsupportedRef.current) return
     const key = `${sessionId}\0${latestUserId ?? ''}\0${streaming ? 1 : 0}\0${displayRefreshVersion}`
     if (hydratedDisplayKeyRef.current === key) {
       hydratedDisplayKeyRef.current = null
       return
     }
     void loadDisplayTurn(sessionId)
-  }, [commandOwner, latestUserId, streaming, displayRefreshVersion, loadDisplayTurn])
+  }, [latestUserId, streaming, displayRefreshVersion, loadDisplayTurn])
   const restoreSession = useCallback((sessionId: string): Promise<RecoveryRestoreResult<ChatRecoverySnapshot>> => {
     if (!sessionId || !isEngineReady() || renderSource !== getEngineSource()) return Promise.resolve({ kind: 'stale' })
     selectView(sessionId)
@@ -2081,8 +2027,8 @@ export function useChat(options: {
       stage = 'request'
       const [result] = await Promise.all([
         engine.request<ChatRecoverySnapshot>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}), method: 'GET', path: '/chat/snapshot',
-          query: { sessionId, ...(commandOwner === 'work' ? { initialDisplay: '1', displayMode: 'window' } : {}),
-            ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : commandOwner === 'work' ? { liveDisplay: '1' } : {}) } }),
+          query: { sessionId, initialDisplay: '1', displayMode: 'window',
+            ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : { liveDisplay: '1' }) } }),
         capabilities.childRecovery ? Promise.resolve() : refreshSubagentRuns(sessionId).catch(() => {})
       ])
       if (!current()) return { kind: 'stale' }
@@ -2168,7 +2114,7 @@ export function useChat(options: {
       viewStaleRef.current = false
       hydratedDisplayKeyRef.current = null
       bumpDisplayRefreshVersion()
-      const initial = commandOwner === 'work' && !historyMutationGuard.blocked(scope) && !pendingDeleteRef.current
+      const initial = !historyMutationGuard.blocked(scope) && !pendingDeleteRef.current
         ? snapshotDisplayCache(snapshot, displayHistoryRef.current) : null
       if (initial) {
         for (const run of initial.page.rootRuns ?? []) {
@@ -2306,7 +2252,6 @@ export function useChat(options: {
     }
     void engine.startStream({ streamId, path: '/chat/stream', method: 'GET',
       ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}),
-      toolProfile: 'general',
       query: { sessionId, lastEventId: eventId }, body: undefined }).then(result => {
         // IPC can fail before the stream reader is registered (for example
         // when the engine switches during recovery). Do not leave the task
@@ -2766,13 +2711,13 @@ export function useChat(options: {
       if (!result.ok || !Array.isArray(result.data)) return null
       const rows = result.data
       const row = rows.find((item) => item.id === message.id)
-      if (!row && commandOwner === 'work' && displayHistoryRef.current?.sessionId === sessionId &&
+      if (!row && displayHistoryRef.current?.sessionId === sessionId &&
         displayHistoryRef.current.page.turns.some(turn => turn.userMessageId === message.id)) {
         throw new Error('较早归档当前仅支持查看，请从最近对话执行此操作')
       }
       return row ?? null
     },
-    [commandOwner]
+    []
   )
 
   interface PendingTurnDelete {
@@ -3283,18 +3228,6 @@ export function useChat(options: {
     retryFrom,
     truncateFrom,
     revertFrom,
-    mergeAndSend,
-    queue: [],
-    queueState: { ready: true, saving: false, paused: false, unknown: false, error: null },
-    removeQueued: async () => {},
-    clearQueue: async () => {},
-    flushQueue,
-    updateQueued: async () => {},
-    moveQueued: async () => {},
-    mergeQueued: async () => {},
-    pauseQueue: async () => {},
-    reconcileQueue: async () => {},
-    retargetQueuedModel: async () => {},
     resumeStream,
     hydrateCachedView,
     reconcileCachedView,

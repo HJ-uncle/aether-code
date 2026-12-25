@@ -99,10 +99,8 @@ export async function getMessageBody(sessionId: string, messageId: string): Prom
 export function request<T = unknown>(input: EngineRequestInput): Promise<EngineRequestResult<T>> {
   return bridge().engine.request<T>({
     ...input,
-    // Work is the only mounted desktop surface; callers that need a distinct
-    // engine profile must opt in explicitly rather than inheriting a retired
-    // application mode.
-    toolProfile: input.toolProfile ?? 'general',
+    // Normalize legacy IPC inputs here, including non-chat callers such as Git.
+    toolProfile: 'general',
     expectedEngine: input.expectedEngine ?? getExpectedEngine()
   })
 }
@@ -521,13 +519,12 @@ export function listMcpServerPrompts(
 // ==================== 流式 ====================
 
 export function startStream(input: StreamStartInput): Promise<StreamStartResult> {
-  const profile = input.toolProfile ?? 'general'
   const body = input.body
   const sessionId = input.query?.sessionId ?? (body && typeof body === 'object' && 'sessionId' in body && typeof body.sessionId === 'string' ? body.sessionId : '')
-  if (sessionId) registerStreamOwner(input.streamId, { source: getEngineSource(), sessionId, profile })
+  if (sessionId) registerStreamOwner(input.streamId, { source: getEngineSource(), sessionId })
   return bridge().engine.stream.start({
     ...input,
-    toolProfile: profile,
+    toolProfile: 'general',
     expectedEngine: input.expectedEngine ?? getExpectedEngine()
   })
 }

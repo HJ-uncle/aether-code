@@ -29,8 +29,7 @@ function singleLine(value: string, fallback: string): string {
 /**
  * Add the small amount of context needed when a selected Work conversation is
  * copied or downloaded. Keeping this separate from message serialization
- * preserves the existing message-level export format used by Code and by
- * individual message actions.
+ * preserves the existing format for individual message actions.
  */
 export function buildMessageExportDocument(body: string, options: MessageExportDocumentOptions): string {
   if (!body.trim()) return ''
@@ -65,9 +64,8 @@ function exportedUserText(content: string): string {
 
 /**
  * Serialize a set of chat messages in their supplied (usually chronological)
- * order.  Both Code and Work use the same readable Markdown representation so
- * a transcript copied from either surface has the same headings, tool status,
- * and diagnostic details.
+ * order. Copied and downloaded transcripts share headings, tool status and
+ * diagnostic details.
  */
 export function serializeMessages(selected: readonly ChatMessage[], { includeDeliveryReceipts = false } = {}): string {
   return selected

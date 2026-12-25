@@ -1,4 +1,4 @@
-/* Work 的会话工作区沿用 Code Explorer 的密度与层级语义。
+/* 会话工作区沿用文件树的密度与层级语义。
  * 颜色全部来自 tokens.css，确保明暗主题和自定义强调色一致。 */
 .work-workspace-panel {
   display: flex;

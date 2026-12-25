@@ -116,7 +116,7 @@ export function ApplicationShell(): JSX.Element {
   return (
     <div className="workbench">
       {isMacPlatform() ? <><MacTitleBar /><MenuBar /></> : <MenuBar />}
-      <div className="mode-deck">
+      <div className="workbench-content">
         <IconProvider variant="outline">
           {restore === 'ready' ? <ApplicationView renderSettings={controller => (
             <Dialog

@@ -271,7 +271,7 @@ function fixtureServer(file, scenario, snapshotMode) {
     const snapshotHistory = endpoint === '/api/v1/chat/snapshot' ? initialPage?.messages ?? history() : undefined
     const snapshotRuns = initialPage ? runs.slice(-12) : runs
     const data = endpoint === '/health' ? { status: 'ok' }
-      : endpoint === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'scale-fixture' }
+      : endpoint === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'scale-fixture' }
       : endpoint === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '隔离压测模型（不可调用）', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 256000 } }]
       : endpoint === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
         history: snapshotHistory, projection: [], run: current, runs: snapshotRuns, subagentRuns: [], todos: [], changes: [], commandJobs: [],

@@ -15,8 +15,7 @@ const emptyState = (): SearchState => ({ query: '', replaceQuery: '', caseSensit
 const optionFields: (keyof SearchState)[] = ['query', 'caseSensitive', 'wholeWord', 'useRegex', 'include', 'exclude', 'useExcludeSettings']
 const errorMessage = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason)
 
-/** Each task has its own request generations and replacement plan. Neither a
- * hidden Code search nor a late response from another task can change them. */
+/** Each task owns its search generation and replacement plan. Late responses from other tasks cannot change them. */
 export function createSessionSearchController(target: SessionFileTarget, current: () => boolean,
   open: (path: string, reveal: TextPreviewReveal) => void) {
   let state = emptyState()

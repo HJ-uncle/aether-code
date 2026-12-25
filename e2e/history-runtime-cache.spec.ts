@@ -1,5 +1,5 @@
 /** History mutations evict rolled-back work and fence delayed cache reads;
- * retained work can be hydrated again without losing Code/Work ownership. */
+ * retained work can be hydrated again without losing command subscriptions. */
 import { expect, test } from '@playwright/test'
 import type { EngineRequestInput } from '../src/shared/ipc'
 import type { SubagentRunV1 } from '../src/shared/subagent'
@@ -86,9 +86,9 @@ test('an old child detail response is fenced after history mutation', async () =
   expect(getSubagentRuns('parent')).toEqual([])
 })
 
-test('command cache replacement fences old listings and output while keeping both surface owners subscribed', async () => {
+test('command cache replacement fences old listings and output while keeping both command consumers subscribed', async () => {
   activateCommandSession('parent', 'work')
-  activateCommandSession('parent', 'code')
+  activateCommandSession('parent', 'terminal:parent')
   ingestCommandJob(command('removed'))
   const listing = deferred<unknown>(), output = deferred<unknown>()
   read = async input => input.path === '/command-jobs' ? listing.promise : output.promise
@@ -96,7 +96,7 @@ test('command cache replacement fences old listings and output while keeping bot
   const oldOutput = refreshCommandOutput('parent', 'removed').then(() => 'unexpected success', error => String(error))
   invalidateHistoryRuntimeCache('parent')
   expect(getCommandJobs('parent')).toEqual([])
-  // Keeping the second owner matters when one surface leaves after rollback.
+  // The terminal still owns the session when chat leaves after rollback.
   deactivateCommandSession('work')
   expect(ingestCommandJob(command('retained-earlier'))?.jobId).toBe('retained-earlier')
   listing.resolve({ jobs: [command('removed')] })
@@ -104,4 +104,5 @@ test('command cache replacement fences old listings and output while keeping bot
   await oldListing
   expect(await oldOutput).toContain('命令会话已切换')
   expect(getCommandJobs('parent').map(job => job.jobId)).toEqual(['retained-earlier'])
+  deactivateCommandSession('terminal:parent')
 })

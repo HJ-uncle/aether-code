@@ -20,7 +20,7 @@ import './security-settings.css'
 
 const MODE_SUMMARIES: Record<SecurityMode, string> = {
   safe: '检查命令与工作区路径；高危命令拒绝，未知命令询问。',
-  standard: '普通命令直接执行，命中拒绝规则或注入检测时询问。',
+  standard: '普通命令默认在沙箱内执行，脱离沙箱或命中风险规则时询问。',
   'full-access': '本会话操作确认自动通过；提问仍需回答，保留审计日志。'
 }
 const ACTION_OPTIONS = (Object.keys(ACTION_LABELS) as PolicyAction[]).map(value => ({ value, label: ACTION_LABELS[value] }))

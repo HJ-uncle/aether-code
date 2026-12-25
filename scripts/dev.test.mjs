@@ -25,7 +25,7 @@ function fixture(t) {
   write('package.json', JSON.stringify({ type: 'module', version: 'test' })); write('dist/main.js', 'RUNNING SHARED DIST')
   write('src/api/http/admin/icon.png', brandIcon)
   for (const path of ['src/terminal/workspace-shell.mjs', 'src/skills/builtin/test/SKILL.md', 'node_modules/node-pty/.aether-node-pty-patch.json']) write(path)
-  const manifest = { buildId: 'sha256:' + 'a'.repeat(64), version: 'test', protocolVersion: 1, subagentSchemaVersion: 1, toolProfiles: ['general', 'code'] }
+  const manifest = { buildId: 'sha256:' + 'a'.repeat(64), version: 'test', protocolVersion: 1, subagentSchemaVersion: 1, toolProfiles: ['general'] }
   const calls = [], runs = async (binary, args, options) => {
     calls.push({ binary, args, options })
     const index = args.indexOf('--outDir')
@@ -33,6 +33,12 @@ function fixture(t) {
   }
   return { parent, root, engine, manifest, calls, run: runs, options: { root, env: {}, run: runs, loadManifest: async () => () => structuredClone(manifest), log: () => {} } }
 }
+test('development still accepts an older manifest that also advertises the retired profile', async t => {
+  const f = fixture(t)
+  f.manifest.toolProfiles.push('code')
+  const prepared = await prepareDevEngine(f.options)
+  assert.deepEqual(JSON.parse(readFileSync(join(dirname(prepared.entryPath), 'runtime/build-manifest.json'), 'utf8')), f.manifest)
+})
 test('development prepares distinct immutable outputs, never rewrites running sibling dist and only checks native patch', async t => {
   const f = fixture(t), first = await prepareDevEngine(f.options), second = await prepareDevEngine(f.options)
   assert.notEqual(first.entryPath, second.entryPath)
@@ -108,7 +114,7 @@ test('single dev command passes pinned engine to electron-vite and forwards user
   const f = fixture(t), cli = join(f.root, 'node_modules/electron-vite/bin/electron-vite.js'); mkdirSync(dirname(cli), { recursive: true }); writeFileSync(cli, '')
   const entryPath = join(f.engine, '.tmp/fresh/dist/main.js'), calls = []
   await startDev({ root: f.root, env: { TEST_SENTINEL: 'kept' }, args: ['--host'], prepare: async () => ({ environment: { AETHER_IDE_ENGINE_ENTRY: entryPath } }), run: async (...args) => calls.push(args) })
-  assert.equal(calls.length, 1); assert.deepEqual(calls[0][1], [cli, 'dev', '--host'])
+  assert.equal(calls.length, 1); assert.deepEqual(calls[0][1], [cli, 'dev', '--host', '--', '--aether-instance=dev'])
   assert.deepEqual(calls[0][2].env, { TEST_SENTINEL: 'kept', AETHER_IDE_ENGINE_ENTRY: entryPath })
 })
 test('prepare-only validates the build without launching Electron or an engine', async t => {

@@ -11,9 +11,9 @@ import type { EngineModel } from '../src/renderer/src/core/engine/models'
 import { engineStorageKey, sessionStorageKey } from '../src/renderer/src/core/engine/source'
 
 const root = resolve(__dirname, '..'), fixtures = join(root, '.e2e-tmp')
-const codeId = 'picker-code', sessionId = 'work-picker', token = 'disposable-picker-ui-token'
+const otherSessionId = 'work-picker-other', sessionId = 'work-picker', token = 'disposable-picker-ui-token'
 const remoteRoot = '/remote/picker-ui', now = Date.now() - 1000
-const titles = new Map([[codeId, 'Code 模型选择测试'], [sessionId, 'Work 模型选择测试']])
+const titles = new Map([[otherSessionId, '对照会话模型选择测试'], [sessionId, 'Work 模型选择测试']])
 const alphaId = 'fixture-reasoner-v2', betaId = 'fixture-writer-v1'
 const alphaConnection = 'record-alpha', alternateConnection = 'record-alpha-alternate'
 const model = (id: string, modelId: string, displayName: string, provider: string): EngineModel => ({
@@ -89,7 +89,7 @@ const server = createServer((request, response) => { void (async () => {
       delegatedAudioMusicGeneration: true, ...(mediaTurnSupported ? { mediaTurnOverridesV1: true, mediaTurnOverridesSlots: MEDIA_TURN_SLOTS } : {}) })); return
   }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'picker-ui-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'picker-ui-fixture' }
     : path === '/api/v1/models' ? catalog
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
       history: rows, projection: [], run: current, runs: current ? [current] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -98,7 +98,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/sessions' ? [...titles].map(([sessionId, title]) => ({ sessionId, title, lastAt: now, messageCount: 2 }))
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'picker-fixture', sessionId: id,
-      namespace: { id: 'picker-fixture-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
+      namespace: { id: 'picker-fixture-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
@@ -268,7 +268,6 @@ test.describe.serial('模型选择器', () => {
     await page.evaluate(({ key, sessionId, title, now }) => {
       localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
         workspacePath: null, modelId: '', attachments: [], sources: [] }], activeTaskId: sessionId, homeDraft: '' }))
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     }, { key: 'aether.work.state.v1:' + encodeURIComponent(storageSource), sessionId, title: titles.get(sessionId)!, now })
     await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')

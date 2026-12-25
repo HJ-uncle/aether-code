@@ -36,7 +36,7 @@ test.beforeAll(async () => {
         {integration ? <ToolActivity {...props} /> : <CompactToolRow {...props} />}
       </AppContext.Provider>)
   ` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
-    tsconfig: resolve(root, 'tsconfig.web.json'), loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"test"' },
+    tsconfig: resolve(root, 'tsconfig.web.json'), loader: { '.css': 'empty', '.png': 'dataurl' }, define: { 'process.env.NODE_ENV': '"test"' },
     // Vite's worker imports are dormant editor dependencies of file navigation.
     // Preserve the real read components; fail if this isolated test opens an editor.
     plugins: [{ name: 'fixture-vite-imports', setup(build) {
@@ -72,7 +72,7 @@ test.afterEach(async () => {
 
 async function render(props: Record<string, unknown> = {}) {
   await page.evaluate(value => (window as unknown as { renderFixture: (props: unknown) => void }).renderFixture(value),
-    { tool, quiet: true, defaultOpen: false, memoryKey: undefined, readFiles: files, ...props })
+    { tool, readFiles: files, ...props })
   await expect(page.locator('.compact-tool-row')).toBeVisible()
 }
 
@@ -284,11 +284,12 @@ test('Office batch keeps every document in the hover without fabricating read li
   await expect(page.locator('.logline__detail')).toContainText('OFFICE-RECEIPT-PROBE')
 })
 
-test('Code presentation retains its original summary when quiet mode is disabled', async () => {
-  await render({ quiet: false, summary: 'legacy-summary' })
+test('a receipt without file metadata retains the original summary instead of inventing ranges', async () => {
+  await render({ readFiles: undefined, summary: 'legacy-summary' })
   await expect(page.locator('.logline__summary')).toHaveText('legacy-summary')
   await expect(page.locator('.logline__files')).toHaveCount(0)
   await expect(page.locator('.compact-tool-row')).not.toHaveClass(/compact-tool-row--files/)
+  await expect(page.locator('.logline__read-range')).toHaveCount(0)
 })
 
 test('actual successful read receipts remain collapsed in wide light and narrow dark screenshots', async () => {

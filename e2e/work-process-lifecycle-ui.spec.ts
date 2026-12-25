@@ -145,7 +145,7 @@ const server = createServer((request, response) => { void (async () => {
     const matching = current?.sessionId === sessionId ? { ...current, attemptId: `attempt-${current.runId}` } : null
     response.end(envelope({ protocolVersion: 1, tenantId: 'lifecycle-tenant', sessionId,
       namespace: { id: 'lifecycle-db', generation: 'one' }, transport: {
-        toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 },
+        toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 },
       root: matching, predecessor: matching ? { runId: matching.runId, attemptId: matching.attemptId, version: matching.version } : null })); return
   }
   if (path === '/api/v1/chat/admission/receipt') {
@@ -240,7 +240,7 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method !== 'GET' && path !== '/api/v1/workspace/bind') throw new Error(`Unexpected fixture mutation ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'f'.repeat(64)}`, protocolVersion: 1,
-      toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'lifecycle-fixture' }
+      toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'lifecycle-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '过程状态测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: matching && projection.length ? 'live' : 'persisted',
       eventId: matching && projection.length ? `${matching.runId}:${projection.length}` : null, finished: matching?.status !== 'running',
@@ -572,7 +572,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toHaveCount(0)
   })
 
-  await test.step('completion closes live inspection; settled manual choices survive Code/Work', async () => {
+  await test.step('completion closes live inspection; settled manual choices persist', async () => {
     finishTool(true); complete()
     await expectProcess(1, false)
     await expect(turn(1).getByText(finalText(1), { exact: true })).toBeVisible()

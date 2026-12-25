@@ -11,7 +11,7 @@ import { getLastOpenWithApp, recordLastOpenWithApp, sortOpenWithApps } from './o
 const supportedApplications = new Set<string>(OPEN_WITH_APP_IDS)
 
 /** Resolve the task being acted on, including scratch workspaces; the active
- * Code folder and a persisted task hint can both belong to a different root. */
+ * workspace folder and a persisted task hint can both belong to a different root. */
 export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)

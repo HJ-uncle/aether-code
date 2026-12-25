@@ -13,7 +13,8 @@ import { useWorkbenchClient, waitForSessionPreview } from '@renderer/core/workbe
 import { requestSessionPreview } from '@renderer/core/workbench/preview-request'
 import { registerCommand, registerCommands } from '@renderer/core/platform/commands'
 import { requestOrThrow } from '@renderer/core/engine/client'
-import { subscribeAgentCatalogueChanges } from '@renderer/core/engine/agent-catalogue'
+import { DEVELOPER_AGENT_ID } from '@renderer/core/engine/agent-catalogue'
+import { SidebarAgentMenu } from './SidebarAgentMenu'
 import { Icon } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { IconButton, SectionHeading } from '@renderer/ui/ui-primitives'
@@ -355,49 +356,24 @@ export function ApplicationView({ renderSettings }: {
   useEffect(() => {
     if (isExtensionDestination(view.page) && !extensionHost.loading && !extensions.pages.some(page => page.id === view.page)) set({ page: 'home' })
   }, [view.page, extensionHost.loading, extensions.pages, set])
-  const [modeMenuOpen, setModeMenuOpen] = useState(false)
-  const modeMenuRef = useRef<HTMLDivElement | null>(null)
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false)
+  const agentTriggerRef = useRef<HTMLButtonElement>(null)
+  const agentMenuRef = useRef<HTMLDivElement | null>(null)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const [customAgents, setCustomAgents] = useState<Array<{ id: string; name: string; description?: string }>>([])
-  const [customAgentsRevision, setCustomAgentsRevision] = useState(0)
-  useEffect(() => subscribeAgentCatalogueChanges(() => setCustomAgentsRevision((value) => value + 1)), [])
   useEffect(() => {
-    if (!controller.ready) return
-    const source = getEngineSource()
-    let alive = true
-    void requestOrThrow<Array<{ id?: string; name?: string; description?: string; builtIn?: boolean }> | { list?: Array<{ id?: string; name?: string; description?: string; builtIn?: boolean }> }>({
-      method: 'GET',
-      path: '/agents'
-    })
-      .then((res) => {
-        if (!alive || source !== getEngineSource()) return
-        const rows = Array.isArray(res) ? res : res?.list ?? []
-        setCustomAgents(
-          rows
-            .filter((item): item is { id: string; name: string; description?: string; builtIn?: boolean } =>
-              typeof item.id === 'string' && Boolean(item.id.trim()) &&
-              typeof item.name === 'string' && Boolean(item.name.trim()) &&
-              !item.builtIn && item.id !== 'builtin:developer'
-            )
-            .map(({ id, name, description }) => ({ id, name, description: description?.trim() || undefined }))
-        )
-      })
-      .catch(() => {
-        // Keep last known custom agents list on transient fetch failure.
-      })
-    return () => {
-      alive = false
-    }
-  }, [controller.ready, modeMenuOpen, customAgentsRevision, browserSource])
-  useEffect(() => {
-    if (!modeMenuOpen) return
+    if (!agentMenuOpen) return
+    if (!controller.ready || controller.agentLocked) { setAgentMenuOpen(false); return }
     const onPointerDown = (event: MouseEvent): void => {
-      if (modeMenuRef.current && !modeMenuRef.current.contains(event.target as Node)) setModeMenuOpen(false)
+      if (agentMenuRef.current && !agentMenuRef.current.contains(event.target as Node)) setAgentMenuOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setModeMenuOpen(false)
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setAgentMenuOpen(false)
+        agentTriggerRef.current?.focus()
+      }
     }
     window.addEventListener('mousedown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -405,7 +381,7 @@ export function ApplicationView({ renderSettings }: {
       window.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [modeMenuOpen])
+  }, [agentMenuOpen, controller.ready, controller.agentLocked])
   useEffect(() => {
     if (!moreMenuOpen) return
     const onPointerDown = (event: MouseEvent): void => {
@@ -1207,91 +1183,40 @@ export function ApplicationView({ renderSettings }: {
       </MotionPresence>
       <aside className="work-sidebar" aria-label="应用导航">
         <div className="work-sidebar__top">
-          <div className="work-sidebar__mode-picker" ref={modeMenuRef}>
+          <div className="work-sidebar__agent-picker" ref={agentMenuRef} onBlur={event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setAgentMenuOpen(false)
+          }}>
             <button
+              ref={agentTriggerRef}
               type="button"
-              className={`work-sidebar__brand-trigger${modeMenuOpen ? ' is-open' : ''}`}
+              className={`work-sidebar__brand-trigger${agentMenuOpen ? ' is-open' : ''}`}
               aria-haspopup="menu"
-              aria-expanded={modeMenuOpen}
+              aria-expanded={agentMenuOpen}
               aria-label="切换 Agent"
               disabled={!controller.ready || controller.agentLocked}
               title={controller.agentLocked ? '运行中暂不可切换，本轮结束后可切换' : '切换 Agent（下一轮生效）'}
+              onKeyDown={event => {
+                if (event.key !== 'ArrowDown') return
+                event.preventDefault()
+                setMoreMenuOpen(false)
+                setAgentMenuOpen(true)
+              }}
               onClick={() => {
                 setMoreMenuOpen(false)
-                setModeMenuOpen((open) => !open)
+                setAgentMenuOpen((open) => !open)
               }}
             >
               <span className="work-sidebar__brand">
-                {controller.agentId === 'builtin:developer'
-                  ? 'Aether Code'
-                  : controller.agentId
-                    ? controller.agentIdentity.name || (controller.agentIdentity.loading ? '读取 Agent…' : controller.agentId)
-                    : 'Aether Work'}
+                {controller.agentIdentity.name || (controller.agentIdentity.loading ? '读取 Agent…' : controller.agentId)}
               </span>
               <Icon name="chevron-down" size={12} className="work-sidebar__brand-chevron" />
             </button>
-            {modeMenuOpen ? (
-              <div className="work-sidebar__mode-menu" role="menu" aria-label="选择 Agent">
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={!controller.agentId}
-                  className={`work-sidebar__mode-option${!controller.agentId ? ' is-active' : ''}`}
-                  onClick={() => {
-                    controller.setAgent('')
-                    setModeMenuOpen(false)
-                  }}
-                >
-                  <span className="work-sidebar__mode-option-copy">
-                    <strong>Aether Work</strong>
-                    <small>创建、学习和探索</small>
-                  </span>
-                  <span className="work-sidebar__mode-check" aria-hidden="true">{!controller.agentId ? <Icon name="check" size={15} /> : null}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={controller.agentId === 'builtin:developer'}
-                  className={`work-sidebar__mode-option${controller.agentId === 'builtin:developer' ? ' is-active' : ''}`}
-                  onClick={() => {
-                    controller.setAgent('builtin:developer')
-                    setModeMenuOpen(false)
-                  }}
-                >
-                  <span className="work-sidebar__mode-option-copy">
-                    <strong>Aether Code</strong>
-                    <small>构建、调试和发布</small>
-                  </span>
-                  <span className="work-sidebar__mode-check" aria-hidden="true">{controller.agentId === 'builtin:developer' ? <Icon name="check" size={15} /> : null}</span>
-                </button>
-                {customAgents.length > 0 ? (
-                  <>
-                    <div className="work-sidebar__mode-divider" role="separator" />
-                    {customAgents.map((agent) => {
-                      const active = controller.agentId === agent.id
-                      return (
-                        <button
-                          key={agent.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          className={`work-sidebar__mode-option${active ? ' is-active' : ''}`}
-                          onClick={() => {
-                            controller.setAgent(agent.id)
-                            setModeMenuOpen(false)
-                          }}
-                        >
-                          <span className="work-sidebar__mode-option-copy">
-                            <strong>{agent.name}</strong>
-                            {agent.description ? <small>{agent.description}</small> : null}
-                          </span>
-                          <span className="work-sidebar__mode-check" aria-hidden="true">{active ? <Icon name="check" size={15} /> : null}</span>
-                        </button>
-                      )
-                    })}
-                  </>
-                ) : null}
-              </div>
+            {agentMenuOpen && controller.ready && !controller.agentLocked ? (
+              <SidebarAgentMenu agentId={controller.agentId} onSelect={id => {
+                if (id !== controller.agentId) controller.setAgent(id)
+                setAgentMenuOpen(false)
+                agentTriggerRef.current?.focus()
+              }} />
             ) : null}
           </div>
           <IconButton
@@ -1416,7 +1341,7 @@ export function ApplicationView({ renderSettings }: {
               data-active-page={activeMoreItem ? 'true' : undefined}
               title={activeMoreItem ? `更多（当前：${activeMoreItem.label}）` : '更多'}
               onClick={() => {
-                setModeMenuOpen(false)
+                setAgentMenuOpen(false)
                 setMoreMenuOpen(open => !open)
               }}
             >
@@ -1569,7 +1494,7 @@ export function ApplicationView({ renderSettings }: {
                         {activeForkChildren.length > 1 ? <Icon name="chevron-down" size={12} /> : null}
                       </button>
                     ) : null}
-                    {controller.agentId && controller.agentId !== 'builtin:developer' ? (
+                    {controller.agentId && controller.agentId !== DEVELOPER_AGENT_ID ? (
                       <button
                         type="button"
                         className="work-task-heading__agent"
@@ -1714,8 +1639,6 @@ export function ApplicationView({ renderSettings }: {
           <ExtensionsHub
             activeTab={pageToExtensionsHubTab(view.page)}
             onSelectTab={tab => set({ page: extensionsHubTabToPage(tab) })}
-            subSection={view.page === 'automations' ? 'automations' : 'agents'}
-            onSelectSubSection={next => set({ page: next })}
           >
             {view.page === 'plugins' ? (
               <div className="work-page work-page--capability"><PluginManager menuRequest={pluginMenuRequest?.kind} requestRevision={pluginMenuRequest?.revision} key={getEngineSource()} ready={controller.ready} onCreateWithAI={() => {

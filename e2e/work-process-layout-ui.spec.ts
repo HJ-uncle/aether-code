@@ -129,7 +129,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'9'.repeat(64)}`, protocolVersion: 1,
-      toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'process-layout-fixture' }
+      toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'process-layout-fixture' }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '过程布局测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: isLive(id) ? 'live' : 'persisted',
       eventId: isLive(id) ? `${run!.runId}:${id === bulk ? bulkProjections.length : projections.length}` : null, finished: !isLive(id), history: rows,
@@ -140,7 +140,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/sessions' ? [...titles].map(([sessionId, title]) => ({ sessionId, title, lastAt: now, messageCount: history(sessionId).length }))
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'process-layout-tenant', sessionId: id,
       namespace: { id: 'process-layout-db', generation: 'one' }, transport: {
-        toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
+        toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
@@ -381,7 +381,6 @@ test.describe.serial('Work 展开过程阅读', () => {
       // Seed both the synchronous startup read and the later storage hydration.
       localStorage.setItem(key, JSON.stringify(state))
       if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
     }, { key: 'aether.work.state.v1:' + encodeURIComponent(source), entries: [...titles], selected: settled, model, timestamp: now })
     await page.reload()

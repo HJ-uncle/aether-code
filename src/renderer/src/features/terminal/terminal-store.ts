@@ -40,7 +40,7 @@ export interface TerminalSession {
   source: string
   cwd?: string
   sessionId?: string
-  /** Explicit Work ownership keeps task terminals out of the shared Code list. */
+  /** Session ownership keeps task terminals out of the shared list. */
   scopedToSession?: boolean
 }
 
@@ -373,7 +373,7 @@ async function createSession(cwd?: string, replacing?: TerminalSession, requeste
       if (replacing?.sessionId) sessionId = replacing.sessionId
     }
     // Scratch tasks have no project hint. Resolve their own workspace instead
-    // of silently starting a local shell in Code's workspace or the home folder.
+    // of silently starting a local shell in the connection workspace or the home folder.
     const resolvedCwd = !remote && scopedToSession && !cwd && sessionId
       ? (await captureSessionFileTarget(sessionId)).root
       : cwd
@@ -516,7 +516,7 @@ export function closeOtherSessions(id: string, visibleIds?: readonly string[]): 
 
 export function closeAllSessions(visibleIds?: readonly string[], scope?: { sessionId: string; source?: string }): void {
   const targetScope = scope ? scopeKey(scope.sessionId, scope.source ?? getEngineStorageKey()) : undefined
-  // Work may display a Code-origin terminal for the same session. The caller's
+  // A task can also display a shared terminal for the same session. The caller's
   // scope, rather than the listed terminal's origin, owns a pending creation.
   for (const session of [...state.sessions]) if (!visibleIds || visibleIds.includes(session.id)) closeTerminalSession(session.id, false)
   if (targetScope) sessionScopeStates.set(targetScope, { closedAll: true, createFailed: null })

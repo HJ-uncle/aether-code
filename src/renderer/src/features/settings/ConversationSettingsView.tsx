@@ -39,25 +39,14 @@ export function ConversationSettingsView(): JSX.Element {
           />
         </SettingsRow>
         <SettingsRow
-          label="Work 任务模式"
-          description="开启后，Work 会话将按目标卡片收拢工具调用、子代理调度、协作消息与文件变更；关闭后恢复为传统的线性过程流展示。"
-          ariaLabel="Work 任务模式"
+          label="任务模式"
+          description="按目标收拢工具调用、子代理协作和文件变更。关闭后按时间顺序展示。自定义 Agent 的单独设置优先。"
+          ariaLabel="任务模式"
         >
           <Toggle
             checked={settings.taskModeWork}
-            label="Work 任务模式"
+            label="任务模式"
             onChange={(checked) => void updateSettings({ taskModeWork: checked })}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Code 任务模式"
-          description="开启后，Code 会话也将过程记录按目标卡片收拢展示；关闭后保留目标计划清单，同时下方继续以传统线性方式展开过程记录。"
-          ariaLabel="Code 任务模式"
-        >
-          <Toggle
-            checked={settings.taskModeCode}
-            label="Code 任务模式"
-            onChange={(checked) => void updateSettings({ taskModeCode: checked })}
           />
         </SettingsRow>
         <SettingsRow

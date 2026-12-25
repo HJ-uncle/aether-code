@@ -162,7 +162,7 @@ function rememberPendingDraft(id: string, value: { values: string[][]; freeText:
   }
 }
 
-/** File links belong to this task; do not let the shared Markdown viewer route them through Code's selected workspace. */
+/** File links belong to this task; do not let the shared Markdown viewer route them through the connection workspace. */
 function openSessionFileLink(
   event: MouseEvent<HTMLElement>,
   controller: SessionController,
@@ -295,7 +295,7 @@ export function Conversation({
 }): JSX.Element {
   const { engine, settings } = useApp()
   const task = controller.activeTask!
-  const taskModeEnabled = useEffectiveTaskMode(task.id, settings, settings.lastAgentId || undefined)
+  const taskModeEnabled = useEffectiveTaskMode(settings, task.agentId)
   const sessionRootFollowup = useSessionRootFollowup(controller)
   const directMediaActive = Boolean(sessionRootFollowup.active && sessionRootFollowup.run?.requestConfig?.directMedia)
   const rootFollowup = directMediaActive
@@ -465,7 +465,6 @@ export function Conversation({
   actionsRef.current = { openArtifact, openChange, onOpenTask, onOpenArtifacts, onOpenFinalItem }
   const onFileLink = useCallback((event: MouseEvent<HTMLElement>): void =>
     openSessionFileLink(event, controllerRef.current, engine.snapshot.baseUrl, actionsRef.current.openArtifact), [engine.snapshot.baseUrl])
-  const openActivityFile = useCallback((path: string): void => actionsRef.current.openArtifact(`path:${path}`), [])
   const openMessageChange = useCallback((change: EngineFileChange): void => actionsRef.current.openChange(change), [])
   const openMessageArtifacts = useCallback((request: ArtifactNavigation): void => actionsRef.current.onOpenArtifacts(request), [])
   const openBranch = useCallback((id: string, reveal?: MessageRevealTarget): void => actionsRef.current.onOpenTask(id, reveal), [])
@@ -618,7 +617,7 @@ export function Conversation({
   // Keep decisions reachable at the live tail, but don't repeat its progress row.
   const showRunTray = showLatest || pendingEntries.length > 0
   useEffect(() => {
-    // Reading old turns (or retaining this component in Code mode) is not
+    // Reading old turns or keeping this view mounted in the background is not
     // seeing the new result. Reuse the conversation's existing scroll state.
     if (!task.completionUnread || task.manualUnread || task.status !== 'done' || !active || !following ||
       awayFromBottom || !controller.historyReady || controller.historyError ||
@@ -1316,7 +1315,6 @@ export function Conversation({
         onFileLink={onFileLink}
         onFileContextMenu={fileLinkMenu.onContextMenu}
         onFileKeyDown={fileLinkMenu.onKeyDown}
-        openFile={openActivityFile}
         openChange={openMessageChange}
         openArtifacts={openMessageArtifacts}
         openBranch={openBranch}
@@ -1705,7 +1703,6 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   onFileLink,
   onFileContextMenu,
   onFileKeyDown,
-  openFile,
   openChange,
   openArtifacts,
   openBranch,
@@ -1753,7 +1750,6 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   onFileLink: (event: MouseEvent<HTMLElement>) => void
   onFileContextMenu: (event: MouseEvent<HTMLElement>) => void
   onFileKeyDown: (event: KeyboardEvent<HTMLElement>) => void
-  openFile: (path: string) => void
   openChange: (change: EngineFileChange) => void
   openArtifacts: (request: ArtifactNavigation) => void
   openBranch: (id: string, reveal?: MessageRevealTarget) => void
@@ -1895,8 +1891,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               turnSegments={segments}
               turnFileChanges={fileChanges}
               processKey={processKey}
-              todos={final ? todos : undefined}
-              planAtTurnBottom={!taskModeEnabled}
+              todos={final && taskModeEnabled ? todos : undefined}
               deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
               usage={final ? usageForTurn(group, finalMessage) : undefined}
               active={active}
@@ -1904,7 +1899,6 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               onFileLink={onFileLink}
               onFileContextMenu={onFileContextMenu}
               onFileKeyDown={onFileKeyDown}
-              openFile={openFile}
               restartFailedTask={restartFailedTask}
               restart={restartPresentations?.get(message.id)}
               canRestart={message.id === restartableMessageId && Boolean(message.run && continuationTarget(message.run))}
@@ -2018,7 +2012,6 @@ const SessionMessage = memo(function SessionMessage({
   onFileLink,
   onFileContextMenu,
   onFileKeyDown,
-  openFile,
   restartFailedTask,
   restart,
   canRestart,
@@ -2042,7 +2035,6 @@ const SessionMessage = memo(function SessionMessage({
   onOpenBranch,
   showProcessing,
   revealTool,
-  planAtTurnBottom,
   onLoadProcess,
   children
 }: {
@@ -2058,7 +2050,6 @@ const SessionMessage = memo(function SessionMessage({
   onFileLink: (event: MouseEvent<HTMLElement>) => void
   onFileContextMenu: (event: MouseEvent<HTMLElement>) => void
   onFileKeyDown: (event: KeyboardEvent<HTMLElement>) => void
-  openFile: (path: string) => void
   restartFailedTask: SessionController['restartFailedTask']
   restart?: SessionTaskRestartPresentation
   canRestart: boolean
@@ -2082,7 +2073,6 @@ const SessionMessage = memo(function SessionMessage({
   onOpenBranch: (id: string, reveal?: MessageRevealTarget) => void
   showProcessing: boolean
   revealTool: ActivitySelection | null
-  planAtTurnBottom?: boolean
   onLoadProcess?: (page?: number) => Promise<boolean>
   children?: ReactNode
 }): JSX.Element {
@@ -2113,7 +2103,6 @@ const SessionMessage = memo(function SessionMessage({
       onFileLink={onFileLink}
       onFileContextMenu={onFileContextMenu}
       onFileKeyDown={onFileKeyDown}
-      onOpenFile={openFile}
       onOpenChange={openChange}
       onOpenArtifacts={openArtifacts}
       reveal={reveal}
@@ -2122,7 +2111,6 @@ const SessionMessage = memo(function SessionMessage({
       turnFileChanges={turnFileChanges}
       processKey={processKey}
       todos={todos}
-      planAtTurnBottom={planAtTurnBottom}
       onLoadProcess={onLoadProcess}
       deliveryResult={deliveryResult}
       usage={usage ? <TurnUsage {...usage} /> : null}

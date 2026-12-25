@@ -112,7 +112,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'8'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'image-markup' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'8'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'image-markup' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '图片测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/agents' ? [{ id: 'custom-reference-fixture', name: '自定义审阅', description: '验证自定义 Agent 的通用图标' }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: owner, source: 'persisted', eventId: null, finished: true,
@@ -122,7 +122,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: history(sessionId).length }]
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'markup-tenant', sessionId: owner,
-      namespace: { id: 'markup-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
+      namespace: { id: 'markup-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
@@ -383,7 +383,6 @@ test.describe.serial('图片标注与真实导出', () => {
       const state = sessionStorage.getItem(seedKey)
       if (state === null) return
       localStorage.setItem(stateKey, state)
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
       sessionStorage.removeItem(seedKey)
     }, { seedKey: taskSeedKey, stateKey: storageKey })

@@ -153,7 +153,7 @@ export class McpSettingsFixture {
       if (method !== 'GET') throw new Error(`Unexpected settings mutation: ${method} ${path}`)
       if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
       const data = path === '/health' ? { status: 'ok' }
-        : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'mcp-settings-fixture' }
+        : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'mcp-settings-fixture' }
         : path === '/api/v1/models' ? [{ id: mcpSettingsModel, modelId: mcpSettingsModel, provider: 'openai', displayName: 'MCP 设置测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
         : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: 'persisted', eventId: null, finished: true, history: sessionHistory, projection: [], run: sessionRun, runs: sessionRun ? [sessionRun] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
         : path === '/api/v1/chat/status' ? { running: false, finished: true, run: sessionRun, lastEventId: null }

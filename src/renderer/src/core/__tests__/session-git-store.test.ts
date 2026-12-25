@@ -304,10 +304,10 @@ it('shares work file tree memory per normalized root and migrates legacy per-ses
     filter: 'bar'
   })
 
-  // Code mode and non-absolute Work paths keep their original scoped keys.
-  const codeA = createFileTreeScope('code', 'acct-a', 'conn-a', root)
-  const codeB = createFileTreeScope('code', 'acct-a', 'conn-b', root)
-  expect(codeA.key).not.toBe(codeB.key)
+  // Connection workspaces retain the legacy key; relative task roots stay session-scoped.
+  const connectionA = createFileTreeScope('code', 'acct-a', 'conn-a', root)
+  const connectionB = createFileTreeScope('code', 'acct-a', 'conn-b', root)
+  expect(connectionA.key).not.toBe(connectionB.key)
   const relA = createFileTreeScope('work', 'acct-a', 's-a', '.')
   const relB = createFileTreeScope('work', 'acct-a', 's-b', '.')
   expect(relA.key).not.toBe(relB.key)

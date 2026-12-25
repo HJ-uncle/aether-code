@@ -64,7 +64,7 @@ const server = createServer((request, response) => { void (async () => {
   const current = runs.get(sessionId)?.at(-1), rows = histories.get(sessionId) ?? []
   if (path === '/api/v1/chat/admission/context') {
     response.end(envelope({ protocolVersion: 1, tenantId: 'fixture', sessionId,
-      namespace: { id: 'direct-media-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 },
+      namespace: { id: 'direct-media-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 },
       root: current ? { ...current, attemptId: `attempt-${current.runId}` } : null,
       predecessor: current ? { runId: current.runId, attemptId: `attempt-${current.runId}`, version: current.version } : null })); return
   }
@@ -116,7 +116,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'direct-media-ui' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'direct-media-ui' }
     : path === '/api/v1/models' ? models
     : path === '/api/v1/model-gateways/capabilities' ? { directMediaV1: true, standaloneImageGeneration: true }
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: 'persisted', eventId: null, finished: true,
@@ -185,7 +185,6 @@ test.describe.serial('音视频模型直接生成', () => {
     await page.evaluate(({ key, tasks }) => {
       window.dispatchEvent(new Event('blur'))
       localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId: 'work-direct-agent', homeSources: [] }))
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
     }, { key: storageKey, tasks })
     await page.reload(); await expect(page.getByRole('textbox', { name: '继续对话', exact: true })).toBeVisible()

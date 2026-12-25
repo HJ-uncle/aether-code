@@ -22,7 +22,7 @@ import './attachment-references.css'
 const USER_COLLAPSED_LINES = 8
 
 /** User-facing refs are restored by their persisted ranges, never by matching
- * display names. Both modes must hide snapshots and protocol metadata. */
+ * display names. Snapshots and protocol metadata stay hidden. */
 export const UserMessageContent = memo(function UserMessageContent({ content, collapsible = true, onOpenMention, imageAttachment, documentAttachment, attachmentRoot, attachmentSessionId }: {
   content: string
   collapsible?: boolean

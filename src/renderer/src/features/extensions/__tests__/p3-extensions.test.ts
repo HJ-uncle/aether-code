@@ -60,12 +60,13 @@ describe('P3 frontend extension upgrades (WP-31 / WP-32 / WP-33 / WP-34)', () =>
     expect(pageToExtensionsHubTab('mcp')).toBe('connectors')
     expect(pageToExtensionsHubTab('skills')).toBe('skills')
     expect(pageToExtensionsHubTab('agents')).toBe('agents')
-    expect(pageToExtensionsHubTab('automations')).toBe('agents')
+    expect(pageToExtensionsHubTab('automations')).toBe('automations')
 
     expect(extensionsHubTabToPage('plugins')).toBe('plugins')
     expect(extensionsHubTabToPage('connectors')).toBe('mcp')
     expect(extensionsHubTabToPage('skills')).toBe('skills')
     expect(extensionsHubTabToPage('agents')).toBe('agents')
+    expect(extensionsHubTabToPage('automations')).toBe('automations')
   })
 
   it('WP-31/33/34: allows P3 remote routes and rejects invalid HTTP methods', () => {

@@ -2,6 +2,18 @@ import { getEngineSource } from './source'
 
 const AGENTS_CHANGED = 'aether:work-agents-changed'
 
+// These are main Agent identities, not collaboration roles or tool profiles.
+export const DEVELOPER_AGENT_ID = 'builtin:developer'
+export const BUILTIN_MAIN_AGENTS = [
+  { id: '', name: 'Aether Work', description: '创建、学习和探索' },
+  { id: DEVELOPER_AGENT_ID, name: 'Aether Code', description: '构建、调试和发布' }
+] as const
+
+export function isCustomAgent(item: { id: string; name: string; builtIn?: boolean }): boolean {
+  return typeof item?.id === 'string' && Boolean(item.id.trim()) && !item.builtIn && item.id !== DEVELOPER_AGENT_ID &&
+    typeof item.name === 'string' && Boolean(item.name.trim())
+}
+
 export function canonicalAgentToolName(name: string): string {
   return name.replace(/^agent_do_(create|update|delete)$/, 'agent_$1')
 }

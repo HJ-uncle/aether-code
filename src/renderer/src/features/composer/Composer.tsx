@@ -51,6 +51,7 @@ import { ResourcePicker, type ResourceItem } from '@renderer/features/conversati
 import { ComposerThinkingSlider } from '@renderer/features/conversation/shared/ComposerOptions'
 import { ComposerPreferences } from './ComposerPreferences'
 import { ComposerWorkspace } from './ComposerWorkspace'
+import { NotesButton } from '../notes/NotesButton'
 import { registerNoteTarget } from '../notes/insert'
 import { openAppSettings } from '../settings/app-settings-navigation'
 import { toast } from '@renderer/core/toast'
@@ -156,7 +157,7 @@ export function useSessionRootFollowup(controller: SessionController, home = fal
   const rootWaiting = awaitingAnswer || followupRun?.status === 'waiting'
   const rootAccepting = taskActive && !controller.stopping && !rootWaiting && !runningImage && !runningDirectMedia && followupRun?.status === 'running'
   return { ...useRootFollowup({ sessionId: controller.activeTask?.id ?? null, rootRunId: followupRun?.runId,
-    source: getEngineSource(), active: rootAccepting, ready: controller.ready && controller.historyReady, toolProfile: 'general' }), active: rootAccepting, waiting: rootWaiting, run: followupRun, thinkingMode: controller.thinkingMode, catalog }
+    source: getEngineSource(), active: rootAccepting, ready: controller.ready && controller.historyReady }), active: rootAccepting, waiting: rootWaiting, run: followupRun, thinkingMode: controller.thinkingMode, catalog }
 }
 
 export function ConversationComposer({ rootFollowup, ...props }: {
@@ -1829,18 +1830,21 @@ function ComposerView({
           : uploadSend.waiting ? '' : canWaitForUploads && hasPendingUploads && !hasFailedUploads ? `正在准备附件，按 ${sendKeyLabel} 可在准备好后自动发送。` : uploadSendBlockHint || sendDisabledHint || imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
           !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像模型，并在指令中使用图号。' :
           queueIntent ? `${sendKeyLabel} 排到下一轮 · ${modKeyLabel} + Shift + Enter 立即补充 · ${newlineKeyLabel} 换行` : taskActive ? '首条消息正在发送，可继续编辑；发送后再补充。' : imageMode ? `${sendKeyLabel} 生成图片 · ${newlineKeyLabel} 换行` : `${sendKeyLabel} 发送 · ${newlineKeyLabel} 换行`)}
-        footerLeading={<ComposerWorkspace key={JSON.stringify([getEngineSource(), controller.securitySessionId, home])}
-            sessionId={controller.activeTask?.id ?? null} selectedPath={controller.workspacePath}
-            runId={controller.workspaceRunId} draft={home || controller.activeTask?.status === 'draft'}
-            ready={controller.ready} active={true} remote={controller.remote}
-            onNewWorkspace={onNewWorkspace}
-            selection={home || controller.activeTask?.status === 'draft' ? {
-              history: controller.workspaceHistory,
-              busy: controller.workspaceSelectionBusy,
-              reason: controller.workspaceSelectionReason,
-              onSelect: controller.selectWorkspace,
-              onBrowse: controller.chooseWorkspace
-            } : undefined} />}
+        footerLeading={<div className="work-composer-leading">
+          <NotesButton />
+          <ComposerWorkspace key={JSON.stringify([getEngineSource(), controller.securitySessionId, home])}
+              sessionId={controller.activeTask?.id ?? null} selectedPath={controller.workspacePath}
+              runId={controller.workspaceRunId} draft={home || controller.activeTask?.status === 'draft'}
+              ready={controller.ready} active={true} remote={controller.remote}
+              onNewWorkspace={onNewWorkspace}
+              selection={home || controller.activeTask?.status === 'draft' ? {
+                history: controller.workspaceHistory,
+                busy: controller.workspaceSelectionBusy,
+                reason: controller.workspaceSelectionReason,
+                onSelect: controller.selectWorkspace,
+                onBrowse: controller.chooseWorkspace
+              } : undefined} />
+        </div>}
         footerAction={<>
           {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>附件 · {controller.sources.length}</button> : null}
           {!controller.ready ? <button type="button" className="input-composer__history-button" onClick={() => openAppSettings('general')}>引擎设置</button> : null}

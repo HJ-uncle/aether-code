@@ -43,7 +43,7 @@ export function sessionSearchFileTree(files: readonly string[]): RemoteWorkspace
   return root
 }
 
-/** Both embedded and remote Work tasks own a session sandbox, independent of the Code workspace. */
+/** Task search uses the session sandbox on both local and remote engines. */
 export function createSessionSearchTransport(target: SessionFileTarget, current: () => boolean,
   files: readonly string[], deps: SessionSearchDependencies = defaults): RemoteSearchTransport {
   const root = target.root.replace(/\\/g, '/').replace(/\/+$/, '')

@@ -16,7 +16,7 @@ const token = 'open-with-fixture', modelId = 'open-with-model', now = Date.now()
 const taskA = 'work-open-with-a', taskB = 'work-open-with-b', draft = 'work-open-with-draft'
 const linkedFile = 'menu-notes.txt'
 const titles = new Map([[taskA, '打开方式任务 A'], [taskB, '打开方式任务 B'], [draft, '尚未选择目录的草稿']])
-const manifest = { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1 }
+const manifest = { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1 }
 // A renderer hot update may briefly read the catalog from an older main process.
 type DiscoveryApp = Omit<OpenWithApp, 'id'> & { id: OpenWithApp['id'] | 'terminal' | 'git-bash' }
 const apps: DiscoveryApp[] = [
@@ -96,7 +96,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/sessions' ? [taskA, taskB].map(id => ({ sessionId: id, title: titles.get(id), lastAt: now, messageCount: 2 }))
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'open-with', sessionId: id, namespace: { id: 'test', generation: 'one' },
-      transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
+      transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
@@ -148,7 +148,6 @@ async function seed(): Promise<void> {
     // Seed both the synchronous startup read and the later storage hydration.
     localStorage.setItem(key, JSON.stringify(state))
     if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { tasks, taskA })
   await page.reload(); await expect(work().getByRole('heading', { name: titles.get(taskA)!, exact: true })).toBeVisible()

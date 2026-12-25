@@ -83,7 +83,7 @@ function sendMessage(message: LspMessage): Promise<LspSendResult> {
 function lspRequest<T = unknown>(method: string, params?: unknown, token?: monaco.CancellationToken, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   if (token?.isCancellationRequested) return Promise.reject(new Error('LSP request cancelled'))
   const uri = params && typeof params === 'object' ? (params as { textDocument?: { uri?: string } }).textDocument?.uri : undefined
-  if (uri && getDocument(monaco.Uri.parse(uri).fsPath)?.sessionFileTarget) return Promise.reject(new Error('当前文档属于独立任务，不能使用 Code 项目的语言服务'))
+  if (uri && getDocument(monaco.Uri.parse(uri).fsPath)?.sessionFileTarget) return Promise.reject(new Error('当前文档属于独立任务，不能使用其他工作区的语言服务'))
   const id = nextId++
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {

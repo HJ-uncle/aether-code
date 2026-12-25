@@ -12,7 +12,7 @@ import { localPath } from './browser/local-files'
 interface WorkspaceBinding { root?: unknown; bindingEpoch?: unknown; entries?: unknown }
 
 /** The local engine is the authority for scratch workspaces that the user has
- * never opened in Code. Capturing its binding grants only this preview server. */
+ * not added to the local workspace. Capturing its binding grants only this preview server. */
 export async function sessionPreviewAccess(sessionId: string, expectedEngine: EngineIdentity): Promise<BrowserPreviewAccess> {
   const assertEngine = (): void => {
     const snapshot = engineHost.getSnapshot()

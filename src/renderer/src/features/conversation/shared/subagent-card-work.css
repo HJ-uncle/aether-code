@@ -1,4 +1,4 @@
-/* Work treats agents as a disclosure list; the detailed Code cards keep their chrome. */
+/* Compact subagent rows expand to show details. */
 .subagent-card.subagent-card--work {
   min-width: 0;
   margin: 0;

@@ -178,7 +178,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'tool-row-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'tool-row-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '工具行核对模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
       history: rows, projection: [], run: matching, runs: matching ? [matching] : [], subagentRuns: [], todos: [], changes: matching ? changes : [], commandJobs: [] }
@@ -188,7 +188,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: 18 }]
     : path === '/api/v1/changes' ? matching ? changes : []
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'tool-row-fixture', sessionId: id,
-      namespace: { id: 'tool-row-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
+      namespace: { id: 'tool-row-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
@@ -215,7 +215,7 @@ async function assertSingleLine(header: Locator): Promise<void> {
 }
 
 async function collapseToolRows(): Promise<void> {
-  const process = page.locator('.work-message__process-toggle')
+  const process = page.getByRole('button', { name: /^(展开|收起)阶段过程/ })
   if (await process.getAttribute('aria-expanded') !== 'true') await process.click()
   await page.keyboard.press('Escape')
   for (const header of await page.locator('[data-work-tool-id] button.logline').all()) {
@@ -250,9 +250,10 @@ test.beforeAll(async () => {
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(520, 600); window.setContentSize(1440, 900); window.show(); window.focus() })
   await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
   await page.evaluate(({ key, sessionId, title, now, modelId }) => {
-    localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now,
-      updatedAt: now, workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }))
-    localStorage.setItem('aether.app.mode', 'work')
+    const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now,
+      updatedAt: now, workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }
+    if (!window.aether.storage.set(key, state)) throw new Error('Could not seed the isolated session')
+    window.aether.storage.flush()
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title, now, modelId })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
@@ -277,7 +278,7 @@ test.afterAll(async () => {
 })
 
 test('读取范围常显，折叠箭头随行交互显示，展开后保持可见且保留改动统计', async ({}, info) => {
-  const process = page.locator('.work-message__process-toggle')
+  const process = page.getByRole('button', { name: /^(展开|收起)阶段过程/ })
   await expect(process).toHaveAttribute('aria-expanded', 'false'); await process.click()
   const first = page.locator('[data-work-tool-id="read-first"]'), second = page.locator('[data-work-tool-id="read-second"]')
   const firstButton = first.locator('button.logline'), secondButton = second.locator('button.logline')
@@ -472,7 +473,7 @@ test('前台命令默认单行，展开后保留完整命令、文件变更并�
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(output).toHaveCount(0)
   await expect(row.locator('.command-job-card__command code')).toHaveCount(0)
-  const process = page.locator('.work-message__process-toggle')
+  const process = page.getByRole('button', { name: /^(展开|收起)阶段过程/ })
   await process.click(); await expect(process).toHaveAttribute('aria-expanded', 'false')
   await expect(row).toHaveCount(0)
   await process.click()
@@ -587,10 +588,12 @@ test('未执行的命令显示中性回执，不计入失败或提供诊断', as
   await collapseToolRows()
   const row = page.locator('[data-work-tool-id="command-not-executed"]'), toggle = row.locator('button.logline')
   await expect(row.locator('[data-tool-state]')).toHaveAttribute('data-tool-state', 'cancelled')
-  await expect(toggle).toContainText('未执行')
-  await expect(page.locator('.work-message__process-toggle')).not.toContainText('2 步未通过')
+  await expect(toggle.locator('.logline__status')).toHaveText('未执行')
+  await expect(page.getByRole('button', { name: /^(展开|收起)阶段过程/ })).not.toContainText('2 步未通过')
   await toggle.click()
-  await expect(row.locator('.work-tool-outcome')).toHaveText('前序确认未通过，这一步未执行')
+  await expect(row.getByRole('note')).toHaveText('前序确认未通过')
+  await expect(toggle).toHaveAccessibleName(/未执行/)
+  await expect(row).not.toContainText('这一步未执行')
   await expect(row).not.toContainText(/复制诊断|诊断详情|已中断/)
 })
 

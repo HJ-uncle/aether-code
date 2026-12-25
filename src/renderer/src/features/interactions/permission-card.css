@@ -820,6 +820,32 @@
 .work-permission--compact-command .work-permission__header {
   padding-bottom: 4px;
 }
+.work-permission__build-option {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 14px 6px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.work-permission__build-option input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.work-permission__build-option code {
+  color: var(--fg-strong);
+}
+.work-permission--compact-command .work-permission__escalation {
+  margin: 0 14px 4px;
+  max-height: 4.5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--warn) 82%, var(--fg-strong));
+  font-size: 12px;
+  line-height: 1.5;
+}
 .work-permission--compact-command .work-permission__command-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

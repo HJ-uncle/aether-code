@@ -59,7 +59,7 @@ export function useFileLinkMenu(context: ChatFileContext, active: boolean, openF
   return {
     onContextMenu, onKeyDown,
     menu: request?.scope === scope && active ? <FileLinkMenu key={request.id} request={request} context={context}
-      assertCurrent={() => assertCurrent(request)} openFile={openFile} onClose={() => setRequest(null)} /> : null
+      assertCurrent={() => assertCurrent(request)} openFile={openFile} onClose={() => setRequest(current => current?.id === request.id ? null : current)} /> : null
   }
 }
 
@@ -153,5 +153,5 @@ function FileLinkMenu({ request, context, assertCurrent, openFile, onClose }: {
     { id: 'reveal-file', label: '在资源管理器中显示', icon: <Icon name="folder-outline" size={14} />, separatorBefore: true,
       disabled: remote, title: remote ? '远端文件无法在本机资源管理器中显示' : undefined, onSelect: () => run(() => localAction()) }
   ]
-  return <ContextMenu x={request.x} y={request.y} anchor={request.anchor} items={items} onClose={onClose} />
+  return <ContextMenu x={request.x} y={request.y} anchor={request.anchor} closeOnAnchorPointerDown items={items} onClose={onClose} />
 }

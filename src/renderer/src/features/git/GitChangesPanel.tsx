@@ -351,8 +351,8 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
     return () => window.clearTimeout(timer)
   }, [git.loading, git.loaded, host.unavailableReason])
   const cloneFlow = useGitCloneFlow()
-  const codeWorkspace = useWorkspace(!host.task)
-  const workspace = { root: host.task ? (host.cwd ?? git.cwd) : codeWorkspace.root }
+  const connectionWorkspace = useWorkspace(!host.task)
+  const workspace = { root: host.task ? (host.cwd ?? git.cwd) : connectionWorkspace.root }
   const workspaceUnavailable = isWorkspaceUnavailableError(git.errorCode, git.errorMessage)
   const gitNotInstalled = isGitNotInstalledError(git.errorCode, git.errorMessage)
   const gitRepoAvailable = git.isRepo && !workspaceUnavailable && !gitNotInstalled

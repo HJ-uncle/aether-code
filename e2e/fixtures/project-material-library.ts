@@ -63,7 +63,7 @@ export function materialEngine() {
       } else return false
     } else if (route === 'chat' && method === 'POST') turns.set(String(body.sessionId), acceptChat(body, res))
     else if (route === 'chat/admission/context') json(res, { protocolVersion: 1, tenantId: 'materials', sessionId: id,
-      namespace: { id: 'materials', generation: 'one' }, transport: { toolProfile: id.startsWith('work-') ? 'general' : 'code', runLifetime: 'durable', subagentProtocol: 2 },
+      namespace: { id: 'materials', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 },
       root: run, predecessor: run ? { runId: run.runId, attemptId: run.attemptId, version: run.version } : null })
     else if (route === 'chat/admission/receipt') json(res, { protocolVersion: 1, status: 'absent', namespace: body.namespace, sessionId: body.sessionId, requestKey: body.requestKey })
     else if (route === 'conversation/sessions') json(res, [...turns].map(([sessionId, t]) => ({ sessionId, title: t.user.content, lastAt: t.run.updatedAt, messageCount: 2 })))

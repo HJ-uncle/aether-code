@@ -5,19 +5,20 @@ import { gitStreamInvalidates } from '../git/store-live-sync'
 import type { GitTarget } from '../git/git-target'
 
 const client = vi.hoisted(() => ({
+  supportsTrackedFastPath: () => false,
   gitStatus: vi.fn(), gitBranchInfo: vi.fn(), gitListStashes: vi.fn(), gitListTags: vi.fn(),
   gitBlame: vi.fn(), gitStageFiles: vi.fn()
 }))
 vi.mock('../git/git-client', () => ({ createGitClient: () => client }))
 vi.mock('../engine/source', () => ({ getEngineSource: () => 1, sessionStorageKey: (key: string) => key }))
 vi.mock('../engine/client', () => ({}))
-vi.mock('../engine/stream-owner', () => ({ getStreamOwner: () => ({ profile: 'general', sessionId: 'a' }) }))
+vi.mock('../engine/stream-owner', () => ({ getStreamOwner: () => ({ sessionId: 'a' }) }))
 vi.mock('../workspace/workspace-store', () => ({}))
 vi.mock('../workspace/connection', () => ({ onWorkspaceConnectionChanged: () => () => {} }))
 vi.mock('../git/git-target', async importOriginal => ({
   ...await importOriginal<typeof import('../git/git-target')>(),
   assertGitTarget: () => {},
-  captureCodeGitTarget: async (cwd: string) => ({ cwd, route: 'local' })
+  captureWorkspaceGitTarget: async (cwd: string) => ({ cwd, route: 'local' })
 }))
 const branchInfo = { branch: 'main', upstream: null, ahead: null, behind: null }
 const snapshot = { success: true, isRepo: true, files: [], branchInfo, headOid: 'abc', stashCount: 0 }
@@ -44,6 +45,16 @@ it.each([true, false])('shares one snapshot and keeps unchanged references, sess
   client.gitListTags.mockResolvedValue({ success: true, tags: ['v1'] })
   await Promise.all([store.loadTags(), store.loadTags()])
   expect(client.gitListTags).toHaveBeenCalledTimes(1)
+})
+
+it('uses tracked then complete status when the local client supports fast paint', async () => {
+  const store = makeStore(false)
+  const fast = vi.spyOn(client, 'supportsTrackedFastPath').mockReturnValue(true)
+  try {
+    await Promise.all([store.refreshGit('/repo'), store.refreshGit('/repo')])
+    expect(client.gitStatus.mock.calls).toEqual([[{ mode: 'tracked' }], []])
+    expect(store.getGitState().status?.branch).toBe('main')
+  } finally { fast.mockRestore() }
 })
 
 it('falls back on legacy status, rechecks nonempty stashes and retains last good status on failure', async () => {
@@ -128,14 +139,14 @@ it('does not publish an old selection when a request resolves late', async () =>
 
 it('ignores read-only and unrelated hints without dropping writes', () => {
   const hint = (name: string, sessionId = 'a') => gitStreamInvalidates({ type: 'payload', streamId: 'x',
-    payload: { toolEnd: { name, sessionId } } }, 'general', 'a')
+    payload: { toolEnd: { name, sessionId } } }, id => id === 'a')
   expect(hint('read_file')).toBe(false)
   expect(hint('write_file', 'b')).toBe(false)
   expect(hint('write_file')).toBe(true)
   expect(hint('execute_cmd')).toBe(true)
 
   const sharedHint = (name: string, sessionId = 'a') => gitStreamInvalidates({ type: 'payload', streamId: 'x',
-    payload: { toolEnd: { name, sessionId } } }, 'general', id => id === 'a' || id === 'b')
+    payload: { toolEnd: { name, sessionId } } }, id => id === 'a' || id === 'b')
   expect(sharedHint('read_file', 'a')).toBe(false)
   expect(sharedHint('write_file', 'a')).toBe(true)
   expect(sharedHint('write_file', 'b')).toBe(false)

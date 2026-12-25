@@ -76,8 +76,8 @@ function parkSession(sessionId: string): void {
   touchSessionLru(sessionId)
   evictSessionCache()
 }
-/** Code and Work each keep their viewed session alive without evicting the other's output. */
-export function activateCommandSession(sessionId: string, owner = 'code'): void {
+/** Chat, terminal and service views independently retain their command subscriptions. */
+export function activateCommandSession(sessionId: string, owner: string): void {
   const previous = activeSessions.get(owner)
   if (previous === sessionId) return
   if (!sessionEpochs.has(sessionId)) sessionEpochs.set(sessionId, {})
@@ -165,7 +165,7 @@ export function forgetCommandSession(sessionId: string): void {
   clearSessionCache(sessionId)
   notify()
 }
-/** History replacement must fence old reads without detaching Code/Work owners. */
+/** History replacement must fence old reads without detaching active consumers. */
 export function invalidateCommandSession(sessionId: string): void {
   clearSessionCache(sessionId)
   notify()

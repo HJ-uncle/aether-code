@@ -1,9 +1,9 @@
-/** Default Code store facade. Work uses separate instances of the same implementation. */
+/** Default workspace facade. Tasks own separate instances of the same store. */
 import { createGitStore } from './git-store-instance'
 export { createGitStore } from './git-store-instance'
 export type { GitStore, GitStoreOptions, GitStoreState, GitPushManyResult } from './git-store-instance'
 
-export const codeGitStore = createGitStore()
+export const workspaceGitStore = createGitStore()
 export const {
   getGitState,
   getCommitDraftRevision,
@@ -116,4 +116,4 @@ export const {
   mergeStrategyStore,
   clearError,
   dismissRepositoryOperation
-} = codeGitStore
+} = workspaceGitStore

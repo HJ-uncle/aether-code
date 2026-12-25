@@ -75,7 +75,7 @@ const server = createServer((request, response) => { void (async () => {
       messages: rows, loadedTurnIds: currentRun ? [currentRun.userMessageId] : [], revision: 'stable', mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
   }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'9'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: token }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'9'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: token }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '服务入口测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true, history: rows, projection: [], run: currentRun, runs: currentRun ? [currentRun] : [], subagentRuns: [], todos: [], changes: [], commandJobs: sessionJobs(id) }
     : path === '/api/v1/chat/status' ? { running: false, finished: true, run: currentRun, lastEventId: null }

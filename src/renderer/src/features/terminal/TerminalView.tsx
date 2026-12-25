@@ -72,7 +72,8 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
   const activeId = sessions.find(session => session.id === selectedByScope.current.get(viewScope))?.id ?? sessions.at(-1)?.id
   const waitingForRemote = !ready && (engine.snapshot.mode === 'remote' || settings.engineMode === 'remote')
   const canCreate = visible && settingsLoaded && !waitingForRemote && (!sessionScoped || Boolean(sessionId))
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number; selection: string; anchor: Element } | null>(null)
+  const menuSeq = useRef(0)
+  const [menu, setMenu] = useState<{ seq: number; id: string; x: number; y: number; selection: string; anchor: Element } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [attaching, setAttaching] = useState(false)
   const scopeRef = useRef({ root, sessionId, visible })
@@ -101,7 +102,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
     event.preventDefault()
     event.stopPropagation()
     const rect = event.currentTarget.getBoundingClientRect()
-    setMenu({ id: session.id, x: 'clientX' in event ? event.clientX : rect.left + 12,
+    setMenu({ seq: ++menuSeq.current, id: session.id, x: 'clientX' in event ? event.clientX : rect.left + 12,
       y: 'clientY' in event ? event.clientY : rect.bottom, selection: session.term.getSelection(), anchor: event.currentTarget })
   }
 
@@ -263,7 +264,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
         </div>
       </aside>
       {visible && menu && menuSession ? (
-        <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} onClose={() => setMenu(null)} items={[
+        <ContextMenu key={menu.seq} x={menu.x} y={menu.y} anchor={menu.anchor} closeOnAnchorPointerDown onClose={() => setMenu(current => current?.seq === menu.seq ? null : current)} items={[
           { id: 'new', label: '新建终端', disabled: !canCreate || state.creating, onSelect: () => { setMenu(null); create() } },
           { id: 'rename', label: '重命名', onSelect: () => { setMenu(null); setRenaming(menuSession.id) } },
           { id: 'copy', label: '复制', separatorBefore: true, hint: navigator.platform.toLowerCase().includes('mac') ? 'Cmd+C' : 'Ctrl+C', disabled: !menu.selection, onSelect: () => { setMenu(null); void copyTerminalSelection(menu.selection) } },
@@ -333,7 +334,7 @@ function Item({ session, active, onMenu, onClose }: { session: TerminalSession; 
 }
 
 /**
- * xterm 只能 open 一次；Code 与 Work 切换时只迁移已有 DOM，
+ * xterm 只能 open 一次；切换视图时只迁移已有 DOM，
  * 隐藏视图不认领挂载点，避免抢走当前视图的输出或焦点。
  * attached 标记由 store 的登记表持有，这里只读不写会话对象。
  */

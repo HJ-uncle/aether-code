@@ -221,7 +221,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/chat/admission/context') {
     const matching = current ? { ...current, attemptId: `attempt-${current.runId}` } : null
     response.end(envelope({ protocolVersion: 1, tenantId: 'refs-tenant', sessionId, namespace: { id: 'refs-db', generation: 'one' },
-      transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 },
+      transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 },
       root: matching, predecessor: matching ? { runId: matching.runId, attemptId: matching.attemptId, version: matching.version } : null })); return
   }
   if (path === '/api/v1/chat/admission/receipt') {
@@ -320,7 +320,7 @@ const server = createServer((request, response) => { void (async () => {
     response.end(envelope({ list })); return
   }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'attachment-references' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'attachment-references' }
     : path === '/api/v1/mcp/servers' ? resourceMcp
     : path === '/api/v1/knowledge/bases' ? resourceBases
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '附件测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } },
@@ -1230,7 +1230,7 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       const beforeChats = chats.length
       await input.fill('/skill')
       await expect(picker.getByRole('option').locator('strong')).toHaveText([officeSkill.name])
-      await expect.poll(() => skillRequests.some(request => request.available === '1' && request.sessionId === sessionId && request.workspaceRoot === workspaceRoot && request.bindingEpoch === 'refs-binding' && request.toolProfile === 'general')).toBe(true)
+      await expect.poll(() => skillRequests.some(request => request.available === '1' && request.sessionId === sessionId && request.workspaceRoot === workspaceRoot && request.bindingEpoch === 'refs-binding' && request.toolProfile === undefined)).toBe(true)
       await expect(picker.getByRole('option').filter({ hasText: disabledSkill.name })).toHaveCount(0)
 
       await input.fill('/disabled-')

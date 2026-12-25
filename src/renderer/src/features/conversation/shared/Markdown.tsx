@@ -131,7 +131,7 @@ function ChatWebLink({ href, title, children }: { href: string; title?: string; 
       event.stopPropagation()
       openMenu(event.currentTarget)
     }}>{children}</a>
-    {menu && <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} ariaLabel="网页链接打开方式"
+    {menu && <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} closeOnAnchorPointerDown ariaLabel="网页链接打开方式"
       onClose={() => setMenu(current => current?.id === menu.id ? null : current)}
       items={[
         { id: 'aether', label: '打开', onSelect: openInAether },

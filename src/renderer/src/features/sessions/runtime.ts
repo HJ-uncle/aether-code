@@ -357,7 +357,7 @@ function forgetSessionTaskPreferences(id: string, source: string): void {
 /** Keep attachment bytes inside the engine-owned scratch workspace when the
  * user has not selected a project. The browser File API does not expose a
  * local path, so the engine workspace API is the only safe place to persist
- * these bytes without silently adopting Code's current project. */
+ * these bytes without silently adopting the connection’s default project. */
 function encodeBase64(data: Uint8Array): string {
   let binary = ''
   const chunkSize = 0x8000
@@ -456,9 +456,7 @@ function discardRetiredTurnOutputCache(): void {
   }
 }
 
-/** Work owns its session IDs and drafts. Its transport selects the general
- * profile so task automation, Agent management, memory, MCP and skills are
- * available without widening Code's programming-only registry. */
+/** Session IDs and drafts belong to the task, independent of Agent selection. */
 export interface SessionControllerOptions {
   onTaskCreated?: (id: string) => void
 }
@@ -481,7 +479,7 @@ export function useSessionController(options?: SessionControllerOptions) {
   const activeTask = state.tasks.find((task) => task.id === state.activeTaskId) ?? null
   const activeId = activeTask?.id ?? null
   const nextTurnQueue = useSessionNextTurnQueue(activeId, epoch, engineReady)
-  const chat = useChat({ commandOwner: 'work' })
+  const chat = useChat()
   const selectedView = useMemo(() => ({ epoch, activeId }), [epoch, activeId])
   const selectedViewRef = useRef(selectedView)
   selectedViewRef.current = selectedView

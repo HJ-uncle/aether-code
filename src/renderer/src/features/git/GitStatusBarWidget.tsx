@@ -157,9 +157,7 @@ function SessionGitStatusBarWidget({
       target: () => JSON.stringify([source, repoKey]),
       cwd: () => cwd || null,
       eligible: () => Boolean(cwd && isEngineReady()),
-      sessionId: () => sessionIdRef.current,
       matchesSession: (id) => sessionMatchesGitWorkspace(id, sessionIdRef.current, cwd),
-      profile: 'general',
       initialDelayMs: 400
     })
   }, [store, source, repoKey, cwd])

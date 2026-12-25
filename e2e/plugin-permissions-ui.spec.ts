@@ -62,7 +62,7 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/workbench/clients','/api/v1/browser/clients','/api/v1/terminal/create','/api/v1/lsp/request','/api/v1/cron/capabilities'].includes(path)) { response.writeHead(404).end(envelope(null)); return }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general','code'], subagentSchemaVersion: 1, instanceId: 'permission-ui' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'permission-ui' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '权限测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/toolkits' ? { toolkits: [] }
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: url.searchParams.get('sessionId'), source: 'persisted', eventId: null, finished: true, history: [], projection: [], run: null, runs: [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -125,7 +125,7 @@ test.describe.serial('插件权限管理', () => {
     seedPlugin('gamma', '独立工具', [])
     await page.evaluate(key => {
       localStorage.setItem(key, JSON.stringify({ tasks: [], activeTaskId: null, homeDraft: '', homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] } }))
-      localStorage.setItem('aether.app.mode', 'work'); localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
+      localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
     }, stateKey)
     await page.reload(); await expect(manager().getByRole('button', { name: '编辑插件 会话整理', exact: true })).toBeVisible()
   })

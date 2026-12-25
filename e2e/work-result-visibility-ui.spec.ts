@@ -143,7 +143,7 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method === 'POST' && path === '/api/v1/codegraph/activate') { response.end(envelope({})); return }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'result-visibility' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'result-visibility' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '成果时机测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: matching && active() ? 'live' : 'persisted',
       eventId: matching && projection.length ? `${current.runId}:${projection.length}` : null, finished: !matching || !active(),
@@ -204,7 +204,6 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
         createdAt: Date.now(), updatedAt: Date.now(), workspacePath: workspaceRoot, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }
       localStorage.setItem(key, JSON.stringify(state))
       if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     }, { key: storageKey, sessionId, title, modelId, workspaceRoot })
     await page.reload(); await expect(work().getByRole('heading', { name: title, exact: true })).toBeVisible()
@@ -326,11 +325,12 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
 
   test('V1 关闭任务模式后运行清单独立显示在轮次底部', async () => {
     const toggleMode = async () => {
-      await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
-      await page.getByRole('menuitem', { name: /^打开设置/ }).click()
+      await page.getByRole('complementary', { name: '应用导航' }).getByRole('button', { name: '更多', exact: true }).click()
+      await page.getByRole('region', { name: '更多功能' }).getByRole('button', { name: '设置', exact: true }).click()
       const settings = page.getByRole('dialog', { name: '设置', exact: true })
-      await settings.getByRole('tab', { name: '引擎管理', exact: true }).click()
-      await settings.getByRole('switch', { name: 'Work 任务模式' }).click()
+      await settings.getByRole('tab', { name: '对话与执行', exact: true }).click()
+      await expect(settings.getByRole('switch', { name: /任务模式/ })).toHaveCount(1)
+      await settings.getByRole('switch', { name: '任务模式', exact: true }).click()
       await page.keyboard.press('Escape')
       await expect(settings).toBeHidden()
     }
@@ -340,6 +340,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
       await work().getByRole('button', { name: '发送', exact: true }).click()
       await expect.poll(() => current.seq).toBe(2)
       const run = { ...current }
+      await expect(page.getByRole('button', { name: '切换 Agent', exact: true })).toBeDisabled()
       await expect(turn(run).locator(':scope > .work-legacy-progress:last-child')).toBeVisible()
       await expect(taskLists()).toHaveCount(1)
       const list = taskList(run)

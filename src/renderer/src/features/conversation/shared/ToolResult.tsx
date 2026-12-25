@@ -4,8 +4,7 @@ import { BrowserSnapshotResult } from './BrowserSnapshotResult'
 import { parseToolResult, type ParsedToolResult, type ToolResultImage } from './tool-result'
 import { AutomationCard } from '../../automations/AutomationCard'
 import { parseAutomationReceipt } from '../../automations/automation-draft'
-import { looksLikeStructuredResult } from './ToolResultData'
-import { parseToolResultData } from './tool-result-data'
+import { looksLikeStructuredResult, parseToolResultData } from './tool-result-data'
 import { Markdown } from './Markdown'
 import { useToolImageGallery } from './ToolImageGalleryProvider'
 import { buildToolImageGallery, toolImageReference, type ToolImageGalleryGroup } from './tool-image-gallery'
@@ -71,9 +70,7 @@ export const ToolResult = memo(function ToolResult({
   metadata,
   fileContext,
   active = true,
-  textClassName,
-  structured = false,
-  surfaceMode = 'code'
+  textClassName
 }: {
   value?: unknown
   parsed?: ParsedToolResult
@@ -84,8 +81,6 @@ export const ToolResult = memo(function ToolResult({
   fileContext?: ChatFileContext
   active?: boolean
   textClassName?: string
-  structured?: boolean
-  surfaceMode?: 'code' | 'work'
 }): JSX.Element {
   const result = useMemo(() => isCommandTool(toolName)
     ? { text: typeof value === 'string' ? boundedToolResultText(value) : value !== undefined ? boundedToolResultJson(value) : parsed?.text ?? '', images: [] }
@@ -115,32 +110,26 @@ export const ToolResult = memo(function ToolResult({
     const next = group?.items[selectedIndex + delta]
     if (next && group) setSelection({ group, identity: next.identity, open: true, scope })
   }
-  const data = useMemo(() => (structured || surfaceMode === 'work') && !result.images.length && !result.browserSnapshots?.length ? parseToolResultData(result.text) : null, [structured, surfaceMode, result])
+  const data = useMemo(() => !result.images.length && !result.browserSnapshots?.length ? parseToolResultData(result.text) : null, [result])
   const receipt = useMemo(() => ['cron_create', 'cron_update'].includes(toolName ?? '')
     ? parseAutomationReceipt(value ?? result.text) : null, [toolName, value, result.text])
   const commandReceipts = useMemo(() => parseCommandReceipts(result.text, toolName), [result.text, toolName])
   if (commandReceipts) return <CommandReceipts receipts={commandReceipts} metadata={metadata} context={fileContext} active={active} args={toolArgs} />
   if (isCommandTool(toolName)) return <LegacyCommandResult text={commandLogText(result.text, toolName, metadata)} metadata={metadata} args={toolArgs} />
-  if (receipt) return <><AutomationCard receipt={receipt} />{surfaceMode === 'code' ? <details className="automation-card-receipt"><summary>原始收据</summary><pre className={textClassName}>{result.text}</pre></details> : null}</>
+  if (receipt) return <AutomationCard receipt={receipt} />
   if (data) return <Markdown text={`\`\`\`json\n${result.text}\n\`\`\``} fileContext={fileContext} readOnly />
   if (!result.images.length && !result.browserSnapshots?.length) {
     // Unbounded or incomplete JSON is not a useful user-facing fallback. Keep
     // ordinary prose/logs verbatim, without exposing a second diagnostic view.
-    if (surfaceMode === 'work' && looksLikeStructuredResult(result.text)) return <Markdown text={`\`\`\`\n${result.text}\n\`\`\``} fileContext={fileContext} readOnly />
+    if (looksLikeStructuredResult(result.text)) return <Markdown text={`\`\`\`\n${result.text}\n\`\`\``} fileContext={fileContext} readOnly />
     return <VirtualLog text={result.text} className={textClassName} />
   }
   return (
     <div className="tool-result">
       <div className="tool-result__images">
         {result.images.map((image, index) => <ResultImage key={`${index}:${image.alt}`} image={image} onOpen={() => openImage(index)} />)}
-        {result.browserSnapshots?.map((snapshot, index) => <BrowserSnapshotResult key={`${index}:${snapshot.url}`} snapshot={snapshot} clickResult={toolName === 'browser_click'} surfaceMode={surfaceMode} />)}
+        {result.browserSnapshots?.map((snapshot, index) => <BrowserSnapshotResult key={`${index}:${snapshot.url}`} snapshot={snapshot} clickResult={toolName === 'browser_click'} />)}
       </div>
-      {result.text && surfaceMode === 'code' ? (
-        <details className="tool-result__metadata">
-          <summary>{result.browserSnapshots?.length ? '原始数据' : '结果详情'}</summary>
-          <VirtualLog text={result.text} className={textClassName} />
-        </details>
-      ) : null}
       <ImageViewerDialog src={selected?.image.src ?? null} title={selected?.image.alt ?? '工具输出图片'}
         imageIdentity={selected?.identity} filePath={selected?.image.documentPage?.path}
         positionLabel={group && group.items.length > 1 ? `${selectedIndex + 1} / ${group.items.length}` : undefined}

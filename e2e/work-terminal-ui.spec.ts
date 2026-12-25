@@ -16,13 +16,13 @@ import type { EngineFileChange } from '../src/shared/ipc'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp', 'command-receipts')
 const fixtureToken = 'work-terminal-fixture-token', model = 'work-terminal-model', now = Date.now() - 10_000
-const taskA = 'work-terminal-task-a', taskB = 'work-terminal-task-b', codeSession = 'work-terminal-code-session'
+const taskA = 'work-terminal-task-a', taskB = 'work-terminal-task-b', previousSession = 'work-terminal-previous-session'
 const jobA = 'terminal-job-a', idleJobA = 'terminal-job-a-unselected', jobB = 'terminal-job-b'
-const titles = new Map([[taskA, '终端验收任务 A'], [taskB, '终端验收任务 B'], [codeSession, 'Code 终端对照会话']])
+const titles = new Map([[taskA, '终端验收任务 A'], [taskB, '终端验收任务 B'], [previousSession, '终端对照会话']])
 const sourceName = 'fixture-source.md', sourceText = '# 终端验收资料\n\nWORKSPACE_SOURCE_FIXTURE\n'
 const artifactName = 'fixture-result.md', artifactText = '# 终端验收成果\n\nWORKSPACE_ARTIFACT_FIXTURE\n'
 const manifest = { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1,
-  toolProfiles: ['general', 'code'], subagentSchemaVersion: 1 }
+  toolProfiles: ['general'], subagentSchemaVersion: 1 }
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 type OutputRead = { sessionId: string; jobId: string; cursor: number; cursorOffset: number; maxBytes: number; tail: boolean }
 type ActionReceipt = { action: 'cancel' | 'restart'; sessionId: string; jobId: string; nextId?: string }
@@ -34,10 +34,10 @@ const composerGeometry: Array<Record<string, string | number | boolean>> = []
 const outputObservers = new Set<(read: OutputRead) => void>()
 const jobs = new Map<string, CommandJobSnapshot>(), logs = new Map<string, CommandOutputEntry[]>()
 const roots = new Map<string, RootRun>()
-let app: ElectronApplication | undefined, page: Page, fixture = '', cwdA = '', cwdB = '', codeCwd = ''
+let app: ElectronApplication | undefined, page: Page, fixture = '', cwdA = '', cwdB = '', previousCwd = ''
 let held: { jobId: string; response?: ServerResponse; body?: string } | undefined, restartCount = 0
 
-function workspacePath(sessionId: string): string { return sessionId === taskA ? cwdA : sessionId === taskB ? cwdB : codeCwd }
+function workspacePath(sessionId: string): string { return sessionId === taskA ? cwdA : sessionId === taskB ? cwdB : previousCwd }
 function append(jobId: string, stream: CommandOutputEntry['stream'], text: string): void {
   const job = jobs.get(jobId), entries = logs.get(jobId)
   if (!job || !entries) throw new Error(`Unknown fixture job: ${jobId}`)
@@ -185,7 +185,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/sessions' ? [...titles].map(([sessionId, title]) => ({ sessionId, title, lastAt: now, messageCount: 2 }))
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'terminal-fixture', sessionId: id,
-      namespace: { id: 'terminal-fixture-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
+      namespace: { id: 'terminal-fixture-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, durableQueueReceipts: false, receiptPagination: false, runtimeCommunication: false, mailboxConsumer: false, userControllerMutation: false, rootUserControllerMutation: false }
@@ -365,8 +365,8 @@ const psQuote = (text: string): string => `'${text.replace(/'/g, "''")}'`
 test.describe.serial('Work 终端与后台运行', () => {
   test.beforeAll(async () => {
     mkdirSync(fixtureRoot, { recursive: true }); fixture = mkdtempSync(join(fixtureRoot, 'work-terminal-profile-'))
-    cwdA = join(fixture, 'task-a'); cwdB = join(fixture, 'task-b'); codeCwd = join(fixture, 'code-project')
-    for (const directory of [cwdA, cwdB, codeCwd]) mkdirSync(directory, { recursive: true })
+    cwdA = join(fixture, 'task-a'); cwdB = join(fixture, 'task-b'); previousCwd = join(fixture, 'previous-project')
+    for (const directory of [cwdA, cwdB, previousCwd]) mkdirSync(directory, { recursive: true })
     writeFileSync(join(cwdA, sourceName), sourceText)
     writeFileSync(join(cwdB, artifactName), artifactText)
     for (const sessionId of titles.keys()) roots.set(sessionId, { schemaVersion: 1, runId: `root-${sessionId}`, sessionId,
@@ -403,7 +403,7 @@ const server = http.createServer((req, res) => {
 server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
 `)
     writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'embedded', autoStartEngine: true,
-      preferredPort: 12531, lastSessionId: codeSession, lastModelId: model, appearance: 'light', lastFolder: codeCwd, thinkingMode: 'off' }))
+      preferredPort: 12531, lastSessionId: previousSession, lastModelId: model, appearance: 'light', lastFolder: previousCwd, thinkingMode: 'off' }))
     const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
     for (const name of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL', 'WORKSPACE_ROOT'].includes(name.toUpperCase())) delete env[name]
     env.AETHER_IDE_ENGINE_ENTRY = entry; env.AETHER_GLOBAL_DIR = join(fixture, 'global')
@@ -436,7 +436,6 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
       // Seed both the synchronous startup read and the later storage hydration.
       localStorage.setItem(key, JSON.stringify(state))
       if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     }, { tasks, taskA })
     await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
@@ -601,6 +600,33 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
     expect(await copyTerminal(terminal())).toContain(marker)
     await expect(terminal().locator('.xterm[data-e2e-terminal-identity="work-original"]')).toBeVisible()
     expect(await copyTerminal(terminal())).toContain(marker)
+    const sessionSurface = terminal().locator('.terminal-view__session').first()
+    const surfaceBox = await sessionSurface.boundingBox()
+    expect(surfaceBox, 'Terminal surface must be visible for context menu checks').not.toBeNull()
+    const menuPoint = { x: surfaceBox!.x + surfaceBox!.width * 0.45, y: surfaceBox!.y + surfaceBox!.height * 0.45 }
+    const terminalMenu = page.getByRole('menu')
+    await page.mouse.click(menuPoint.x, menuPoint.y, { button: 'right' })
+    await expect(terminalMenu).toBeVisible()
+    const menuBox = await terminalMenu.boundingBox()
+    expect(menuBox).not.toBeNull()
+    const dismissPoint = menuBox!.x - surfaceBox!.x > 24
+      ? { x: surfaceBox!.x + 12, y: surfaceBox!.y + 12 }
+      : { x: surfaceBox!.x + surfaceBox!.width - 12, y: surfaceBox!.y + 12 }
+    await page.mouse.click(dismissPoint.x, dismissPoint.y, { button: 'left' })
+    await expect(terminalMenu).toHaveCount(0)
+    await page.mouse.click(menuPoint.x, menuPoint.y, { button: 'right' })
+    await expect(terminalMenu).toBeVisible()
+    await page.mouse.click(menuPoint.x, menuPoint.y, { button: 'right' })
+    await expect(terminalMenu).toBeVisible()
+    await page.waitForTimeout(260)
+    await expect(terminalMenu).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(terminalMenu).toHaveCount(0)
+    const activeTerminalTab = terminal().locator('.terminal-view__item.is-active')
+    await activeTerminalTab.click({ button: 'right' })
+    await expect(terminalMenu).toBeVisible()
+    await activeTerminalTab.click({ button: 'left' })
+    await expect(terminalMenu).toHaveCount(0)
     const path = info.outputPath('work-native-terminal.png'); await page.screenshot({ path }); await info.attach('真实任务终端', { path, contentType: 'image/png' })
   })
 

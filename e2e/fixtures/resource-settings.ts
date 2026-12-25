@@ -260,7 +260,7 @@ export class ResourceSettingsFixture {
         { id: run.assistantMessageId, role: 'assistant', content: 'RESOURCE_SETTINGS_READY', createdAt: now + 1, conversationId: run.turnId, metadata: { rootRunId: run.runId } }
       ] : []
       const data = path === '/health' ? { status: 'ok' }
-        : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'resource-settings-fixture' }
+        : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'resource-settings-fixture' }
         : path === '/api/v1/models' ? [{ id: resourceModel, modelId: resourceModel, provider: 'openai', displayName: '资源设置测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
         : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: 'persisted', eventId: null, finished: true, history: rows, projection: [], run, runs: run ? [run] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
         : path === '/api/v1/chat/status' ? { running: false, finished: true, run, lastEventId: null }

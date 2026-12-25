@@ -190,7 +190,7 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
         <Icon name={task.pinned ? 'pin' : 'pin-outline'} size={15} className="work-sidebar__pin-icon" />
       </button>
     </div>
-    {menuPosition ? <ContextMenu key={menuPosition.id} x={menuPosition.x} y={menuPosition.y} anchor={triggerProps.ref.current}
+    {menuPosition ? <ContextMenu key={menuPosition.id} x={menuPosition.x} y={menuPosition.y} anchor={triggerProps.ref.current} closeOnAnchorPointerDown
       items={[...items, ...pluginItems.map((item, index) => ({ ...item, separatorBefore: index === 0, icon: item.icon ? <Icon name={extensionIcon(item.icon)} size={14} /> : undefined }))]} onClose={() => setMenuPosition(current => current?.id === menuPosition.id ? null : current)} /> : null}
     {tooltip}
     {dialogs}

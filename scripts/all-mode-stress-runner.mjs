@@ -1208,7 +1208,7 @@ export async function execute(opts) {
     const timer = timeoutMs === undefined ? null : setTimeout(() => controller.abort(new Error('Bounded chat verification deadline exceeded')), timeoutMs)
     let run = null, todos = 0, frameCount = 0
     try {
-      const response = await fetch(base + '/api/v1/chat', { method: 'POST', headers: { ...headers, 'x-aether-tool-profile': lane.kind === 'code' ? 'code' : 'general', 'x-aether-run-lifetime': 'durable' },
+      const response = await fetch(base + '/api/v1/chat', { method: 'POST', headers: { ...headers, 'x-aether-run-lifetime': 'durable' },
         body: JSON.stringify({ message, sessionId: lane.sessionId, agentId: lane.agentId, model: modelId, subagentModel: modelId,
           memoryScope: 'off', workspacePaths: [lane.workspacePath], collaborators, ...requestThinkingFields(lane.lane === 'preflight' ? 'off' : config.thinkingMode) }), signal: controller.signal })
       await sse(response, frame => {

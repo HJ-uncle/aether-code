@@ -8,7 +8,7 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
 import { VirtualList } from '@renderer/ui/VirtualList'
 import { ToolResult } from './ToolResult'
-import { looksLikeStructuredResult } from './ToolResultData'
+import { looksLikeStructuredResult } from './tool-result-data'
 import { ToolOutcome } from '../ToolOutcome'
 import { sessionToolFeedback } from '../tool-feedback'
 import { readActivityPreview } from '../activity-presentation'
@@ -83,7 +83,7 @@ function ToolDetail({ call, run, latestSeq = run.lastSeq, visible }: {
     {error ? <IssueNotice compact issue={presentClientIssue(error, { operation: 'subagent-history', intent: 'user-read', hasContent: Boolean(page) })}
       busy={loading} action={{ label: '重试', disabled: !ready, onClick: () => load(retryTarget.current.offset, retryTarget.current.atSeq) }} /> : null}
     {page ? body ? <>
-      {output ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={body?.args ?? call.args} metadata={metadata} fileContext={{ sessionId: run.childSessionId, receiptParentSessionId: run.rootSessionId }} active={visible} textClassName="subagent-card__call-pre" surfaceMode="work" /></> : <p className="subagent-history__notice">本次详情未附输出</p>}
+      {output ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={body?.args ?? call.args} metadata={metadata} fileContext={{ sessionId: run.childSessionId, receiptParentSessionId: run.rootSessionId }} active={visible} textClassName="subagent-card__call-pre" /></> : <p className="subagent-history__notice">本次详情未附输出</p>}
     </> : <p className="subagent-history__notice" role="status">{complete ? '这条详情暂时无法整理，可在子代理对话中查看' : '内容较长，可在子代理对话中查看'}</p> : loading ? <p role="status">正在读取工具详情…</p> : null}
     {page && page.detail.offset > 0 ? <div className="subagent-history__navigation">
       {previousOffsets.current.length ? <button type="button" className="subagent-history__more" disabled={!ready || loading} onClick={() => void load(previousOffsets.current.at(-1), page.asOfSeq)}>上一段内容</button> : null}
@@ -126,7 +126,7 @@ export function SubagentToolRow({ call, run, latestSeq, open: controlledOpen, on
       {hasDetail ? <Icon name="chevron-right" size={12} className="subagent-card__call-chevron" /> : null}
     </button>
     {open && visible ? <div className="subagent-card__call-detail"><ToolOutcome tool={outcomeTool} feedback={feedback} />
-      {feedback?.kind === 'denied' ? null : run ? <ToolDetail call={call} run={run} latestSeq={latestSeq} visible={open && visible} /> : call.output && !feedback?.diagnosticOnly ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={call.args} active={open && visible} textClassName="subagent-card__call-pre" surfaceMode="work" /></> : null}
+      {feedback?.kind === 'denied' ? null : run ? <ToolDetail call={call} run={run} latestSeq={latestSeq} visible={open && visible} /> : call.output && !feedback?.diagnosticOnly ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={call.args} active={open && visible} textClassName="subagent-card__call-pre" /></> : null}
     </div> : null}
   </div>
 }

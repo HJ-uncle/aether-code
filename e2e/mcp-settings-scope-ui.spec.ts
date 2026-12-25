@@ -1,4 +1,4 @@
-/** Real Electron: MCP settings follow the visible Work workspace, keep Code's
+/** Real Electron: MCP settings follow the active session, preserve the configured
  * default scope, and never apply an old workspace's late response to a new one.
  * Requests hit an isolated fixture; no MCP executable or user configuration is used. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
@@ -11,7 +11,7 @@ import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-hist
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'mcp-settings-scope-token', model = 'mcp-scope-model'
-const defaultRoot = '/remote/code-default', sessionA = '/remote/work-alpha', sessionB = '/remote/work-beta'
+const defaultRoot = '/remote/configured-default', sessionA = '/remote/work-alpha', sessionB = '/remote/work-beta'
 const taskA = 'work-mcp-scope-alpha', taskB = 'work-mcp-scope-beta'
 const taskInfo = [
   { id: taskA, title: 'MCP 范围任务甲', workspacePath: null, bindingRoot: sessionA },
@@ -32,7 +32,7 @@ const envelope = (data: unknown): string => JSON.stringify({ code: 200, message:
 function answer(response: ServerResponse, data: unknown): void { if (!response.writableEnded && !response.destroyed) response.end(envelope(data)) }
 function resetFixture(): void {
   servers.clear(); receipts.length = 0; runs.clear(); histories.clear(); holdNext = undefined; failNextWorkspace = false
-  for (const [project, id, name] of [[sessionA, 'alpha-mcp', '甲项目 MCP'], [sessionB, 'beta-mcp', '乙项目 MCP'], [defaultRoot, 'code-mcp', 'Code 默认 MCP']])
+  for (const [project, id, name] of [[sessionA, 'alpha-mcp', '甲项目 MCP'], [sessionB, 'beta-mcp', '乙项目 MCP'], [defaultRoot, 'default-mcp', '配置的默认 MCP']])
     servers.set(project, [{ id, name, scope: 'project', transportType: 'stdio', command: 'node', args: ['fixture-only.mjs'], enabled: true }])
   servers.set('global', [{ id: 'global-mcp', name: '全局 MCP', scope: 'global', transportType: 'stdio', command: 'node', args: ['global-fixture.mjs'], enabled: true }])
   for (const task of taskInfo) {
@@ -97,7 +97,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${endpoint}`)
   const data = endpoint === '/health' ? { status: 'ok' }
-    : endpoint === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'mcp-settings-scope' }
+    : endpoint === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'mcp-settings-scope' }
     : endpoint === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: 'MCP 范围测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : endpoint === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: 'persisted', eventId: null, finished: true, history: rows, projection: [], run, runs: run ? [run] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
     : endpoint === '/api/v1/chat/status' ? { running: false, finished: true, run, lastEventId: null }
@@ -155,7 +155,6 @@ async function seed(): Promise<void> {
     window.dispatchEvent(new Event('blur'))
     localStorage.setItem(key, JSON.stringify({ tasks: taskInfo.map(task => ({ ...task, status: 'done', draft: '', mentions: [],
       createdAt: Date.now(), updatedAt: Date.now(), modelId: model, attachments: [], sources: [] })), activeTaskId: taskInfo[0].id, homeDraft: '' }))
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
   }, { key: storageKey, taskInfo, model })
   await page.reload()
@@ -202,8 +201,8 @@ test.describe.serial('MCP 设置项目范围', () => {
     }
   })
 
-  test('Work 会话读取自己的 MCP 列表和 JSON，切换项目不沿用 Code 默认目录', async ({}, info) => {
-    await openSettings(); await expect(row('甲项目 MCP')).toBeVisible(); await expect(mcp()).not.toContainText('Code 默认 MCP')
+  test('Work 会话读取自己的 MCP 列表和 JSON，切换项目不沿用 配置的默认目录', async ({}, info) => {
+    await openSettings(); await expect(row('甲项目 MCP')).toBeVisible(); await expect(mcp()).not.toContainText('配置的默认 MCP')
     await expect(mcp().locator('.mcp-context__path')).toHaveText(sessionA)
     await settings().screenshot({ path: info.outputPath('mcp-current-work-project.png'), animations: 'disabled' })
     await readJson()
@@ -249,7 +248,7 @@ test.describe.serial('MCP 设置项目范围', () => {
     ])
     expect(mutations.map(item => item.project)).toEqual([sessionA, sessionA, sessionA, sessionA])
     expect(servers.get(sessionB)![0]).toMatchObject({ id: 'beta-mcp', name: '乙项目 MCP', enabled: true })
-    expect(servers.get(defaultRoot)![0]).toMatchObject({ id: 'code-mcp', name: 'Code 默认 MCP', enabled: true })
+    expect(servers.get(defaultRoot)![0]).toMatchObject({ id: 'default-mcp', name: '配置的默认 MCP', enabled: true })
     await closeSettings()
   })
 
@@ -276,7 +275,7 @@ test.describe.serial('MCP 设置项目范围', () => {
     await closeSettings()
   })
 
-  test('会话目录解析失败明确报错，可重试且不读取 Code 默认 MCP', async () => {
+  test('会话目录解析失败明确报错，可重试且不读取 配置的默认 MCP', async () => {
     receipts.length = 0; failNextWorkspace = true
     await openSettings()
     await expect(mcp().getByRole('alert')).toContainText('无法确认当前会话的项目目录')
@@ -314,7 +313,7 @@ test.describe.serial('MCP 设置项目范围', () => {
     expect(receipts.length).toBeGreaterThanOrEqual(3)
     expect(receipts.every(item => item.project === null && item.scope === 'global')).toBe(true)
     expect(receipts.find(item => item.endpoint.endsWith('/config/import'))?.body.scope).toBe('global')
-    expect(servers.get(defaultRoot)![0].id).toBe('code-mcp')
+    expect(servers.get(defaultRoot)![0].id).toBe('default-mcp')
     await closeSettings()
   })
 })

@@ -31,8 +31,6 @@ import { ThinkingRow } from './shared/ThinkingRow'
 import { UserMessageContent } from './shared/UserMessageContent'
 import { useCollapseMemory } from './shared/useCollapseMemory'
 import { useSessionThinkingVisible } from './shared/session-display-store'
-import { useEffectiveTaskMode } from './shared/task-mode-store'
-import { useApp } from '@renderer/core/app-context'
 import { CollaborationSummary } from '../collaboration/CollaborationSummary'
 import { InlineActivity } from './InlineActivity'
 import { DeliveryOriginalFiles } from './DeliveryOriginalFiles'
@@ -159,7 +157,6 @@ export interface MessageContentProps {
   onFileLink?: (event: MouseEvent<HTMLElement>) => void
   onFileContextMenu?: (event: MouseEvent<HTMLElement>) => void
   onFileKeyDown?: (event: KeyboardEvent<HTMLElement>) => void
-  onOpenFile?: (path: string) => void
   onOpenChange?: (change: EngineFileChange) => void
   onOpenArtifacts?: (request: ArtifactNavigation) => void
   revealTool?: { toolId: string; revision: number } | null
@@ -168,8 +165,6 @@ export interface MessageContentProps {
   turnFileChanges?: EngineFileChange[]
   processKey?: string
   todos?: EngineTodo[]
-  /** Render the plan as a top-level card at the turn bottom instead of inside this process section. */
-  planAtTurnBottom?: boolean
   defaultProcessOpen?: boolean
   /** Hydrate deferred reasoning when a user opens the execution process. */
   onLoadProcess?: (page?: number) => Promise<boolean>
@@ -231,8 +226,8 @@ function ProcessPager({ window: slice, active, load }: {
 
 /** Message presentation is shared; the owning conversation supplies its actions and approvals. */
 export const MessageContent = memo(function MessageContent({
-  message: sourceMessage, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange, onOpenArtifacts,
-  revealTool = null, reveal, turnSegments, turnFileChanges: turnFileChangesProp, processKey, todos, planAtTurnBottom, defaultProcessOpen, onLoadProcess, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
+  message: sourceMessage, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenChange, onOpenArtifacts,
+  revealTool = null, reveal, turnSegments, turnFileChanges: turnFileChangesProp, processKey, todos, defaultProcessOpen, onLoadProcess, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
   userActions, replyActions, replyMenuItems, usage, footer, children, resizeBlocks
 }: MessageContentProps): JSX.Element {
   const deferred = sourceMessage.deferredContent
@@ -261,8 +256,6 @@ export const MessageContent = memo(function MessageContent({
     ? { ...sourceMessage, content: deferredState.content, thinking: deferredState.thinking, deferredContent: undefined }
     : sourceMessage, [deferred, deferredKey, deferredState, sourceMessage])
   const deferredPending = Boolean(deferred && !(deferredState.key === deferredKey && deferredState.status === 'loaded'))
-  const { settings } = useApp()
-  const taskModeEnabled = useEffectiveTaskMode(sessionId, settings, settings.lastAgentId || undefined)
   const peer = message.collaborationOrigin || message.childSenderId
   const resizeScope = (key: string) => resizeBlocks ? JSON.stringify([getEngineSource(), sessionId, message.id, key]) : undefined
   const extensionContext = { sessionId, workspacePath: fileContext.workspaceRoot, engineReady: active && isEngineReady(), messageId: message.id, messageRole: message.role }
@@ -309,12 +302,11 @@ export const MessageContent = memo(function MessageContent({
       messages: collaborationMessages,
       renderPeer: (peer: ChatMessage) => <PeerDeliveryMessage compact message={peer} fileContext={fileContext} />,
       fileContext,
-      onOpenFile,
       onOpenChange,
       active,
       readOnly
     }),
-    [sessionId, message.run?.runId, message.run?.turnId, processTools, collaborationMessages, fileContext, onOpenFile, onOpenChange, active, readOnly]
+    [sessionId, message.run?.runId, message.run?.turnId, processTools, collaborationMessages, fileContext, onOpenChange, active, readOnly]
   )
   const collaborationMembership = useRef<SessionCollaborationMembership | undefined>(undefined)
   const finalResult = getMessageFinalResult(message, sessionId)
@@ -353,7 +345,7 @@ export const MessageContent = memo(function MessageContent({
     }
   }
   const hasRecords = executionSegments.some(item => item.kind !== 'thinking' || thinkingOpen)
-  const plan = !showAllContent && todos?.length && !planAtTurnBottom ? todos : undefined
+  const plan = !showAllContent && todos?.length ? todos : undefined
   const planToolStats = useMemo(() => {
     if (!plan || !processTools.length) return { assigned: 0, unassigned: processTools.length }
     const ids = new Set(plan.map(item => item.id))
@@ -363,9 +355,8 @@ export const MessageContent = memo(function MessageContent({
     }
     return { assigned, unassigned: processTools.length - assigned }
   }, [plan, processTools])
-  const inProcessPlan = plan && taskModeEnabled ? plan : undefined
-  const showDirectProcessPanel = hasRecords && (!inProcessPlan || planToolStats.assigned === 0)
-  const showFallbackProcessPanel = hasRecords && Boolean(inProcessPlan) && planToolStats.assigned > 0 && (planToolStats.unassigned > 0 || Boolean(revealTool))
+  const showDirectProcessPanel = hasRecords && (!plan || planToolStats.assigned === 0)
+  const showFallbackProcessPanel = hasRecords && Boolean(plan) && planToolStats.assigned > 0 && (planToolStats.unassigned > 0 || Boolean(revealTool))
   const processWindow = onLoadProcess ? message.processWindow : undefined
   const stepCount = processWindow?.total ?? processTools.length
   const hasProcess = hasRecords || Boolean(plan) || Boolean(processWindow)
@@ -473,7 +464,7 @@ export const MessageContent = memo(function MessageContent({
   )
   // A single settled tool stage already has its own disclosure row; skip the
   // redundant outer “过程” bar and host file summary / jump buttons on it.
-  const rawSingleSection = !processWindow && !showAllContent && !inlineProcess && showDirectProcessPanel && !inProcessPlan
+  const rawSingleSection = !processWindow && !showAllContent && !inlineProcess && showDirectProcessPanel && !plan
     && visibleProcessSections.length === 1
     && visibleProcessSections[0].kind === 'section'
     && visibleProcessSections[0].toolCount > 0
@@ -546,11 +537,11 @@ export const MessageContent = memo(function MessageContent({
     return () => window.clearTimeout(timer)
   }, [copied])
   const renderProcessItem = (item: ProcessItem, latestSection = false, latestItemKey?: string, itemActive = processOpen): ReactNode => item.kind === 'tools' ? (
-    <InlineActivity key={item.key} tools={item.tools} fileContext={fileContext} onOpenFile={onOpenFile} onOpenChange={onOpenChange}
+    <InlineActivity key={item.key} tools={item.tools} fileContext={fileContext} onOpenChange={onOpenChange}
       revealTool={revealTool} expanded contained={!showAllContent} groupRepeated={false}
       turnRunning={turnRunning} active={active && itemActive} readOnly={readOnly} />
   ) : item.kind === 'tool' ? (
-    <ToolActivity key={item.key} tool={item.tool} fileContext={fileContext} onOpenFile={onOpenFile} onOpenChange={onOpenChange}
+    <ToolActivity key={item.key} tool={item.tool} fileContext={fileContext} onOpenChange={onOpenChange}
       revealRevision={revealTool?.toolId === item.tool.id ? revealTool.revision : undefined} turnRunning={turnRunning} active={active && itemActive} readOnly={readOnly} />
   ) : item.kind === 'collaboration' ? (
     <CollaborationSummary key={item.key} tools={item.tools} fileContext={fileContext} revealTool={revealTool}
@@ -716,7 +707,7 @@ export const MessageContent = memo(function MessageContent({
                         </ProcessPanel>
                       </details>
                     ) : null}
-                    {inProcessPlan ? <TodoProgress todos={inProcessPlan} running={turnRunning} scope={goalScope} /> : null}
+                    {plan ? <TodoProgress todos={plan} running={turnRunning} scope={goalScope} /> : null}
                   </div>
                 </MotionPresence>
               )
@@ -724,7 +715,7 @@ export const MessageContent = memo(function MessageContent({
             {!showAllContent && hasProcess && hasReplyContent ? <hr className="work-message__process-divider" /> : null}
             {active && onFileLink && deliveryCandidates.length > 0 ? <DeliveryOriginalFiles sessionId={sessionId} workspaceRoot={originalRoot} candidates={deliveryCandidates} /> : null}
             {presentation.filter(segment => showAllContent || segment.kind !== 'process').map(segment => segment.kind === 'tool' ? (
-              <ToolActivity key={segment.key} tool={segment.tool} fileContext={fileContext} onOpenFile={onOpenFile} onOpenChange={onOpenChange}
+              <ToolActivity key={segment.key} tool={segment.tool} fileContext={fileContext} onOpenChange={onOpenChange}
                 revealRevision={revealTool?.toolId === segment.tool.id ? revealTool.revision : undefined} turnRunning={turnRunning} active={active} readOnly={readOnly} />
             ) : segment.kind === 'collaboration' ? (
               <CollaborationSummary key={segment.key} tools={segment.tools} fileContext={fileContext} revealTool={revealTool} active={active} readOnly={readOnly} />

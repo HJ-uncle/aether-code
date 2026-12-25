@@ -40,8 +40,7 @@ test('getPendingSteers keeps snapshot identity stable between mutations and retu
     const result = await sendSteer({
       sessionId: 'child-session-1',
       runId: 'run-1',
-      message: '继续检查',
-      toolProfile: 'general'
+      message: '继续检查'
     })
     expect(result.outcome).toBe('queued')
     expect(notifications).toHaveLength(1)
@@ -76,8 +75,7 @@ test('sendSteer serializes attachments using workspace path as name and filename
       size: 2048,
       attachmentId: 'att-1',
       referenceLabel: '图1'
-    }],
-    toolProfile: 'general'
+    }]
   })
 
   expect(result.outcome).toBe('queued')

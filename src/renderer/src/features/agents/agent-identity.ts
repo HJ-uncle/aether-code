@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
-import { notifyAgentCatalogueChanged, subscribeAgentCatalogueChanges } from '@renderer/core/engine/agent-catalogue'
+import { BUILTIN_MAIN_AGENTS, notifyAgentCatalogueChanged, subscribeAgentCatalogueChanges } from '@renderer/core/engine/agent-catalogue'
 
 /** Agent edits can happen while a task stays selected; refresh its identity
- * without resetting the conversation or changing the task's fixed Agent ID. */
+ * without resetting the conversation or changing the selected Agent. */
 export function notifySessionAgentsChanged(): void {
   notifyAgentCatalogueChanged()
 }
@@ -19,6 +19,7 @@ export function useSessionAgentIdentity(
   error: string | null
 } {
   const source = getEngineSource()
+  const builtin = BUILTIN_MAIN_AGENTS.find(agent => agent.id === id)
   const [revision, setRevision] = useState(0)
   const [identity, setIdentity] = useState<{
     source: number
@@ -28,11 +29,12 @@ export function useSessionAgentIdentity(
     error: string | null
   } | null>(null)
   useEffect(() => {
+    if (builtin) return
     const refresh = (): void => setRevision((value) => value + 1)
     return subscribeAgentCatalogueChanges(refresh)
-  }, [])
+  }, [builtin])
   useEffect(() => {
-    if (!id || !ready) return
+    if (builtin || !ready) return
     let alive = true
     void requestOrThrow<{ name?: string; model?: string }>({
       method: 'GET',
@@ -61,8 +63,8 @@ export function useSessionAgentIdentity(
     return () => {
       alive = false
     }
-  }, [id, ready, source, revision])
-  if (!id) return { name: 'Aether Work', model: '', loading: false, error: null }
+  }, [builtin, id, ready, source, revision])
+  if (builtin) return { name: builtin.name, model: '', loading: false, error: null }
   const current = identity?.source === source && identity.id === id ? identity : null
   return {
     name: current?.name ?? '',

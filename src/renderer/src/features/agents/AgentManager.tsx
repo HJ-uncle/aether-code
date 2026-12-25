@@ -17,10 +17,12 @@ import { Select } from '@renderer/ui/Select'
 import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
-import type { SessionAgent } from './AgentPicker'
+import type { AgentReferenceIdentity as AgentDefinition } from '../conversation/shared/agent-references'
+import { loadAgentTaskMode, saveAgentTaskMode } from '../conversation/shared/task-mode-store'
 import { notifySessionAgentsChanged } from './agent-identity'
 import {
   canonicalAgentToolName,
+  isCustomAgent,
   subscribeAgentCatalogueChanges,
   visibleAgentToolCatalogue
 } from '@renderer/core/engine/agent-catalogue'
@@ -32,17 +34,6 @@ import {
 } from './agent-templates'
 import './agent-manager.css'
 
-/** Mirrors the engine Agent contract so editing never silently drops settings. */
-interface AgentDefinition extends SessionAgent {
-  systemPrompt?: string
-  model?: string
-  temperature?: number
-  skills?: string[]
-  mcpServers?: string[]
-  knowledgeBases?: string[]
-  allowedTools?: string[]
-}
-import { loadAgentTaskMode, saveAgentTaskMode } from '../conversation/shared/task-mode-store'
 interface AgentDraft {
   id?: string
   name: string
@@ -481,7 +472,7 @@ function BindingGroup({
 interface Props {
   selectedId?: string
   locked?: boolean
-  onSelect?: (agent: SessionAgent | null) => void
+  onSelect?: (agent: AgentDefinition | null) => void
   onClose?: () => void
   standalone?: boolean
   returnToTask?: boolean
@@ -620,7 +611,7 @@ export function AgentManager({
       .then((result) => {
         if (!cancelled && current()) {
           loadedOnce.current = true
-          setAgents(listResult(result).filter((item) => item.id && item.name))
+          setAgents(listResult(result).filter(isCustomAgent))
         }
       })
       .catch((cause) => {
@@ -903,7 +894,7 @@ export function AgentManager({
 
   const filtered = useMemo(
     () =>
-      agents.filter((item) => !item.builtIn &&
+      agents.filter((item) =>
         `${item.name} ${item.description ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())
       ),
     [agents, query]

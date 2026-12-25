@@ -83,6 +83,8 @@ const server = createServer((request, response) => { void (async () => {
     }
     throw new Error(`Layout navigation or cancelled confirmation submitted a Git write: ${JSON.stringify(input)}`)
   }
+  if (path.startsWith('/api/v1/git/') && request.headers['x-aether-tool-profile'] !== undefined)
+    throw new Error('Remote Git must not select a legacy tool profile')
   if (path.startsWith('/api/v1/git/')) {
     const op = path.slice('/api/v1/git/'.length); reads.push(`${id}:${op}`)
     if (id !== sessionId) {
@@ -92,7 +94,7 @@ const server = createServer((request, response) => { void (async () => {
         : op === 'branch-info' ? { success: true, isRepo: false, info: null }
         : op === 'list-stashes' ? { success: true, stashes: [] }
         : op === 'log' || op === 'incoming' ? { success: true, commits: [] } : undefined
-      if (empty === undefined) throw new Error(`Unexpected background Code Git read: ${op}`)
+      if (empty === undefined) throw new Error(`Unexpected background workspace Git read: ${op}`)
       response.end(envelope(empty)); return
     }
     if (op === 'status' && statusGate) await statusGate
@@ -130,7 +132,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'git-layout' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'git-layout' }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: 'Git 布局测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'git-layout-tenant', sessionId: id, namespace: { id: 'git-layout-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true, history: [], projection: [], runs: [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -238,11 +240,16 @@ test.describe.serial('Git 面板紧凑布局', () => {
     expectInit = false
     hasChanges = true; statusOverride = undefined; noRepository = false; manyChanges = false; complexHistory = false; actions.length = 0
     await page.evaluate(({ key, sessionId, title, workspace, model, now }) => {
-      localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [], createdAt: now, updatedAt: now, workspacePath: workspace, modelId: model, attachments: [], sources: [] }], activeTaskId: sessionId, homeSources: [] }))
-      localStorage.setItem('aether.app.mode', 'work'); localStorage.setItem('aether:git:autoFetch:enabled', '0')
+      const state = { tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [], createdAt: now, updatedAt: now, workspacePath: workspace, modelId: model, attachments: [], sources: [] }], activeTaskId: sessionId, homeSources: [] }
+      if (!window.aether.storage.set(key, state)) throw new Error('Could not seed the isolated session')
+      window.aether.storage.flush()
+      localStorage.setItem('aether:git:autoFetch:enabled', '0')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: true, workspace: true, tab: 'git', pane: 'workspace', ratio: 35 }))
     }, { key: storageKey, sessionId, title, workspace, model, now })
-    await page.reload(); await setWindow(1440)
+    await page.reload()
+    await page.getByTestId('status-bar-git-actions').click()
+    await page.getByRole('dialog', { name: 'Git 快捷操作' }).getByRole('button', { name: '打开 Git 标签页' }).click()
+    await setWindow(1440)
     await expect(panel()).toContainText('已暂存的工作区布局.tsx')
     await expect(panel()).toContainText('需要完整显示的界面验收说明.md')
     await expect(group('存储').locator('.git-panel__count')).toHaveText('4')

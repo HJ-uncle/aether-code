@@ -40,7 +40,7 @@ export interface OpenDocument {
   diskContent?: string
   /** Connection/session identity that owns this document buffer. */
   workspaceKey: string
-  /** Work/session documents retain their own HTTP owner even when Code changes. */
+  /** Session documents retain their HTTP owner across workspace changes. */
   sessionFileTarget?: SessionFileTarget
 }
 
@@ -331,7 +331,7 @@ export async function openFile(
     const withLoaded = new Map(state.docs)
     withLoaded.set(filePath, loaded)
     setState({ docs: withLoaded })
-    // Code's MRU has no session owner; adding Work paths there would reopen them through Code.
+    // The shared MRU has no session owner and cannot safely reopen task files.
     if (!sessionFileTarget) rememberRecent(filePath)
     requestReveal(filePath, line, column, length)
   } catch (err) {

@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { AppSettings } from '@shared/ipc'
+import { DEVELOPER_AGENT_ID } from '@renderer/core/engine/agent-catalogue'
 import { getEngineStorageKey, sessionStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 
 const STORAGE_KEY = 'aether:agentTaskMode'
@@ -48,11 +49,6 @@ export function loadAgentTaskMode(agentId: string, source = getEngineStorageKey(
   return tableFor(source)[agentId] === true
 }
 
-export function hasAgentTaskModeOverride(agentId: string | undefined, source = getEngineStorageKey()): boolean {
-  if (!agentId) return false
-  return typeof tableFor(source)[agentId] === 'boolean'
-}
-
 export function saveAgentTaskMode(agentId: string, enabled: boolean, source = getEngineStorageKey()): void {
   if (!agentId) return
   const table = tableFor(source)
@@ -67,28 +63,24 @@ export function saveAgentTaskMode(agentId: string, enabled: boolean, source = ge
 }
 
 export function resolveTaskMode(options: {
-  sessionId: string
   agentId?: string
-  settings: Pick<AppSettings, 'taskModeWork' | 'taskModeCode'>
+  settings: Pick<AppSettings, 'taskModeWork'>
   source?: string
 }): boolean {
-  const source = options.source ?? getEngineStorageKey()
-  if (options.agentId && hasAgentTaskModeOverride(options.agentId, source)) {
-    return loadAgentTaskMode(options.agentId, source)
-  }
-  const isWorkSession = options.sessionId.startsWith('work-')
-  return isWorkSession ? options.settings.taskModeWork !== false : options.settings.taskModeCode === true
+  const { agentId, settings } = options
+  const fallback = settings.taskModeWork !== false
+  if (!agentId || agentId === DEVELOPER_AGENT_ID) return fallback
+  return tableFor(options.source ?? getEngineStorageKey())[agentId] ?? fallback
 }
 
 export function useEffectiveTaskMode(
-  sessionId: string,
-  settings: Pick<AppSettings, 'taskModeWork' | 'taskModeCode'>,
+  settings: Pick<AppSettings, 'taskModeWork'>,
   agentId?: string
 ): boolean {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineStorageKey)
   const read = useCallback(
-    () => resolveTaskMode({ sessionId, agentId, settings, source }),
-    [sessionId, agentId, settings, source]
+    () => resolveTaskMode({ agentId, settings, source }),
+    [agentId, settings, source]
   )
   return useSyncExternalStore(subscribe, read)
 }

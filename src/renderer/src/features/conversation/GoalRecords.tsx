@@ -22,7 +22,7 @@ function GoalActivity({ scope, running, tool, run }: {
   if (run) return <SessionSubagentCompactContext.Provider value>
     <SubagentCard tool={{ ...tool, subagent: run }} fileContext={fileContext} active={scope.active} />
   </SessionSubagentCompactContext.Provider>
-  return <ToolActivityRow tool={tool} fileContext={fileContext} onOpenFile={scope.onOpenFile}
+  return <ToolActivityRow tool={tool} fileContext={fileContext}
     onOpenChange={scope.onOpenChange} turnRunning={running} active={scope.active} readOnly={scope.readOnly} />
 }
 
@@ -34,7 +34,6 @@ export interface ActivityScope {
   messages: ChatMessage[]
   renderPeer?: (message: ChatMessage) => ReactNode
   fileContext?: ComponentProps<typeof ToolActivityRow>['fileContext']
-  onOpenFile?: (path: string, line?: number) => void
   onOpenChange?: (change: EngineFileChange) => void
   active?: boolean
   readOnly?: boolean

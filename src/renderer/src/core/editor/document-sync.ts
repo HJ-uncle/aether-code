@@ -29,7 +29,7 @@ export function watchOpenDocuments(): () => void {
   }
   const synchronize = (): void => {
     // Session documents use the HTTP allow-list even on an embedded engine;
-    // their roots must not be granted to the unrelated Code/main-process watcher.
+    // their roots must not be granted to the main-process workspace watcher.
     const paths = isRemoteEngine() ? [] : [...getEditorState().docs.values()]
       .filter(doc => !doc.sessionFileTarget && isDocumentConnectionCurrent(doc)).map(doc => doc.path).sort()
     const key = JSON.stringify([isRemoteEngine(), paths])

@@ -45,6 +45,14 @@ export function appendToolPresentation(presentation: PermissionPresentation, pen
   const milliseconds = (value: unknown): string | undefined => typeof value === 'number' ? `${value} 毫秒` : undefined
   if (isCommandExecutionTool(pending.toolName)) {
     presentation.kind = 'tool'
+    if (args.unsandboxed === true && !pending.sourceChange) {
+      consumed.add('unsandboxed')
+      const justification = typeof args.escalationReason === 'string' ? args.escalationReason.trim() : ''
+      if (justification) consumed.add('escalationReason')
+      presentation.sandboxEscalation = justification || '未提供具体原因'
+      presentation.title = '在沙箱外执行命令'
+      presentation.confirmLabel = '仅允许本次'
+    }
     if (typeof args.command === 'string') {
       consumed.add('command')
       presentation.sections.push({ id: 'command', label: '程序', text: args.command, code: true })

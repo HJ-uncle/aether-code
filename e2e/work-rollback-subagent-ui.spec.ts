@@ -133,7 +133,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   const parentTokens = history.reduce((sum, row) => sum + Number((row.usage as { totalTokens?: number } | undefined)?.totalTokens ?? 0), 0)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'rollback-child-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'rollback-child-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '回退测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: matching && projection.length ? 'live' : 'persisted',
       eventId: matching && projection.length ? `${matching.runId}:${projection.length}` : null, finished: matching?.status !== 'running',
@@ -178,7 +178,6 @@ test.beforeAll(async () => {
   await page.evaluate(({ key, sessionId, title, now, modelId }) => {
     localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', createdAt: now,
       updatedAt: now, workspacePath: null, modelId, attachments: [], sources: [] }], activeTaskId: sessionId }))
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), sessionId, title, now, modelId })
   await page.reload(); await expect(work().getByRole('heading', { name: title, exact: true })).toBeVisible()

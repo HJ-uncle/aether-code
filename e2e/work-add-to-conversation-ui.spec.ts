@@ -110,8 +110,8 @@ const server = createServer((request, response) => { void (async () => {
   }
 
   if (path === '/api/v1/workspace/file/info' || path === '/api/v1/workspace/file/content') {
-    const codeSession = Boolean(sessionId && !sessionId.startsWith('work-'))
-    if (!titles.has(sessionId) && !codeSession) throw new Error(`File request escaped its owner: ${sessionId}`)
+    const connectionSession = Boolean(sessionId && !sessionId.startsWith('work-'))
+    if (!titles.has(sessionId) && !connectionSession) throw new Error(`File request escaped its owner: ${sessionId}`)
     const ownerRoot = roots.get(sessionId) ?? '/remote/configured-default'
     const relative = relativePath(url.searchParams.get('path') ?? '', sessionId)
     const isDirectory = !relative || relative === 'docs', content = files.get(relative)
@@ -127,7 +127,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/chat/admission/context') {
     const matching = current ? { ...current, attemptId: `attempt-${current.runId}` } : null
     response.end(envelope({ protocolVersion: 1, tenantId: 'reference-tenant', sessionId,
-      namespace: { id: 'reference-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 },
+      namespace: { id: 'reference-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 },
       root: matching, predecessor: matching ? { runId: matching.runId, attemptId: matching.attemptId, version: matching.version } : null })); return
   }
   if (path === '/api/v1/chat/admission/receipt') {
@@ -182,7 +182,7 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1,
-      toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'add-to-conversation' }
+      toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'add-to-conversation' }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '会话引用测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: 'persisted', eventId: null, finished: true,
       history: rows, projection: [], run: current, runs: runs.get(sessionId) ?? [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -228,7 +228,6 @@ async function seed(): Promise<void> {
   await page.evaluate(({ key, tasks, activeTaskId }) => {
     window.dispatchEvent(new Event('blur'))
     localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId, homeSources: [] }))
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'workspace', pane: 'conversation', ratio: 56 }))
   }, { key: storageKey, tasks, activeTaskId: taskA })
   await page.reload(); await expect(composer()).toBeVisible()

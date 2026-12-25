@@ -10,7 +10,6 @@ import { OpenTurnDeliverables } from '../../features/conversation/shared/Deliver
 import { CompactToolRow } from '../../features/conversation/shared/CompactToolRow'
 import { sessionToolFeedback } from '../../features/conversation/tool-feedback'
 
-vi.mock('../app-context', () => ({ useApp: () => ({ engine: { snapshot: {} } }) }))
 vi.mock('../../features/conversation/shared/useCollapseMemory', () => ({ useCollapseMemory: () => [true, vi.fn()] }))
 
 
@@ -32,12 +31,10 @@ it.each(['user_input_pending', 'collaboration_pending'])('omits only yielded pla
   }
   const ordinary = { ...tool, name: 'read_file' }
   expect(isVisibleToolActivity(ordinary)).toBe(true)
-  for (const quiet of [true, false]) {
-    const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: ordinary, quiet, deferredStatus: 'internal loading', detailFooter: 'internal footer' }))
-    expect(html).toContain('未执行')
-    expect(html).toContain(reason === 'user_input_pending' ? '先处理你的新消息' : '先处理新的协作消息')
-    expect(html).not.toMatch(/internal|PENDING|诊断|这一步未执行/)
-  }
+  const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: ordinary, deferredStatus: 'internal loading', detailFooter: 'internal footer' }))
+  expect(html).toContain('未执行')
+  expect(html).toContain(reason === 'user_input_pending' ? '先处理你的新消息' : '先处理新的协作消息')
+  expect(html).not.toMatch(/internal|PENDING|诊断|这一步未执行/)
 })
 
 it.each([
@@ -48,12 +45,10 @@ it.each([
   expect(isVisibleToolActivity(tool)).toBe(true)
   for (const name of ['ask_user', 'subagent', 'read_file']) expect(isVisibleToolActivity({ ...tool, name })).toBe(false)
   expect(isVisibleToolActivity({ ...tool, subagentDeletion: {} })).toBe(false)
-  for (const quiet of [true, false]) {
-    for (const receipt of [tool, { ...tool, name: 'read_file', hidden: false }]) {
-      const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: receipt, quiet, summary: 'internal summary', summaryDetail: 'internal hover', deferredStatus: 'internal loading', detailFooter: 'internal footer' }))
-      expect(html).toContain(expected)
-      expect(html).not.toMatch(/internal|PENDING|复制诊断|先处理|未执行|已取消/)
-    }
+  for (const receipt of [tool, { ...tool, name: 'read_file', hidden: false }]) {
+    const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: receipt, summary: 'internal summary', summaryDetail: 'internal hover', deferredStatus: 'internal loading', detailFooter: 'internal footer' }))
+    expect(html).toContain(expected)
+    expect(html).not.toMatch(/internal|PENDING|复制诊断|先处理|未执行|已取消/)
   }
 })
 
@@ -76,13 +71,13 @@ it('shows the delivery title and a results link without expanding the raw receip
   const message: ChatMessage = { id: 'a', role: 'assistant', content: '已完成', thinking: '', createdAt: 1, status: 'done',
     tools: [tool], items: [{ kind: 'tool', id: tool.id }, { kind: 'content', text: '已完成' }] }
   expect(sessionMessageTimeline(message).map(item => item.kind)).toEqual(['tools', 'content'])
-  const render = (result: string) => renderToStaticMarkup(createElement(CompactToolRow, { tool: { ...tool, result }, quiet: true }))
+  const render = (result: string) => renderToStaticMarkup(createElement(CompactToolRow, { tool: { ...tool, result } }))
   const html = render(result)
   expect(html).toContain('已登记 1 个文件，在「成果」中查看')
   expect(html).toContain('登记交付文件')
   expect(html).not.toMatch(/<button|aria-expanded|技术详情|internal note|报告.pdf/)
   const linked = renderToStaticMarkup(createElement(OpenTurnDeliverables.Provider, { value: vi.fn() },
-    createElement(CompactToolRow, { tool, quiet: true })))
+    createElement(CompactToolRow, { tool })))
   expect(linked).toMatch(/已登记 1 个文件，在「<button[^>]*>成果<\/button>」中查看/)
   expect(linked).not.toMatch(/aria-expanded|技术详情|internal note|报告.pdf/)
   expect(render(JSON.stringify({ status: 'staged', items: [{ name: 'a' }, { name: 'b' }] }))).toContain('已登记 2 个文件')

@@ -169,7 +169,7 @@ export function Workspace({
   const visibleEntries = openEntries.filter(entry => {
     // Browser is an implementation surface for resource tabs, not a second
     // workspace destination. Keep it mounted when needed, but expose the
-    // actual web/file tabs in the same strip as Code instead of a dead
+    // actual web/file tabs in the same strip instead of a dead
     // "资源" placeholder tab.
     // The landing surface is the pane itself, not a document tab. Keeping it
     // out of the strip avoids a redundant “首页” tab while the home stays a
@@ -647,9 +647,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
               jobs={controller.commandJobs} active={active} reveal={terminalReveal} onClosePane={onClosePane} />
           ) : id === 'git' ? (
             <StableSessionGitPanel
-              // Never fall back to the Code workspace when Work has no active
-              // task. Git operations must stay scoped to the selected Work
-              // task's directory and session.
+              // Git requires a selected task. Never substitute the connection workspace.
               cwd={controller.activeTask?.workspacePath}
               sessionId={controller.activeTask?.id}
               workspaceRunId={controller.workspaceRunId}

@@ -170,7 +170,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'artifact-retention' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'artifact-retention' }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '成果保留测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: current?.status === 'running' ? 'live' : 'persisted',
       eventId: current?.status === 'running' ? `${current.runId}:${pending?.sequence ?? 0}` : null, finished: current?.status !== 'running',
@@ -240,7 +240,6 @@ test.describe.serial('Work 成果保留', () => {
     await page.evaluate(({ key, tasks, activeTaskId }) => {
       window.dispatchEvent(new Event('blur'))
       localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId, homeSources: [] }))
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: true, tab: 'files', pane: 'conversation', ratio: 56 }))
     }, { key: storageKey, tasks, activeTaskId: task })
     await page.reload()

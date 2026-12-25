@@ -28,7 +28,7 @@ const geometries: unknown[] = []
 const contextSnapshots: Array<{ sessionId: string; phase: string; used: number }> = []
 const usage = { currentPromptTokens: 113_300, contextWindow: 256_000, promptTokens: 450_000,
   completionTokens: 100, totalTokens: 450_100, contextUsageEstimated: false }
-let codeBootstrapSession: string | undefined
+let bootstrapSession: string | undefined
 let held: { response: ServerResponse; body: string } | undefined, holdDirectory = false
 let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = ''
 let workspaceUnavailable = false
@@ -91,15 +91,10 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/workspace/bind' && request.method === 'POST') {
     const sessionId = String(body.sessionId ?? ''), workspaceRoot = String(body.workspaceRoot ?? ''), profile = String(request.headers['x-aether-tool-profile'] ?? '')
-    // Retained Code boot owns a generated session and binds the configured
-    // remote root before listing it (remoteWorkspaceContext). Work's saved
-    // hints must never enter this path; even its first bind remains a failure.
-    // Generic workspace requests follow the app's current profile after the
-    // mode switch. The first Code request establishes the exact session/root
-    // identity; a later general profile cannot authorize a different session.
-    const bootstrap = workspaceRoot === '/remote/configured-default' &&
-      (codeBootstrapSession ? sessionId === codeBootstrapSession && ['', 'code', 'general'].includes(profile)
-        : ['', 'code', 'general'].includes(profile) && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(sessionId))
+    // Only the configured root and its original connection session may bootstrap.
+    // A task's saved directory is never evidence for that binding.
+    const bootstrap = workspaceRoot === '/remote/configured-default' && ['', 'general'].includes(profile) &&
+      (bootstrapSession ? sessionId === bootstrapSession : /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(sessionId))
     bindings.push({ sessionId, workspaceRoot, profile, bootstrap })
     if (sessionId.startsWith('work-home-') && workspaceRoot === draftRoot) {
       roots.set(sessionId, workspaceRoot)
@@ -118,7 +113,7 @@ const server = createServer((request, response) => { void (async () => {
       response.end(reply); return
     }
     if (bootstrap) {
-      codeBootstrapSession = sessionId
+      bootstrapSession = sessionId
       response.end(envelope({ workspaceRoot })); return
     }
     mutations.push(`${request.method} ${path}`)
@@ -169,7 +164,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1,
-      toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'composer-context' }
+      toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'composer-context' }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '工作区测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 256_000 } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: running ? 'live' : 'persisted',
       eventId: running ? `${id}-compaction:1` : null, finished: !running,
@@ -180,7 +175,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/sessions' ? [...titles].map(([sessionId, title]) => ({ sessionId, title, lastAt: now, messageCount: 2 }))
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'composer-context', sessionId: id,
       namespace: { id: 'composer-db', generation: 'one' }, transport: {
-        toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
+        toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, durableQueueReceipts: false, receiptPagination: false,
@@ -213,7 +208,7 @@ async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
   await expect(page.locator('html')).toHaveAttribute('data-appearance', appearance)
 }
 async function displayBoundary(): Promise<number> {
-  // The Code root-list response completes its existing bootstrap bind. Do not
+  // The configured root-list response completes its existing bootstrap bind. Do not
   // absorb a later Work mutation into a new baseline or wait for polling idle.
   await expect.poll(() => bindings.filter(binding => binding.bootstrap).every(binding => directoryReads.includes(binding.sessionId))).toBe(true)
   return bindings.length
@@ -233,7 +228,6 @@ async function seed(activeTaskId: string | null = taskA, homeWorkspacePath: stri
     // Seed both the synchronous startup read and the later storage hydration.
     localStorage.setItem(key, JSON.stringify(state))
     if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false,
       tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: storageKey, tasks, activeTaskId, homeWorkspacePath })
@@ -284,8 +278,8 @@ test.describe.serial('Work 输入区上下文', () => {
     for (const binding of bindings) {
       if (binding.sessionId.startsWith('work-home-') && binding.workspaceRoot === draftRoot) continue
       if (isRecoveryBinding(binding.sessionId, binding.workspaceRoot, binding.profile)) continue
-      expect(binding).toMatchObject({ sessionId: codeBootstrapSession, workspaceRoot: '/remote/configured-default', bootstrap: true })
-      expect(['', 'code', 'general']).toContain(binding.profile)
+      expect(binding).toMatchObject({ sessionId: bootstrapSession, workspaceRoot: '/remote/configured-default', bootstrap: true })
+      expect(['', 'general']).toContain(binding.profile)
     }
   })
   test.afterAll(async () => {

@@ -71,7 +71,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [pending, setPending] = useState<{ id: string; action: 'open' | 'stop' | 'copy' } | null>(null)
   const [error, setError] = useState('')
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number; anchor: HTMLElement; revision: number } | null>(null)
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; anchor: HTMLElement; revision: number; fromButton: boolean } | null>(null)
   const menuRevision = useRef(0)
   const backRef = useRef<HTMLButtonElement>(null)
   const restoreRow = useRef<string | null>(null)
@@ -237,9 +237,9 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
   }
   const canStop = (item: ServiceItem): boolean => item.job ? item.job.status === 'running' : item.active && Boolean(item.contribution?.stop)
   const canOpen = (item: ServiceItem): boolean => item.job ? Boolean(onOpenJob || contextOpenTerminal) : Boolean(item.contribution?.open)
-  const showMenu = (id: string, x: number, y: number, anchor: HTMLElement): void => {
+  const showMenu = (id: string, x: number, y: number, anchor: HTMLElement, fromButton = false): void => {
     // Coordinates can repeat while the previous menu is still animating out.
-    setMenu({ id, x, y, anchor, revision: ++menuRevision.current })
+    setMenu({ id, x, y, anchor, revision: ++menuRevision.current, fromButton })
   }
   const openMenu = (event: MouseEvent<HTMLElement>, id: string): void => {
     event.preventDefault()
@@ -273,8 +273,12 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
       {notification && !notification.read ? <span className="service-tray__unread-dot" aria-hidden="true" /> : null}
     </button>
     <button type="button" className="service-tray__icon service-tray__more" aria-label={`更多操作：${item.label}`} title="更多操作" onClick={event => {
+      if (menu && menu.id === item.id && menu.anchor === event.currentTarget && menu.fromButton) {
+        setMenu(null)
+        return
+      }
       const rect = event.currentTarget.getBoundingClientRect()
-      showMenu(item.id, rect.right, rect.bottom, event.currentTarget)
+      showMenu(item.id, rect.right, rect.bottom, event.currentTarget, true)
     }}><Icon name="dots-horizontal" size={14} /></button>
   </div>
 
@@ -442,7 +446,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
         </div>}
         {error ? <InlineNotice className="service-tray__error" role="alert" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
       </section>
-      {menu && menuItem ? <ContextMenu key={menu.revision} x={menu.x} y={menu.y} anchor={menu.anchor} items={menuItems} onClose={() => setMenu(current => current?.revision === menu.revision ? null : current)} /> : null}
+      {menu && menuItem ? <ContextMenu key={menu.revision} x={menu.x} y={menu.y} anchor={menu.anchor} closeOnAnchorPointerDown={!menu.fromButton} items={menuItems} onClose={() => setMenu(current => current?.revision === menu.revision ? null : current)} /> : null}
     </Popover>
   </div>
 }

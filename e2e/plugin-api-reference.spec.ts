@@ -222,6 +222,8 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href="ext-agents-automation.html#execution-targets"]')).toBeVisible()
     await input.fill('仅策略代理')
     await expect(dialog.locator('a[href="config-security.html#network-policy"]')).toBeVisible()
+    await input.fill('允许本轮构建')
+    await expect(dialog.locator('a[href="config-security.html#network-policy"]')).toBeVisible()
     await input.fill('接力会话')
     await expect(dialog.locator('a[href="workflow.html#peer-mesh"]')).toBeVisible()
     await input.fill('自动会话标题')

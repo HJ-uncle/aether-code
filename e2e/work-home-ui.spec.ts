@@ -177,7 +177,7 @@ const server = createServer((request, response) => { void (async () => {
     const predecessor = owned ? { runId: owned.runId, attemptId: owned.attemptId, version: owned.version } : null
     if (owned?.status === 'succeeded' && predecessor) succeededPredecessors.set(predecessor.runId, predecessor)
     response.end(envelope({ protocolVersion: 1, tenantId: 'home-fixture', sessionId: id, namespace: { id: 'home-db', generation: 'one' },
-      transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 },
+      transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 },
       root: owned, predecessor })); return
   }
   if (path === '/api/v1/chat/admission/receipt') {
@@ -279,7 +279,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/chat/snapshot' && id === homeId && holdInitialRestore) await holdInitialRestore
   const active = current && ['running', 'waiting'].includes(current.status)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'work-home-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'work-home-fixture' }
     : path === '/api/v1/model-gateways/capabilities' ? { standaloneImageGeneration: true, ...(mediaTurnSupported ? {
       mediaTurnOverridesV1: true, mediaTurnOverridesSlots: ['image', 'video', 'audioTts', 'audioMusic'],
       delegatedVideoGeneration: true, delegatedAudioGeneration: true, delegatedAudioMusicGeneration: true
@@ -343,7 +343,6 @@ async function seed(options: Partial<Pick<SessionState, 'homeDraft' | 'homeWorks
     window.dispatchEvent(new Event('blur'))
     localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId: null, homeDraft: '', homeModelId: modelId,
       homeWorkspacePath: workspaceRoot, homeSessionId: homeId, homeAttachments: [], homeSources: [], ...options }))
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem(workspaceHistoryKey, JSON.stringify(workspaceHistory))
     localStorage.setItem(foreignHistoryKey, JSON.stringify([{ path: foreignWorkspace, updatedAt: Date.now() }]))
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))

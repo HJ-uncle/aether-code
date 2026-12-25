@@ -156,7 +156,7 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1,
-      toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'usage-duration' }
+      toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'usage-duration' }
     : path === '/api/v1/models' ? [
       { id: model, modelId: model, provider: 'openai', displayName: '耗时核对模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } },
       { id: longModel, modelId: longModel, provider: 'openai', displayName: longModel, isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }
@@ -175,7 +175,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/sessions' ? [...titles].map(([sessionId, title]) => ({ sessionId, title, lastAt: now, messageCount: histories.get(sessionId)?.length ?? 0 }))
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'usage-duration-tenant', sessionId: id,
       namespace: { id: 'usage-duration-db', generation: 'one' },
-      transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 },
+      transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 },
       root: null, predecessor: null }
     : path === '/api/v1/workspace/directory' ? { root: '/remote/usage-test', bindingEpoch: `binding-${id}`, entries: [] }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }

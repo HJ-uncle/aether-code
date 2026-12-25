@@ -142,7 +142,7 @@ const server = createServer((request, response) => { void (async () => {
         : op === 'branch-info' ? { success: true, isRepo: false, info: null }
         : op === 'list-stashes' ? { success: true, stashes: [] }
         : op === 'log' || op === 'incoming' ? { success: true, commits: [] } : undefined
-      if (empty === undefined) throw new Error(`Unexpected background Code Git read: ${op}`)
+      if (empty === undefined) throw new Error(`Unexpected background workspace Git read: ${op}`)
       response.end(envelope(empty)); return
     }
     if (op !== 'binding') for (const [key, value] of Object.entries({ ...bindingFields, bindingEpoch: currentEpoch })) {
@@ -186,7 +186,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'git-dialogs' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'git-dialogs' }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: 'Git 弹窗测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'git-dialogs-tenant', sessionId: id, namespace: { id: 'git-dialogs-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true, history: [], projection: [], runs: [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -294,7 +294,7 @@ test.describe.serial('统一 Git 操作弹窗', () => {
     await page.evaluate(({ key, sessionId, title, workspace, model, now }) => {
       localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [], createdAt: now, updatedAt: now,
         workspacePath: workspace, modelId: model, attachments: [], sources: [] }], activeTaskId: sessionId, homeSources: [] }))
-      localStorage.setItem('aether.app.mode', 'work'); localStorage.setItem('aether:git:autoFetch:enabled', '0')
+      localStorage.setItem('aether:git:autoFetch:enabled', '0')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: true, workspace: true, tab: 'git', pane: 'workspace', ratio: 35 }))
     }, { key: storageKey, sessionId, title, workspace, model, now })
     await page.reload(); await focusWindow(); await setWindow(1440)

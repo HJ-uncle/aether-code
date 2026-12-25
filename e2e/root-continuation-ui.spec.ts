@@ -109,7 +109,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) { response.writeHead(404).end(envelope(null)); return }
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'continuation-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'continuation-fixture' }
     : path === '/api/v1/models' ? [modelId, 'handoff-model', 'unavailable-model', 'no-tools'].map(id => ({ id, modelId: id, provider: 'openai', displayName: id === modelId ? '继续测试模型' : id, isEnabled: true, capabilities: { toolCalling: id !== 'no-tools', contextWindow: 200000 } }))
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: matching ? 'live' : 'persisted', eventId: matching ? `${streamId()}:${sequence}` : null,
       finished: matching?.status !== 'running', projection: matching ? projection : [], history: matching ? history : [], run: matching, runs: matching ? [matching] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }

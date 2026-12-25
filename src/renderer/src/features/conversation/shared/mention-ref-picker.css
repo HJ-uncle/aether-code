@@ -50,19 +50,11 @@
 .mention-ref-picker__footer { display: flex; flex-direction: column; flex-shrink: 0; gap: 4px; padding: 6px 12px 8px; border-top: 0; color: var(--fg-muted); font-size: 11px; line-height: 1.4; }
 .mention-ref-picker__footer span { color: var(--fg-faint); font-size: 10px; }
 /* One outer material and one scrolling list keep short windows usable. */
-.mention-ref-picker .file-palette, .mention-ref-picker .agent-ref-picker {
+.mention-ref-picker .file-palette {
   position: static; inset: auto; display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; max-height: none;
   border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: hidden;
 }
-.mention-ref-picker .file-palette__list, .agent-ref-picker__list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--menu-padding); }
+.mention-ref-picker .file-palette__list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--menu-padding); }
 .mention-ref-picker .file-palette__hint { display: none; }
-.mention-ref-picker .agent-ref-picker__item { display: flex; align-items: center; gap: var(--menu-icon-gap); width: 100%; min-height: 42px; padding: var(--menu-row-padding); border: 0; border-radius: var(--menu-row-radius); background: transparent; color: var(--fg); text-align: left; cursor: pointer; }
-.mention-ref-picker .agent-ref-picker__item:hover { background: var(--menu-hover-bg); }
-.mention-ref-picker .agent-ref-picker__item.is-active { background: var(--menu-selected-bg); }
-.agent-ref-picker__badge { display: grid; flex-shrink: 0; width: 24px; height: 24px; place-items: center; border-radius: var(--radius); background: var(--bg-hover); color: var(--accent); font-size: 12px; font-weight: 600; }
-.mention-ref-picker .agent-ref-picker__copy { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
-.agent-ref-picker__copy strong, .agent-ref-picker__copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-ref-picker__copy strong { font-size: 12px; font-weight: 500; }
-.agent-ref-picker__copy small { color: var(--fg-muted); font-size: 11px; }
 .mention-ref-picker .file-palette__name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-height: 500px) { .mention-ref-picker__footer { padding: 5px 10px; } .mention-ref-picker__footer span { display: none; } }

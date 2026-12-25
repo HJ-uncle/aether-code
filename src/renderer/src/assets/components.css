@@ -2554,47 +2554,12 @@
   background: var(--accent);
 }
 
-.logline__dot--running {
-  background: var(--accent);
-  animation: logline-pulse 1.8s ease-in-out infinite;
-}
-
-.logline__dot--done {
-  background: var(--ok);
-}
-
-.logline__dot--error {
-  background: var(--danger);
-}
-
-.logline__dot--waiting { background: var(--accent); }
-.logline__dot--neutral { background: var(--fg-muted); }
-
-.compact-tool-row .pending-card__hint { flex-shrink: 0; white-space: nowrap; }
 .compact-tool-row .logline:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* Let expanded tool details chain wheel scroll back to the process viewport at top/bottom. */
-@media (prefers-reduced-motion: reduce) {
-  .compact-tool-row .logline__dot--running { animation: none; }
-}
-
-@keyframes logline-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
 
 .logline__name {
   flex: none;
   font-size: 11.5px;
   color: var(--fg);
-}
-
-.logline__name--error {
-  color: var(--danger-fg);
 }
 
 .logline__text,
@@ -2607,17 +2572,6 @@
   text-align: left;
   color: var(--fg-muted);
   opacity: 0.8;
-}
-
-/* 摘要恰为文件路径时可点击打开编辑器：等宽 + 主题色 + hover 下划线 */
-.logline__summary--link {
-  font-family: var(--font-mono);
-  color: var(--accent-fg, var(--fg));
-  opacity: 1;
-  cursor: pointer;
-}
-.logline__summary--link:hover {
-  text-decoration: underline;
 }
 
 /* 展开箭头平时收起，hover 才出现：成列时一排箭头太吵 */

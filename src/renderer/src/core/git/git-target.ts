@@ -28,7 +28,7 @@ export interface GitTarget {
   readonly route: 'local' | 'session'
   readonly key: string
 }
-const owned = new WeakMap<GitTarget, { code?: WorkspaceTarget }>()
+const owned = new WeakMap<GitTarget, { workspace?: WorkspaceTarget }>()
 const changed = (): Error => new Error('Git 连接或任务已变化，请在当前任务重试')
 
 /** Non-200 business envelopes retain their typed replay disposition. */
@@ -65,7 +65,7 @@ export function gitFailure(value: unknown, message = 'Git 操作失败'): GitRes
 function capture(): { source: number; expectedEngine: Readonly<EngineIdentity> } {
   return { source: getEngineSource(), expectedEngine: Object.freeze({ ...getExpectedEngine() }) }
 }
-function register(value: Omit<GitTarget, 'key'>, code?: WorkspaceTarget): GitTarget {
+function register(value: Omit<GitTarget, 'key'>, workspace?: WorkspaceTarget): GitTarget {
   const target = Object.freeze({
     ...value,
     key: JSON.stringify([
@@ -78,7 +78,7 @@ function register(value: Omit<GitTarget, 'key'>, code?: WorkspaceTarget): GitTar
       value.cwd
     ])
   })
-  owned.set(target, { code })
+  owned.set(target, { workspace })
   return target
 }
 export function assertGitTarget(target: GitTarget): void {
@@ -89,10 +89,10 @@ export function assertGitTarget(target: GitTarget): void {
     JSON.stringify(target.expectedEngine) !== JSON.stringify(getExpectedEngine())
   )
     throw changed()
-  // Embedded Code Git works before the AI engine is ready; its authorization
+  // Local Git works before the AI engine is ready; its authorization
   // still belongs to the main process allow-list, never to this renderer object.
   if (target.route === 'session') assertEngineSource(target.source)
-  if (owner.code) assertWorkspaceTarget(owner.code)
+  if (owner.workspace) assertWorkspaceTarget(owner.workspace)
 }
 function relative(root: string, path: string, rootAllowed = false): string {
   const base = root.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -169,28 +169,28 @@ export async function captureSessionGitTarget(sessionId: string, cwd: string): P
   assertGitTarget(target)
   return target
 }
-/** Compatibility adapter for Code's existing API. No Work global override. */
-export async function captureCodeGitTarget(cwd?: string): Promise<GitTarget> {
+/** Capture the connection workspace without overriding any session binding. */
+export async function captureWorkspaceGitTarget(cwd?: string): Promise<GitTarget> {
   const identity = capture()
   if (!isRemoteEngine()) {
     if (!cwd) throw new Error('本地 Git 目录无效')
     return register({ ...identity, sessionId: '', root: '', bindingEpoch: '', cwd, route: 'local' })
   }
-  const code = captureWorkspaceTarget()
+  const workspace = captureWorkspaceTarget()
   const context = await remoteWorkspaceContext()
-  const snapshot = await binding(code.sessionId, identity)
-  if (snapshot.root !== context.root) throw new Error('Code Git 工作区已变化，请刷新后重试')
-  assertWorkspaceTarget(code)
+  const snapshot = await binding(workspace.sessionId, identity)
+  if (snapshot.root !== context.root) throw new Error('Git 工作区已变化，请刷新后重试')
+  assertWorkspaceTarget(workspace)
   const target = register(
     {
       ...identity,
-      sessionId: code.sessionId,
+      sessionId: workspace.sessionId,
       root: context.root,
       bindingEpoch: snapshot.epoch,
       cwd: remoteWorkspaceRelativePath(context, cwd ?? context.root) || '.',
       route: 'session'
     },
-    code
+    workspace
   )
   assertGitTarget(target)
   return target
@@ -209,7 +209,7 @@ async function scopedRequest<T>(target: GitTarget, input: EngineRequestInput): P
   const result = await request<T>({
     ...input,
     expectedEngine: target.expectedEngine,
-    toolProfile: owned.get(target)?.code ? 'code' : 'general'
+    toolProfile: 'general'
   })
   await verifyBinding(target)
   if (!result.ok) throw new GitRequestError(Object.freeze(gitFailure(result.data, result.message || 'Git 请求失败')))

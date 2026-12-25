@@ -8,7 +8,7 @@ import {
 import { onWorkspaceConnectionChanged } from '../workspace/connection'
 import type { ClientSurfaceScope } from '../platform/surface-scope'
 
-// Work owns a different session from Code even before its browser panel is visible.
+// The active task owns the browser session even when the panel is hidden.
 // Keeping the override here means the single native browser bridge never has two
 // competing registrations for the same window.
 let sessionOverride: string | null = null
@@ -43,8 +43,8 @@ export function wireBrowserConnection(): () => void {
   const sync = (): void => {
     if (disposed) return
     const expectedEngine = getExpectedEngine()
-    // A missing/pending Work identity must never attach its pages to Code's
-    // remembered session. Generation guards prevent a hidden view's old account
+    // A pending identity must not attach pages to the last saved session.
+    // Generation guards prevent a hidden view's old account
     // identity from being reused during an engine/source transition.
     const mode = 'work', sessionId = getBrowserSessionId(mode)
     const key = isEngineReady() && sessionId ? JSON.stringify([expectedEngine, sessionId, mode]) : ''

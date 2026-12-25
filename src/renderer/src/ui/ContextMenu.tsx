@@ -69,7 +69,7 @@ function clampToViewport(
   }
 }
 
-function navigateMenu(event: ReactKeyboardEvent, panel: HTMLElement | null, layout: 'list' | 'swatches' = 'list'): boolean {
+export function navigateMenu(event: ReactKeyboardEvent, panel: HTMLElement | null, layout: 'list' | 'swatches' = 'list'): boolean {
   if (!panel || event.defaultPrevented || event.nativeEvent.isComposing) return false
   const buttons = [...panel.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]:not(:disabled), :scope > [role="menuitemradio"]:not(:disabled)')]
   const current = buttons.findIndex(button => button === document.activeElement)

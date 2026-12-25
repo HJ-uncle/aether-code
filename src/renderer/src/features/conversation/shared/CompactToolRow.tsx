@@ -1,7 +1,6 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react'
 import { cleanTerminalOutput } from '@shared/ansi'
 import { isCommandTool } from '@shared/command-receipt'
-import { useApp } from '@renderer/core/app-context'
 import { readGuardianApproval } from '@renderer/core/engine/chat-history'
 import {
   guardianReviewToDecisionMeta,
@@ -12,12 +11,10 @@ import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
 import { isNotExecutedTool, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { toolFailureMessage } from '@renderer/core/engine/tool-feedback'
-import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import type { ChatFileContext } from './chat-link'
-import { openFileFromChat } from './open-file'
-import { toolDisplayName, toolParamSummary, toolPathArg } from './tool-names'
+import { toolDisplayName, toolParamSummary } from './tool-names'
 import { toolPresentation } from './tool-presentation'
 import { subagentWaitSummary } from './subagent-wait-summary'
 import { ToolResult } from './ToolResult'
@@ -153,10 +150,10 @@ function LiveCommandOutputPreview({
   )
 }
 
-/** Code and Work share the same one-line receipt and result-only disclosure. */
+/** One-line receipt with details rendered only while expanded. */
 export const CompactToolRow = memo(function CompactToolRow({
   tool, deferredStatus, memoryKey, summary: summaryOverride, summaryDetail, state = tool.state,
-  fileContext, onOpenFile, defaultOpen, revealRevision, structuredResult = false, quiet = false, recovered = false, detailFooter, readRange, readFiles, active = true
+  fileContext, revealRevision, recovered = false, detailFooter, readRange, readFiles, active = true
 }: {
   tool: ToolActivity
   deferredStatus?: ReactNode
@@ -166,13 +163,8 @@ export const CompactToolRow = memo(function CompactToolRow({
   summaryDetail?: string
   state?: ToolActivity['state']
   fileContext?: ChatFileContext
-  onOpenFile?: (path: string) => void
-  defaultOpen?: boolean
   /** A fresh navigation request opens this receipt once, without locking it open. */
   revealRevision?: number
-  structuredResult?: boolean
-  /** Work keeps routine receipts quiet while retaining the full Code presentation. */
-  quiet?: boolean
   /** 模型后续已自行纠正的参数校验失败，过程流弱化展示。 */
   recovered?: boolean
   detailFooter?: ReactNode
@@ -180,7 +172,6 @@ export const CompactToolRow = memo(function CompactToolRow({
   readFiles?: ReadActivityFileSummary[]
   active?: boolean
 }): JSX.Element {
-  const { engine } = useApp()
   const [memory, setMemory] = useCollapseMemory(memoryKey ?? `tool:${tool.id}`)
   const detailId = useId()
   // Collaboration receipts can include entire child replies, even on errors. Do not
@@ -190,17 +181,14 @@ export const CompactToolRow = memo(function CompactToolRow({
     () => resolveToolGuardianBadge({ metadata: tool.metadata, guardianReview: tool.guardianReview }),
     [tool.metadata, tool.guardianReview]
   )
-  const baseOutcome = isTaskPlanControl(tool.name) || isNotExecutedTool(tool) || state === 'cancelled' || state === 'error' || (!collaboration && quiet) ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
+  const baseOutcome = isTaskPlanControl(tool.name) || isNotExecutedTool(tool) || state === 'cancelled' || state === 'error' || !collaboration ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
   const outcome = recovered && baseOutcome && isInvalidArgumentFailure(tool, state)
     ? { ...baseOutcome, label: '已重试', detail: '参数校验未通过，模型已自动调整并重新执行。', routine: true, summaryOnly: true }
     : baseOutcome
-  const skipped = outcome?.kind === 'not-executed'
-  const summaryOnly = skipped || outcome?.summaryOnly
+  const summaryOnly = outcome?.kind === 'not-executed' || outcome?.summaryOnly
   const feedback = collaboration && outcome?.kind !== 'denied' && !summaryOnly ? null : outcome
   const result: ReturnType<typeof toolPresentation> = collaboration || summaryOnly ? { text: '', images: [] } : toolPresentation(tool)
-  // Work process rows stay compact even when a renderer returns a large image.
-  // Code keeps its existing image-preview default and explicit choices win.
-  const open = memory ?? defaultOpen ?? (!quiet && result.images.length > 0)
+  const open = memory ?? false
   const revealed = useRef<{ sessionId: string | undefined; toolId: string; revision: number } | null>(null)
   useLayoutEffect(() => {
     if (revealRevision === undefined) return
@@ -209,10 +197,10 @@ export const CompactToolRow = memo(function CompactToolRow({
     revealed.current = { sessionId: fileContext?.sessionId, toolId: tool.id, revision: revealRevision }
     setMemory(true)
   }, [fileContext?.sessionId, tool.id, revealRevision, setMemory])
-  const delivery = quiet && tool.name === 'deliver_files' && state === 'done' && !feedback && !tool.error &&
+  const delivery = tool.name === 'deliver_files' && state === 'done' && !feedback && !tool.error &&
     !tool.deferredBody && !deferredStatus && !tool.metadata?.code && tool.metadata?.success !== false
   const label = toolDisplayName(tool.name)
-  const visibleFiles = !summaryOnly && quiet && readFiles?.length ? readFiles : undefined
+  const visibleFiles = !summaryOnly && readFiles?.length ? readFiles : undefined
   const fileStateLabel = (file: ReadActivityFileSummary): string => file.state === 'error' ? '失败' : file.state === 'cancelled' ? '已取消' : file.state === 'pending' ? '未读取' : ''
   const summary = feedback?.summaryOnly || feedback?.kind === 'denied' ? '' : collaboration ? (tool.name === 'subagent_wait' || tool.name === 'subagent_cancel' ? subagentWaitSummary(tool.args) : '')
     : visibleFiles ? visibleFiles.map(file => [file.label, file.range, fileStateLabel(file)].filter(Boolean).join(' ')).join(' · ')
@@ -222,21 +210,17 @@ export const CompactToolRow = memo(function CompactToolRow({
   const missingDirectory = feedback?.kind === 'missing-directory'
   // Multi-root lists carry useful per-root sections even when all roots are empty.
   const explainedOutput = feedback?.diagnosticOnly || missingDirectory || (feedback?.kind === 'empty-directory' && tool.result === 'Directory is empty')
-  const includeStatus = quiet && (collaboration || state !== 'done' || tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio') || Boolean(feedback)
+  const includeStatus = (collaboration || state !== 'done' || tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio') || Boolean(feedback)
   // Only omit an exact, fully visible one-line duplicate. Multiline errors
   // and long logs must remain readable here without copying them elsewhere.
-  const duplicateSessionFailure = Boolean(quiet && failure && feedback?.detail === failure.trim()
+  const duplicateSessionFailure = Boolean(failure && feedback?.detail === failure.trim()
     && !/[\r\n]/.test(failure) && result.text.trim() === failure.trim() && !result.images.length && !result.browserSnapshots?.length)
   const hasLiveCommandOutput = !summaryOnly && !collaboration && isCommandTool(tool.name) && state === 'running' && Boolean(tool.liveOutput)
-  const hasDetail = summaryOnly ? Boolean(feedback?.detail) : collaboration ? Boolean(feedback || ((!quiet || tool.name !== 'subagent_send') && (tool.result || tool.error || tool.durationMs !== undefined))) : Boolean(tool.deferredBody || result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter || hasLiveCommandOutput)
-  const pathArg = collaboration || summaryOnly ? undefined : toolPathArg(tool.args)
-  // Routine Work targets describe an operation; only explicit change receipts
-  // navigate to its artifacts. Code retains its editor and remote policy.
-  const openablePath = !quiet && pathArg && (fileContext ? onOpenFile && tool.name === 'read_file' : engine.snapshot.mode !== 'remote' && summary === pathArg) ? pathArg : null
-  const statusLabel = feedback?.label ?? toolStatusLabel(quiet && state !== tool.state ? { ...tool, state } : tool)
-  const visibleReadRange = !summaryOnly && quiet && state === 'done' && !visibleFiles ? readRange : undefined
+  const hasDetail = summaryOnly ? Boolean(feedback?.detail) : collaboration ? Boolean(feedback || (tool.name !== 'subagent_send' && (tool.result || tool.error || tool.durationMs !== undefined))) : Boolean(tool.deferredBody || result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter || hasLiveCommandOutput)
+  const statusLabel = feedback?.label ?? toolStatusLabel(state !== tool.state ? { ...tool, state } : tool)
+  const visibleReadRange = !summaryOnly && state === 'done' && !visibleFiles ? readRange : undefined
   const { triggerProps, tooltip } = useHoverDetail({
-    enabled: !delivery && !feedback?.summaryOnly && feedback?.kind !== 'denied' && !collaboration && quiet && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
+    enabled: !delivery && !feedback?.summaryOnly && feedback?.kind !== 'denied' && !collaboration && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
     content: <>
       <div className="logline-hover__heading"><strong>{label}</strong>{visibleFiles ? <span>{visibleFiles.length} 个文件</span> : null}</div>
       {visibleFiles ? <ul className="logline-hover__files">{visibleFiles.map((file, index) => <li key={`${index}:${file.path}`}>
@@ -247,21 +231,9 @@ export const CompactToolRow = memo(function CompactToolRow({
       </li>)}</ul> : <div className="logline-hover__target">{summaryDetail || summary}{visibleReadRange ? `\n${visibleReadRange.title}` : ''}</div>}
     </>
   })
-  const dot = feedback?.summaryOnly ? 'error' : state === 'running' ? 'running' : state === 'done' ? 'done'
-    : (state === 'error' || state === 'interrupted') && !skipped && !partialSuccess ? 'error' : state === 'waiting' ? 'waiting' : 'neutral'
-  const openPath = async (): Promise<void> => {
-    if (!openablePath) return
-    try {
-      if (onOpenFile) onOpenFile(openablePath)
-      else await openFileFromChat(openablePath, fileContext)
-    } catch (error) {
-      toast.error(`打开文件失败：${presentClientIssue(error, { operation: 'session-run', intent: 'user-read', hasContent: true }).message}`)
-    }
-  }
-
   if (delivery) return <DeliveryReceipt id={tool.id} result={tool.result} />
   return (
-    <div className={`logline-wrap compact-tool-row${quiet ? ' compact-tool-row--quiet' : ''}${visibleFiles ? ' compact-tool-row--files' : ''}`} data-tool-id={tool.id} data-tool-state={partialSuccess ? 'partial' : state}>
+    <div className={`logline-wrap compact-tool-row compact-tool-row--quiet${visibleFiles ? ' compact-tool-row--files' : ''}`} data-tool-id={tool.id} data-tool-state={partialSuccess ? 'partial' : state}>
       <button
         {...triggerProps}
         type="button"
@@ -272,34 +244,20 @@ export const CompactToolRow = memo(function CompactToolRow({
         disabled={!hasDetail}
         onClick={() => setMemory(!open)}
       >
-        {quiet ? <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
+        <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
           {state === 'waiting' ? <Icon size={13} name="clock-outline" /> : state === 'cancelled' ? <Icon size={13} name="stop" /> : state === 'unknown' ? <Icon size={13} name="info" /> : <ToolIcon name={tool.name} size={13} />}
-        </span> : <span className={`logline__dot logline__dot--${dot}`} title={statusLabel} aria-hidden="true" />}
-        <span className={`logline__name${!quiet && state === 'error' && !skipped && !partialSuccess ? ' logline__name--error' : ''}`}>{label}</span>
-        {!quiet ? <span className="pending-card__hint">{statusLabel}{tool.durationMs !== undefined ? ` · ${tool.durationMs} ms` : ''}</span> : null}
+        </span>
+        <span className="logline__name">{label}</span>
         {visibleFiles ? <span className="logline__files">
           {visibleFiles.map((file, index) => <span className="logline__file" key={`${index}:${file.path}`}>
             <FileGlyph name={file.path} size={14} /><span className="logline__file-name">{file.label}</span>
             {file.range ? <> <span className="logline__file-range">{file.range}</span></> : null}
             {file.state ? <> <span className="logline__file-state">{fileStateLabel(file)}</span></> : null}
           </span>)}
-        </span> : summary ? (
-          openablePath ? (
-            <span
-              role="button"
-              tabIndex={-1}
-              className="logline__summary logline__summary--link"
-              title={`${onOpenFile ? '在成果中打开' : '在编辑器中打开'} ${openablePath}`}
-              onClick={event => { event.stopPropagation(); void openPath() }}
-              onKeyDown={event => {
-                if (event.key === 'Enter') { event.stopPropagation(); void openPath() }
-              }}
-            >{summary}</span>
-          ) : <span className="logline__summary" title={quiet ? undefined : summary}>{summary}</span>
-        ) : null}
-        {/* Work 把“命令跑完但退出码非零”当正常迭代：行内不再重复失败文案，
+        </span> : summary ? <span className="logline__summary">{summary}</span> : null}
+        {/* “命令跑完但退出码非零”属于正常迭代：行内不再重复失败文案，
             退出码与诊断仍保留在展开后的处理结果里。未启动/超时/被终止仍要提示。 */}
-        {quiet && includeStatus && !feedback?.routine ? <span className="logline__status">{statusLabel}</span> : null}
+        {includeStatus && !feedback?.routine ? <span className="logline__status">{statusLabel}</span> : null}
         {guardianBadge ? (
           <span
             className={`logline__guardian-badge logline__guardian-badge--${guardianBadge.kind}`}
@@ -313,7 +271,7 @@ export const CompactToolRow = memo(function CompactToolRow({
           </span>
         ) : null}
         {visibleReadRange ? <span className="logline__read-range">{visibleReadRange.label}</span> : null}
-        {hasDetail ? <Icon name={quiet ? 'chevron-right' : 'chevron'} size={quiet ? 12 : 16} className="logline__chevron" /> : null}
+        {hasDetail ? <Icon name="chevron-right" size={12} className="logline__chevron" /> : null}
       </button>
       {tooltip}
       {isPluginDeliveryCardData(tool.metadata?.pluginDeliveryCard) ? (
@@ -341,7 +299,7 @@ export const CompactToolRow = memo(function CompactToolRow({
               droppedBytes={tool.liveOutputDroppedBytes}
             />
           ) : null}
-          {!deferredStatus && !explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} structured={structuredResult} surfaceMode={quiet ? 'work' : 'code'} /> : null}
+          {!deferredStatus && !explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} /> : null}
           {detailFooter}
         </div>
       ) : null}

@@ -131,7 +131,7 @@ async function changeSessionBinding(id: string, target: SessionRequestTarget, ro
 
   const operation = (async (): Promise<SessionWorkspaceContext> => {
     if (previous) await previous.operation.catch(() => undefined)
-    const receipt = await sessionRequest<{ workspaceRoot?: string; bindingEpoch?: string; bound?: boolean }>(id, target, {
+    const receipt = await sessionRequest<{ workspaceRoot?: string; bindingEpoch?: string; bound?: boolean }>(target, {
       method: 'POST',
       path: rebind ? '/workspace/rebind' : '/workspace/bind',
       body: { sessionId: id, workspaceRoot: root }
@@ -158,7 +158,7 @@ interface SessionRequestTarget {
   readonly expectedEngine: EngineRequestInput['expectedEngine']
 }
 
-/** A document owns this session binding; the Code selection must never replace it. */
+/** A document owns this session binding; the connection workspace must never replace it. */
 export interface SessionFileTarget extends SessionRequestTarget {
   readonly sessionId: string
   readonly root: string
@@ -171,10 +171,9 @@ export function assertSessionFileTarget(target: SessionFileTarget): void {
   if (JSON.stringify(target.expectedEngine) !== JSON.stringify(getExpectedEngine())) throw new Error('引擎连接已变化，请在当前会话重试')
 }
 
-async function sessionRequest<T>(sessionId: string, target: SessionRequestTarget, input: EngineRequestInput): Promise<T> {
+async function sessionRequest<T>(target: SessionRequestTarget, input: EngineRequestInput): Promise<T> {
   assertEngineSource(target.source)
-  const result = await requestOrThrow<T>({ ...input, expectedEngine: target.expectedEngine,
-    toolProfile: sessionId.startsWith('work-') ? 'general' : input.toolProfile })
+  const result = await requestOrThrow<T>({ ...input, expectedEngine: target.expectedEngine })
   assertEngineSource(target.source)
   return result
 }
@@ -197,7 +196,7 @@ async function readSessionWorkspaceContextWithEntries(sessionId: string, target:
   if (!request) {
     // Binding verification and the root listing are the same server operation.
     // Reuse its in-flight response instead of serializing two identical leases.
-    request = sessionRequest<DirectoryResponse>(id, target, {
+    request = sessionRequest<DirectoryResponse>(target, {
       method: 'GET', path: '/workspace/directory', query: { sessionId: id, path: '.' }
     })
     sessionDirectoryRequests.set(key, request)
@@ -302,7 +301,7 @@ export async function statSessionDeliveryOriginal(target: SessionFileTarget, can
   }
   if (originalRoot && rootKey(originalRoot) !== rootKey(target.root)) throw new Error('交付时的工作区已变化')
   await verifySessionBinding(target)
-  const info = await sessionRequest<{ isDirectory: boolean; isFile?: boolean; size: number; mtime?: number; mtimeMs?: number; root?: string; bindingEpoch?: string }>(target.sessionId, target, {
+  const info = await sessionRequest<{ isDirectory: boolean; isFile?: boolean; size: number; mtime?: number; mtimeMs?: number; root?: string; bindingEpoch?: string }>(target, {
     method: 'GET', path: '/workspace/file/info', query: { ...readQuery(target, path), expectedRoot: target.root }
   })
   assertSessionFileTarget(target)
@@ -334,7 +333,7 @@ export async function resolveExistingSessionFilePath(sessionId: string, candidat
   for (let index = 0; index < relatives.length; index += 1) {
     const relative = relatives[index]!
     try {
-      const info = await sessionRequest<{ workspacePath?: string; root?: string; bindingEpoch?: string }>(target.sessionId, target, {
+      const info = await sessionRequest<{ workspacePath?: string; root?: string; bindingEpoch?: string }>(target, {
         method: 'GET', path: '/workspace/file/info', query: readQuery(target, relative)
       })
       assertSessionFileTarget(target)
@@ -355,7 +354,7 @@ export async function resolveExistingSessionFilePath(sessionId: string, candidat
 /**
  * Capture the authenticated file target for a Work task without reading a
  * file.  Work's workspace browser uses this to list directories through the
- * session-scoped endpoint; it must never fall back to the Code workspace
+ * session-scoped endpoint; it must never fall back to the connection workspace
  * bridge, even when the task has a stale local workspace hint.
  */
 export async function captureSessionFileTarget(sessionId: string, workspaceRoot?: string | null): Promise<SessionFileTarget> {
@@ -465,7 +464,7 @@ export async function readSessionFile(sessionId: string, candidate: string, work
   for (let index = 0; index < relatives.length; index += 1) {
     const relative = relatives[index]!
     try {
-      const result = await sessionRequest<SessionContentResponse>(target.sessionId, target, {
+      const result = await sessionRequest<SessionContentResponse>(target, {
         method: 'GET', path: '/workspace/file/content', query: readQuery(target, relative)
       })
       assertSessionContentTarget(target, result)
@@ -602,7 +601,7 @@ export async function readDir(dir: string, target?: SessionFileTarget): Promise<
       const context = await readSessionWorkspaceContextWithEntries(target.sessionId, target)
       return checkedSessionEntries(target, context)
     }
-    const result = await sessionRequest<DirectoryResponse>(target.sessionId, target, { method: 'GET', path: '/workspace/directory', query: readQuery(target, relative) })
+    const result = await sessionRequest<DirectoryResponse>(target, { method: 'GET', path: '/workspace/directory', query: readQuery(target, relative) })
     return checkedSessionEntries(target, result)
   }
   if (!isRemoteEngine()) return bridge().fs.readDir(dir)
@@ -687,7 +686,7 @@ export async function readFile(path: string, target?: SessionFileTarget): Promis
       }
       throw error
     }
-    const result = await sessionRequest<SessionContentResponse>(target.sessionId, target, { method: 'GET', path: '/workspace/file/content',
+    const result = await sessionRequest<SessionContentResponse>(target, { method: 'GET', path: '/workspace/file/content',
       query: readQuery(target, relative) })
     assertSessionContentTarget(target, result)
     return sessionFileContent(path, result)
@@ -914,7 +913,7 @@ export async function stat(path: string, target?: SessionFileTarget): Promise<Fs
   if (target) {
     const relative = sessionRelativePath(target.root, path)
     await verifySessionBinding(target)
-    const result = await sessionRequest<{ isDirectory: boolean; size: number; mtime?: number; mtimeMs?: number }>(target.sessionId, target, {
+    const result = await sessionRequest<{ isDirectory: boolean; size: number; mtime?: number; mtimeMs?: number }>(target, {
       method: 'GET', path: '/workspace/file/info', query: { ...sessionScope(target), path: relative }, expectedEngine: target.expectedEngine })
     assertSessionFileTarget(target)
     if (typeof result.isDirectory !== 'boolean') throw new Error('任务文件元数据协议不兼容，请升级引擎')
@@ -935,11 +934,11 @@ export async function writeFile(path: string, content: string, target?: SessionF
       throw error
     }
     await verifySessionBinding(target)
-    await sessionRequest(target.sessionId, target, { method: 'POST', path: '/workspace/file',
+    await sessionRequest(target, { method: 'POST', path: '/workspace/file',
       body: { ...sessionScope(target), path: relative, content }, expectedEngine: target.expectedEngine })
     assertSessionFileTarget(target)
     publishFileMutation({ source: target.source, sessionId: target.sessionId, workspacePath: target.root, path, operation: 'write' })
-    const result = await sessionRequest<{ isDirectory: boolean; size: number; mtime?: number; mtimeMs?: number }>(target.sessionId, target, {
+    const result = await sessionRequest<{ isDirectory: boolean; size: number; mtime?: number; mtimeMs?: number }>(target, {
       method: 'GET', path: '/workspace/file/info', query: { ...sessionScope(target), path: relative }, expectedEngine: target.expectedEngine })
     assertSessionFileTarget(target)
     if (typeof result.isDirectory !== 'boolean') throw new Error('任务文件元数据协议不兼容，请升级引擎')
@@ -966,7 +965,7 @@ async function mutate(path: string, route: string, target?: SessionFileTarget): 
   if (target) {
     const relative = sessionRelativePath(target.root, path)
     await verifySessionBinding(target)
-    await sessionRequest(target.sessionId, target, { method: 'POST', path: route, body: {
+    await sessionRequest(target, { method: 'POST', path: route, body: {
       ...readQuery(target, relative)
     } })
     assertSessionFileTarget(target)
@@ -992,7 +991,7 @@ async function transfer(src: string, dest: string, route: string, target?: Sessi
   if (target) {
     const srcPath = sessionRelativePath(target.root, src), destPath = sessionRelativePath(target.root, dest)
     await verifySessionBinding(target)
-    await sessionRequest(target.sessionId, target, { method: 'POST', path: route, body: {
+    await sessionRequest(target, { method: 'POST', path: route, body: {
       ...sessionScope(target), srcPath, destPath,
     } })
     assertSessionFileTarget(target)

@@ -276,7 +276,7 @@ const server = createServer((request, response) => {
       if (snapshotDelayMs > 0) await new Promise<void>(resolve => setTimeout(resolve, snapshotDelayMs))
     }
     const data = path === '/health' ? { status: 'ok' }
-      : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'next-step-fixture' }
+      : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'next-step-fixture' }
       : path === '/api/v1/models' ? [
           { id: modelId, modelId, provider: 'openai', displayName: '主对话模型', isEnabled: true, capabilities: { toolCalling: true } },
           { id: utilityModelId, modelId: utilityModelId, provider: 'openai', displayName: '轻任务模型', isEnabled: true, capabilities: { toolCalling: false } }
@@ -403,7 +403,6 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
         }],
         activeTaskId: sessionId
       }))
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({
         page: 'home',
         collapsed: false,

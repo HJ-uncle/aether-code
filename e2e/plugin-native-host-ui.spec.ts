@@ -28,7 +28,7 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/workbench/clients','/api/v1/browser/clients','/api/v1/browser/hosts','/api/v1/terminal/create','/api/v1/lsp/request','/api/v1/cron/capabilities'].includes(path)) { response.writeHead(404).end(envelope(null)); return }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general','code'], subagentSchemaVersion: 1, instanceId: token }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: token }
     : path === '/api/v1/models' ? [{ id: 'test', modelId: 'test', provider: 'openai', displayName: '测试模型', isEnabled: true }]
     : path === '/api/v1/plugins' ? { plugins: [] }
     : path === '/api/v1/toolkits' ? { toolkits: [] }

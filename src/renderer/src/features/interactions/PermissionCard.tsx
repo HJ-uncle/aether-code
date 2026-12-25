@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
-import type { PendingInteraction } from '@renderer/core/engine/pending'
+import { APPROVE_NPM_BUILD, type PendingInteraction } from '@renderer/core/engine/pending'
 import { useModels } from '@renderer/core/engine/model-store'
 import { getGuardianConfig, updateGuardianConfig } from '@renderer/core/engine/security'
 import { Icon } from '@renderer/ui/icons'
@@ -299,6 +299,10 @@ export function PermissionCard({
   const [guardianNudgeState, setGuardianNudgeState] = useState<'idle' | 'saving' | 'enabled' | 'dismissed' | 'error'>('idle')
   const panel = useRef<HTMLDivElement>(null)
   const guardianPendingKey = pending.requestId || pending.toolCallId || pending.question
+  const [buildConsent, setBuildConsent] = useState<string | null>(null)
+  const buildRequest = JSON.stringify([sessionId, pending.runId, guardianPendingKey, pending.toolCallId])
+  const offerBuild = Boolean(presentation.sandboxEscalation && pending.npmBuildApproval)
+  const approveBuild = offerBuild && buildConsent === buildRequest
   const guardianStreakWarning = useMemo(
     () => observeGuardianPendingReview(sessionId, guardianPendingKey, pending.guardianReview),
     [sessionId, guardianPendingKey, pending.guardianReview]
@@ -327,6 +331,7 @@ export function PermissionCard({
     }
   }, [pending.guardianReview])
   const showGuardianEnableNudge =
+    !presentation.sandboxEscalation &&
     guardianNudgeState !== 'dismissed' &&
     guardianNudgeState !== 'enabled' &&
     shouldShowGuardianEnableNudge(sessionId, {
@@ -335,10 +340,10 @@ export function PermissionCard({
       hasGuardianReview: Boolean(pending.guardianReview)
     })
   const handleReplyWithTracking = (answers: string[], fullAccess?: boolean): void => {
-    if (answers.includes('approved') && !fullAccess && !pending.guardianReview) {
+    if (answers.includes('approved') && !fullAccess && !pending.guardianReview && !presentation.sandboxEscalation) {
       recordManualPermissionApproval(sessionId, guardianPendingKey)
     }
-    onReply(answers, fullAccess)
+    onReply(approveBuild && answers[0] === 'approved' ? [APPROVE_NPM_BUILD] : answers, fullAccess)
   }
   const handleEnableGuardianFromNudge = async (): Promise<void> => {
     if (guardianNudgeState === 'saving') return
@@ -476,9 +481,9 @@ export function PermissionCard({
   const options = [...pending.options].sort(
     (a, b) => Number(a.value === 'approved') - Number(b.value === 'approved')
   )
-  // Source-version conflicts have an explicit engine choice set and must not
-  // be converted into a session-wide full-access approval.
-  const canGrantFullAccess = allowFullAccess && !pending.sourceChange && options.some(option => option.value === 'approved')
+  // Neither source conflicts nor a one-shot sandbox exception grant session-wide access.
+  const canGrantFullAccess = allowFullAccess && !pending.sourceChange && !presentation.sandboxEscalation &&
+    options.some(option => option.value === 'approved')
   const rawButton = (
     <button
       type="button"
@@ -545,7 +550,14 @@ export function PermissionCard({
       {rawButton}
     </div>
   ) : null
-  const resolvedConfirmLabel =
+  const buildOption = offerBuild ? (
+    <label className="work-permission__build-option">
+      <input type="checkbox" disabled={blocked} checked={approveBuild}
+        onChange={event => setBuildConsent(event.target.checked ? buildRequest : null)} />
+      <span>本轮允许 <code>npm run build</code>、<code>docs:check</code>、<code>docs:review</code> 在沙箱外运行。脚本及依赖可联网、访问项目外文件。</span>
+    </label>
+  ) : null
+  const resolvedConfirmLabel = approveBuild ? '允许本轮构建' :
     presentation.guardianNotice && presentation.confirmLabel === '允许'
       ? '仍要允许'
       : presentation.confirmLabel
@@ -591,6 +603,10 @@ export function PermissionCard({
             <h3 id={titleId}>{headingTitle}</h3>
           </div>
         </header>
+        {presentation.sandboxEscalation && !detailsExpanded ? (
+          <p className="work-permission__escalation" role="note">申请原因：{presentation.sandboxEscalation}</p>
+        ) : null}
+        {buildOption}
         <div className="work-permission__command-bar">
           <pre
             className="work-permission__command"
@@ -771,6 +787,7 @@ export function PermissionCard({
         </div>
         {!pages.length ? rawButton : null}
       </header>
+      {buildOption}
       {presentation.guardianNotice ? (
         <div
           className={`work-permission__guardian work-permission__guardian--${presentation.guardianNotice.tone}`}

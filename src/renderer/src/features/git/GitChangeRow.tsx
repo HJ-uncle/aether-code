@@ -31,9 +31,9 @@ export interface GitChangeRowProps {
   onDiscard?: (file: GitFileChange) => void
   onToggleStage?: (file: GitFileChange) => void
   onContextMenu?: (file: GitFileChange, event: MouseEvent) => void
-  /** Work can provide session-scoped hunks; the Code fallback uses its store. */
+  /** Use session-scoped hunks when supplied, otherwise query the current store. */
   onLoadHunks?: (file: GitFileChange) => Promise<GitHunk[]>
-  /** Work can provide a session-scoped hunk mutation; Code keeps its store fallback. */
+  /** Use the supplied session mutation or fall back to the current store. */
   onDiscardHunk?: (file: GitFileChange, hunk: GitHunk) => void
   onHunksOpenChange?: (open: boolean) => void
 }

@@ -482,7 +482,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
             </div>
           </div>
           {projectMenu?.key === groupKey(group) ? <ContextMenu key={projectMenu.id} x={projectMenu.x} y={projectMenu.y}
-            anchor={projectHeadingRefs.current[groupKey(group)]} items={menuItems(group)}
+            anchor={projectHeadingRefs.current[groupKey(group)]} closeOnAnchorPointerDown items={menuItems(group)}
             onClose={() => setProjectMenu(current => current?.id === projectMenu.id ? null : current)} /> : null}
         </section>
       }) : recentItems.slice(0, recentLimit).map(task => <SidebarTask key={task.id} task={task} controller={taskActions}

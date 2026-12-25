@@ -68,7 +68,6 @@ test('代码图设置：自动更新、同步、重建确认、监听恢复与�
       localStorage.setItem(key, JSON.stringify({ tasks: [{ ...task, status: 'done', draft: '', mentions: [],
         createdAt: Date.now(), updatedAt: Date.now(), modelId: model, attachments: [], sources: [] }],
         activeTaskId: task.id, homeDraft: '', homeWorkspacePath: task.workspacePath }))
-      localStorage.setItem('aether.app.mode', 'work')
     }, { key, task: resourceTasks[0], model: resourceModel })
     await page.reload()
     await expect(page.locator('.work-task-heading h1')).toHaveText(resourceTasks[0].title)

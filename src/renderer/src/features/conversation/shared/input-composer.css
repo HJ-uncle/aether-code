@@ -1,5 +1,4 @@
-/* A surface-local container keeps both modes responsive to their own panel,
- * including a narrow Code sidebar inside a wide desktop window. */
+/* Size the composer against its own pane, not the desktop window. */
 .input-composer.chat__surface {
   /* Focus lifts the writing surface without adding a colored outline. */
   --input-focus-border: var(--input-border);

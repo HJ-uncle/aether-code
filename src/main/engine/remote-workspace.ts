@@ -155,7 +155,7 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
     throw new Error(`无法读取远端会话工作区：${result.message || `HTTP ${response.status}`}`)
   }
   context.signal.throwIfAborted()
-  // Work starts in its own server sandbox; the configured root belongs to Code.
+  // Task sessions start in a server sandbox; only connection sessions use the configured root.
   // Existing runs still retain the immutable directory recorded by the server.
   clean.workspacePaths = selectRemoteWorkspacePaths(result.data?.runs, input.sessionId.startsWith('work-') ? '' : context.configuredRoot)
   const attachments = context.target ? remoteAttachmentsForRequest(input.attachments, context.target, input.sessionId) : []

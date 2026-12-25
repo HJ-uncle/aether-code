@@ -239,7 +239,7 @@ export function assertAllowed(target: string): string {
 export async function pickFolder(owner?: BrowserWindow | null): Promise<string | null> {
   // Keep the native picker owned by the renderer window that initiated it.
   // Without an owner Windows may place the dialog behind the Electron window
-  // (especially after switching between Work/Code views), making the folder
+  // (especially when switching views), making the folder
   // button look as if it did nothing and preventing a workspace switch.
   const options: OpenDialogOptions = {
     title: '打开文件夹',

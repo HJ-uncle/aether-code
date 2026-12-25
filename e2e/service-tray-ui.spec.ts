@@ -63,7 +63,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (request.method !== 'GET' && path !== '/api/v1/workspace/bind') throw new Error(`Unexpected write: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'9'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: token }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'9'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: token }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '服务测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: 'persisted', eventId: null, finished: true, history, projection: [], run, runs: [run], subagentRuns: [], todos: [], changes: [], commandJobs: [job] }
     : path === '/api/v1/chat/status' ? { running: false, finished: true, run, lastEventId: null }
@@ -125,7 +125,6 @@ test.describe.serial('服务托盘真实动作与通知', () => {
     await page.evaluate(({ stateKey, taskId, title, now, model }) => {
       localStorage.setItem(stateKey, JSON.stringify({ tasks: [{ id: taskId, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
         workspacePath: '/service-tray-fixture', modelId: model, attachments: [], sources: [] }], activeTaskId: taskId }))
-      localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     }, { stateKey, taskId, title, now, model })
     await page.reload()

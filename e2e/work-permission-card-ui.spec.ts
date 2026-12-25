@@ -82,7 +82,7 @@ const commandScript = 'const reports = [];\n' + Array.from({ length: 60 }, (_, i
   '\nconsole.log(JSON.stringify({ reports, note: "原样保留分号 ; 和空格" }));\n// COMMAND_ARGV_END_完整脚本末尾'
 const commandArgvArgs = { command: 'node', args: ['-e', commandScript], cwd: 'mcp-test-server', timeoutMs: 120000,
   options: { keepOriginal: true, limits: { retries: 0, label: null }, destinations: ['第一处', '第二处'] } }
-type Scenario = 'approval-replay' | 'create' | 'update' | 'delete' | 'batch-delete' | 'batch-edit' | 'command' | 'command-argv' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'long-multi-question' | 'multi-pending' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
+type Scenario = 'approval-replay' | 'create' | 'update' | 'delete' | 'batch-delete' | 'batch-edit' | 'command' | 'command-argv' | 'command-host' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'long-multi-question' | 'multi-pending' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
 type Decision = 'approved' | 'rejected'
 const errors: string[] = [], forbidden: string[] = [], history: EngineHistoryRow[] = [], projection: ChatSsePayload[] = []
 const chats: Record<string, unknown>[] = [], decisions: Array<{ sessionId: string; runId: string; toolResponse: Record<string, unknown> }> = []
@@ -151,6 +151,12 @@ function pendingFor(kind: Scenario, sequence: number): RootPending {
   if (kind === 'long-multi-question') return { ...common, kind: 'ask', toolName: 'ask_user', args: { questions: [longMultiQuestion] } }
   if (kind === 'command') return { ...common, toolName: 'execute_cmd', args: { command: 'printf "permission-fixture-only"', cwd: workspaceRoot },
     description: '需要执行这条命令以检查工作目录，实际命令只在隔离夹具中展示。' }
+  if (kind === 'command-host') {
+    const escalationReason = '文档检查需要读取工作区外的配套引擎源码。'
+    return { ...common, toolName: 'execute_cmd', args: { command: 'npm', args: ['run', 'docs:review'], unsandboxed: true, escalationReason },
+      options: ['approved', 'rejected', 'approved_npm_build'],
+      description: `安全策略拦截了此操作，是否允许执行？\n原因：批准后将在 OS 沙箱外运行。 [脱离 OS 沙箱在宿主执行] ${escalationReason}` }
+  }
   if (kind === 'command-argv') return { ...common, toolName: 'execute_cmd', args: commandArgvArgs,
     description: '需要检查本地测试服务的输入参数；仅展示待确认的程序和完整脚本，不执行真实命令。' }
   if (kind === 'skill-create' || kind === 'cron-create' || kind === 'mcp-create') {
@@ -290,7 +296,7 @@ function finishDecision(requestId: string, output: string): void {
     return
   }
   publish({ run: updateRun({ status: 'running', pending: nextPending }) })
-  const text = `PERMISSION_FINISHED_${current.seq}：已记录${answeredItem.kind === 'ask' ? '回答' : output === 'approved' ? '允许' : '拒绝'}，未执行真实操作。`
+  const text = `PERMISSION_FINISHED_${current.seq}：已记录${answeredItem.kind === 'ask' ? '回答' : output === 'approved' || output === 'approved_npm_build' ? '允许' : '拒绝'}，未执行真实操作。`
   const finalResult = { schemaVersion: 1 as const, sessionId: current.sessionId, turnId: current.turnId, runId: current.runId,
     assistantMessageId: current.assistantMessageId, text, publishedAt: Date.now(), items: [] }
   const assistant = history.find(row => row.id === current!.assistantMessageId)!
@@ -311,7 +317,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/chat/admission/context') {
     const matching = current?.sessionId === sessionId ? { ...current, attemptId: attempt() } : null
     response.end(envelope({ protocolVersion: 1, tenantId: 'permission-card-tenant', sessionId,
-      namespace: { id: 'permission-card-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general',
+      namespace: { id: 'permission-card-db', generation: 'one' }, transport: { toolProfile: 'general',
         runLifetime: 'durable', subagentProtocol: 2 }, root: matching,
       predecessor: matching ? { runId: matching.runId, attemptId: matching.attemptId, version: matching.version } : null })); return
   }
@@ -384,7 +390,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1,
-      toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'permission-card-fixture' }
+      toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'permission-card-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '权限卡片测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: matching ? 'live' : 'persisted', eventId: matching ? `${matching.runId}:${projection.length}` : null,
       finished: matching?.status !== 'running', projection: matching ? projection : [], history: matching ? history : [], run: matching,
@@ -398,7 +404,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
     : /\/sessions\/[^/]+\/binding$/.test(path) ? { started: Boolean(matching), agentId: null, metadata: null, agent: null }
-    : path === '/api/v1/security/mode' ? { mode: securityModes.get(sessionId) ?? 'safe', sessionId }
+    : path === '/api/v1/security/mode' ? { mode: securityModes.get(sessionId) ?? (scenario === 'command-host' ? 'standard' : 'safe'), sessionId }
     : path === '/api/v1/memory/settings' ? { memoryScope: 'session', effectiveScope: 'session', enabled: false, sessionId }
     : path === '/api/v1/workspace/directory' ? { root: workspaceRoot, bindingEpoch: 'one', entries: [] }
     : path === '/api/v1/settings' ? {} : []
@@ -431,6 +437,8 @@ async function start(kind: Scenario, appearance: 'light' | 'dark' = 'light', wid
   releaseSecurityWrite?.(); releaseSecurityWrite = undefined; securityWriteGate = undefined
   chats.length = 0; decisions.length = 0; securityWrites.length = 0; audit.length = 0
   if (await page.locator('html').getAttribute('data-appearance') !== appearance) {
+    // At compact widths the settings entry is inside the collapsed application menu.
+    await resize(1440)
     const menuSettings = page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true })
     if (await menuSettings.isVisible()) {
       await menuSettings.click()
@@ -705,6 +713,43 @@ for (const output of ['approved', 'rejected'] as const) test(`普通命令显示
   expect(await raw.locator('.work-permission__raw').textContent()).toContain(JSON.stringify(pending.args, null, 2))
   expectUntouched()
   await decide(pending, output, card().getByRole('button', { name: output === 'approved' ? '允许执行' : '拒绝', exact: true }))
+})
+
+for (const output of ['approved', 'rejected'] as const) test(`沙箱外执行在折叠时显示原因，${output}不改变会话权限`, async () => {
+  const pending = await start('command-host', output === 'approved' ? 'light' : 'dark', output === 'approved' ? 1440 : 760)
+  await expect(page.locator('.composer-access-picker')).toContainText('标准模式')
+  await expect(card().getByRole('heading', { name: '在沙箱外执行命令' })).toBeVisible()
+  await expect(card().getByRole('note')).toHaveText(`申请原因：${pending.args.escalationReason}`)
+  await expect(card().locator('.work-permission__command')).toHaveText('npm run docs:review')
+  await expect(card().getByRole('checkbox', { name: /本轮允许/ })).not.toBeChecked()
+  await expect(detail('查看命令详情')).toHaveAttribute('aria-expanded', 'false')
+  await expectDecisionsVisible('仅允许本次')
+  await shot(`command-host-${output}`)
+  if (output === 'rejected') {
+    await detail('查看命令详情').click()
+    await expect(card().locator('.work-permission__reason')).toContainText(String(pending.args.escalationReason))
+    await expect(detail('本会话改为完全访问并放行')).toHaveCount(0)
+    await expectDecisionsVisible('仅允许本次')
+  }
+  expectUntouched()
+  await decide(pending, output, detail(output === 'approved' ? '仅允许本次' : '拒绝'))
+})
+
+test('沙箱外执行仅在用户勾选后回传本轮构建授权，折叠切换不提交', async () => {
+  const pending = await start('command-host', 'dark', 760)
+  const option = card().getByRole('checkbox', { name: /本轮允许.*可联网、访问项目外文件/ })
+  await expect(option).not.toBeChecked()
+  await option.check()
+  await expectDecisionsVisible('允许本轮构建')
+  await detail('查看命令详情').click()
+  await expect(option).toBeChecked()
+  await option.uncheck()
+  await expectDecisionsVisible('仅允许本次')
+  await detail('查看命令详情').click()
+  await option.check()
+  expectUntouched()
+  await shot('command-host-build')
+  await decide(pending, 'approved_npm_build', detail('允许本轮构建'))
 })
 
 test('源码版本冲突只显示引擎提供的恢复选择，不能改为完全访问', async () => {

@@ -3,12 +3,13 @@ import { Icon, type IconName } from '@renderer/ui/icons'
 import type { Page } from '@renderer/app/navigation'
 import './extensions-hub.css'
 
-export type ExtensionsHubTab = 'plugins' | 'connectors' | 'skills' | 'agents'
+export type ExtensionsHubTab = 'plugins' | 'connectors' | 'skills' | 'agents' | 'automations'
 
 export function pageToExtensionsHubTab(page: Page): ExtensionsHubTab {
   if (page === 'mcp') return 'connectors'
   if (page === 'skills') return 'skills'
-  if (page === 'agents' || page === 'automations') return 'agents'
+  if (page === 'agents') return 'agents'
+  if (page === 'automations') return 'automations'
   return 'plugins'
 }
 
@@ -16,6 +17,7 @@ export function extensionsHubTabToPage(tab: ExtensionsHubTab): Page {
   if (tab === 'connectors') return 'mcp'
   if (tab === 'skills') return 'skills'
   if (tab === 'agents') return 'agents'
+  if (tab === 'automations') return 'automations'
   return 'plugins'
 }
 
@@ -23,24 +25,19 @@ const HUB_TABS: Array<{ id: ExtensionsHubTab; label: string; icon: IconName; hin
   { id: 'plugins', label: '插件', icon: 'puzzle', hint: '微应用、原生/网页界面与工具包（支持发现市场与本地开发）' },
   { id: 'connectors', label: '连接器 (MCP)', icon: 'plug', hint: '外部服务数据源与托管远端 MCP 工具（默认按需加载）' },
   { id: 'skills', label: '技能 (Skill)', icon: 'book-open', hint: '按领域沉淀的 AI 流程指引与规范文档' },
-  { id: 'agents', label: '角色与自动化', icon: 'account-outline', hint: '定制 Agent 角色配置与定时自动化任务' },
+  { id: 'agents', label: 'Agent', icon: 'account-outline', hint: '定制 Agent 角色配置与模板' },
+  { id: 'automations', label: '自动化', icon: 'clock-outline', hint: '按计划执行周期性任务并回看运行记录' },
 ]
 
 export function ExtensionsHub({
   activeTab,
   onSelectTab,
-  subSection,
-  onSelectSubSection,
   children,
 }: {
   activeTab: ExtensionsHubTab
   onSelectTab: (tab: ExtensionsHubTab) => void
-  subSection?: 'agents' | 'automations'
-  onSelectSubSection?: (next: 'agents' | 'automations') => void
   children: JSX.Element
 }): JSX.Element {
-  const _ = HUB_TABS
-  void _
   return (
     <div className="extensions-hub" data-extensions-tab={activeTab}>
       <nav className="extensions-hub__nav" aria-label="扩展中心分域">
@@ -60,12 +57,6 @@ export function ExtensionsHub({
               </button>
             ))}
           </div>
-          {activeTab === 'agents' && onSelectSubSection ? (
-            <div className="extensions-hub__subswitch" role="tablist" aria-label="角色或自动化">
-              <button type="button" role="tab" aria-selected={subSection !== 'automations'} onClick={() => onSelectSubSection('agents')}>Agent 角色</button>
-              <button type="button" role="tab" aria-selected={subSection === 'automations'} onClick={() => onSelectSubSection('automations')}>定时自动化</button>
-            </div>
-          ) : null}
         </div>
       </nav>
       <div className="extensions-hub__content">

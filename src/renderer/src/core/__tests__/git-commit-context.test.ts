@@ -10,7 +10,7 @@ vi.mock('../git/git-target', () => ({
   gitLocal: vi.fn(),
   gitFailure: (error: unknown) => ({ success: false, error: String(error) }),
   gitFilePath: (path: string) => path,
-  captureCodeGitTarget: vi.fn()
+  captureWorkspaceGitTarget: vi.fn()
 }))
 vi.mock('../engine/source', () => ({ isRemoteEngine: () => true }))
 

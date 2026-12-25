@@ -633,7 +633,7 @@ function ProjectTask({ task, ready, controller, forkIndex, onOpen }: {
   const { items, dialogs } = useSessionTaskActions(task, controller, { forkIndex, onOpenTask: onOpen })
   const forkParent = resolveForkParent(task, forkIndex)
   const forkChildren = getForkChildren(task.id, forkIndex)
-  const [menu, setMenu] = useState<{ id: number; x: number; y: number; anchor: HTMLElement; closing?: boolean } | null>(null)
+  const [menu, setMenu] = useState<{ id: number; x: number; y: number; anchor: HTMLElement; closing?: boolean; fromButton?: boolean } | null>(null)
   const menuSequence = useRef(0)
   const detail = useHoverDetail({ enabled: !menu, label: '任务详情', content: <div className="work-project-task-detail">
     <strong>{task.title}</strong>
@@ -675,12 +675,12 @@ function ProjectTask({ task, ready, controller, forkIndex, onOpen }: {
       </button>
       <button type="button" className="work-project-task__menu" title="会话菜单" aria-label={`${task.title}的会话菜单`}
         aria-haspopup="menu" aria-expanded={Boolean(menu && !menu.closing)} onClick={event => {
-          if (menu && !menu.closing) { setMenu(null); return }
+          if (menu && !menu.closing && menu.fromButton) { setMenu(null); return }
           const anchor = event.currentTarget, rect = anchor.getBoundingClientRect()
-          setMenu({ id: ++menuSequence.current, x: rect.right, y: rect.bottom + 4, anchor })
+          setMenu({ id: ++menuSequence.current, x: rect.right, y: rect.bottom + 4, anchor, fromButton: true })
         }}><Icon name="dots-horizontal" size={16} /></button>
     </div>
-    {menu && <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} items={items}
+    {menu && <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} closeOnAnchorPointerDown={!menu.fromButton} items={items}
       onDismiss={() => setMenu(current => current?.id === menu.id ? { ...current, closing: true } : current)}
       onClose={() => setMenu(current => current?.id === menu.id ? null : current)} />}
     {detail.tooltip}

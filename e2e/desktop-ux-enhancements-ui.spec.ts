@@ -200,7 +200,7 @@ const server = createServer((req, res) => {
   }
   const data =
     path === '/health' || path === '/api/v1/health' ? { status: 'ok' }
-    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'desktop-ux-fixture' }
+    : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'desktop-ux-fixture' }
     : path === '/api/v1/models' ? [
         { id: modelId, modelId, provider: 'openai', displayName: 'Desktop UX Model', isEnabled: true, capabilities: { toolCalling: true } },
         {
@@ -327,7 +327,6 @@ test.beforeAll(async () => {
       storage.set(key, payload)
       storage.flush()
     }
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: expectedKey, tasks, activeTaskId: taskId })
 

@@ -131,7 +131,7 @@
     <tr>
       <td class="nowrap"><code>host</code></td>
       <td>仅 <code>AUTH_ENABLED=false</code> 时默认</td>
-      <td>直接在宿主机执行，依赖会话安全模式与策略规则；<strong>开启鉴权时配置 <code>host</code> 会直接启动失败</strong></td>
+      <td>使用本机工具链，不等于关闭隔离。命令仍按<a href="config-security.html#network-policy">会话安全策略</a>请求 OS 沙箱；<strong>开启鉴权时配置 <code>host</code> 会直接启动失败</strong></td>
       <td>单用户、无多租户鉴权的本地桌面开发环境</td>
     </tr>
   </tbody>

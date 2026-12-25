@@ -2,7 +2,7 @@ export type SessionTerminalAction = 'toggle' | 'new'
 
 const listeners = new Set<(action: SessionTerminalAction) => void>()
 
-/** Global terminal commands follow the visible mode rather than opening a hidden Code panel. */
+/** Global terminal commands target the active session. */
 export function requestSessionTerminal(action: SessionTerminalAction): void {
   for (const listener of listeners) listener(action)
 }

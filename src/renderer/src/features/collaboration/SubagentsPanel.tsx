@@ -516,8 +516,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
       const result = await sendSteer({
         sessionId: group.childSessionId,
         runId: selectedRunIdRef.current,
-        message: composed,
-        toolProfile: 'general'
+        message: composed
       })
       if (!mounted.current || source !== getEngineSource() || sourceGeneration !== generation.current
         || selectedGeneration !== selectionRef.current.generation || selectedKeyRef.current !== group.key) return

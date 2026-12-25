@@ -20,15 +20,13 @@ function mayChangeFiles(value: unknown): boolean {
 /** Only the transport's current source/matching session may invalidate this store. */
 export function gitStreamInvalidates(
   event: StreamEvent,
-  profile: 'code' | 'general',
-  sessionId?: string | ((eventSessionId: string) => boolean)
+  matchesSession: (sessionId: string) => boolean
 ): boolean {
   if (event.type !== 'payload') return false
   const payload = event.payload
   if (!payload.fileChange && !mayChangeFiles(payload.toolResult) && !mayChangeFiles(payload.toolEnd)) return false
   const stream = getStreamOwner(event.streamId, getEngineSource())
-  if (!stream || stream.profile !== profile) return false
-  if (typeof sessionId === 'function' ? !sessionId(stream.sessionId) : sessionId && stream.sessionId !== sessionId) return false
+  if (!stream || !matchesSession(stream.sessionId)) return false
   const owner = [payload.fileChange, payload.toolResult, payload.toolEnd]
     .flatMap(value => value && typeof value === 'object' && 'sessionId' in value && typeof value.sessionId === 'string'
       ? [value.sessionId] : [])
@@ -41,9 +39,7 @@ export function wireGitStoreLiveSync(options: {
   target: () => string
   cwd: () => string | null
   eligible: () => boolean
-  sessionId?: () => string | undefined
-  matchesSession?: (sessionId: string) => boolean
-  profile: 'code' | 'general'
+  matchesSession: (sessionId: string) => boolean
   /** Optional startup yield so session-switch chat loads are not contended by an immediate Git scan. */
   initialDelayMs?: number
   subscribe?: (wake: () => void) => () => void
@@ -81,7 +77,7 @@ export function wireGitStoreLiveSync(options: {
   }
   const unsubscribe = options.subscribe?.(wake)
   const disposeStream = onStreamEvent(event => {
-    if (eligible() && gitStreamInvalidates(event, options.profile, options.matchesSession ?? options.sessionId?.())) scheduler.changed()
+    if (eligible() && gitStreamInvalidates(event, options.matchesSession)) scheduler.changed()
   })
   const initialCwd = options.cwd()
   if (initialCwd) void window.aether?.git?.watchStart?.(initialCwd)

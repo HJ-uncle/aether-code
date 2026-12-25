@@ -284,7 +284,7 @@ export const MODE_DESCRIPTORS: readonly ModeDescriptor[] = [
   {
     value: 'standard',
     label: '标准模式',
-    summary: '普通命令直接执行；被拒绝规则或注入检测命中的命令仍需确认。',
+    summary: '普通命令默认在沙箱内执行；申请脱离沙箱、命中拒绝规则或注入检测时需确认。',
     warning: '允许 Agent 读写工作区以外的文件。'
   },
   {

@@ -107,7 +107,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/chat/admission/context') {
     const matching = current ? { ...current, attemptId: `attempt-${current.runId}` } : null
     response.end(envelope({ protocolVersion: 1, tenantId: 'paste-tenant', sessionId,
-      namespace: { id: 'paste-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general',
+      namespace: { id: 'paste-db', generation: 'one' }, transport: { toolProfile: 'general',
         runLifetime: 'durable', subagentProtocol: 2 }, root: matching,
       predecessor: matching ? { runId: matching.runId, attemptId: matching.attemptId, version: matching.version } : null })); return
   }
@@ -150,12 +150,12 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/workspace/bind') {
     const owner = String(input.sessionId), workspaceRoot = String(input.workspaceRoot)
     // Home binds its selected project before upload; registering it only when
-    // bytes arrive misclassifies this legitimate first bind as Code bootstrap.
+    // bytes arrive misclassifies this legitimate first bind as configured workspace bootstrap.
     if (!ownedSessions.has(owner) && /^work-(?:home-)?[a-f\d-]{36}$/i.test(owner) && workspaceRoot === '/remote/paste/home') {
       ownedSessions.add(owner); roots.set(owner, workspaceRoot)
     }
     if (ownedSessions.has(owner) && roots.get(owner) !== workspaceRoot) throw new Error('Work bound the wrong workspace')
-    if (!ownedSessions.has(owner) && workspaceRoot !== '/remote/configured-default') throw new Error('Unexpected Code bootstrap bind')
+    if (!ownedSessions.has(owner) && workspaceRoot !== '/remote/configured-default') throw new Error('Unexpected configured workspace bootstrap bind')
     bindings.push(input); response.end(envelope({ workspaceRoot })); return
   }
   if (path === '/api/v1/conversation/display') {
@@ -174,7 +174,7 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1,
-      toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'composer-paste' }
+      toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'composer-paste' }
     : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '粘贴测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: 'persisted', eventId: null, finished: true,
       history: rows, projection: [], run: current, runs: runs.get(sessionId) ?? [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -230,7 +230,6 @@ async function seed(draft = '', options: { home?: boolean; mentions?: Array<Reco
   await page.evaluate(({ key, tasks, activeTaskId, homeDraft, homeWorkspacePath, homeMentions }) => {
     window.dispatchEvent(new Event('blur'))
     localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId, homeWorkspacePath, homeDraft, homeMentions, homeSources: [], homeAttachments: [] }))
-    localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: storageKey, tasks, activeTaskId: options.home ? null : taskA, homeDraft: options.home ? draft : '',
     homeWorkspacePath: options.home ? '/remote/paste/home' : null, homeMentions: options.home ? options.mentions ?? [] : [] })

@@ -53,6 +53,8 @@ export interface PermissionPresentation {
   fields: PermissionField[]
   sections: PermissionSection[]
   reason?: string
+  /** Requested justification for a one-shot command outside the OS sandbox. */
+  sandboxEscalation?: string
   guardianNotice?: GuardianNoticePresentation
   raw: string
 }

@@ -151,7 +151,7 @@ async function boundedText(body, maxBytes) {
 
 export function createClient({ baseUrl, token = '', authToken = '', timeoutMs = 600_000, fetchImpl = fetch }) {
   const headers = (body, accept) => ({ Accept: accept || 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-    'X-Aether-Tool-Profile': 'code', ...(token ? { 'x-aether-instance-token': token } : {}), ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) })
+    ...(token ? { 'x-aether-instance-token': token } : {}), ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) })
   const signalFor = (signal, timeout) => signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout)
   const request = async (route, options = {}) => {
     const response = await fetchImpl(`${baseUrl}${route}`, {

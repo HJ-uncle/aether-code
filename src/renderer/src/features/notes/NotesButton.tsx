@@ -56,7 +56,7 @@ export function NotesButton() {
   }
 
   return <>
-    <button ref={button} type="button" className="status-bar__item" title="备忘录" aria-label="备忘录"
+    <button ref={button} type="button" className="notes-trigger" title="备忘录" aria-label="备忘录"
       aria-expanded={open}
       onMouseEnter={openHover}
       onMouseLeave={scheduleClose}
@@ -66,7 +66,7 @@ export function NotesButton() {
         if (!open) setOpen(true)
         else if (panel.current) panel.current()
         else setOpen(false)
-      }}><Icon name="sticky-note" size={15} /></button>
+      }}><Icon name="sticky-note" size={14} /></button>
     {!open && hoverPos && createPortal(
       <div className="notes-hover-card" style={{ left: hoverPos.left, bottom: hoverPos.bottom }}
         role="region" aria-label="常用备忘录"

@@ -1,7 +1,7 @@
 /** Shared Git store implementation; each mounted task keeps its own instance. */
 import { useSyncExternalStore } from 'react'
 import {
-  captureCodeGitTarget,
+  captureWorkspaceGitTarget,
   gitFailure,
   type GitTarget as TransportTarget
 } from './git-target'
@@ -181,14 +181,14 @@ export interface GitPushManyResult extends GitResult {
   results: Array<{ remote: string; ok: boolean; error?: string }>
 }
 
-/** Code and each Work task own independent snapshots, drafts and operation controllers. */
+/** Connection and session workspaces own independent snapshots, drafts and operation controllers. */
 export function createGitStore(options: GitStoreOptions = {}) {
   let targetFlight: Promise<TransportTarget> | null = null
   async function captureTarget(): Promise<TransportTarget> {
     const selection = captureGitTarget()
     let flight = targetFlight
     if (!flight) {
-      flight = options.captureTarget ? options.captureTarget() : captureCodeGitTarget(selection.cwd)
+      flight = options.captureTarget ? options.captureTarget() : captureWorkspaceGitTarget(selection.cwd)
       targetFlight = flight
       void flight
         .finally(() => {
@@ -217,7 +217,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     return lane.schedule(async () => {
       assertGitTarget(selection)
       const client = captured ?? (cwd === selection.cwd || options.captureTarget
-        ? await getClient() : createGitClient(await captureCodeGitTarget(cwd)))
+        ? await getClient() : createGitClient(await captureWorkspaceGitTarget(cwd)))
       assertGitTarget(selection)
       return run(client)
     }, background, JSON.stringify([selection, cwd, name, args]))
@@ -529,7 +529,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
   function canSettleSelection(target: GitTarget): boolean {
     // A task instance remains owned by that task after its engine is retired.
     // Its finished reservation must become evictable, without touching a newer
-    // Code selection or accepting any old result into the current snapshot.
+    // workspace selection or accepting any old result into the current snapshot.
     return sameGitTarget(target) || Boolean(options.captureTarget && ownsSelection(target))
   }
   function assertGitTarget(target: GitTarget): void {
@@ -998,7 +998,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
       // never become the operands of an already requested command or its retry.
       const scopedTarget = await (options.captureTarget
         ? captureTarget()
-        : captureCodeGitTarget(target.cwd))
+        : captureWorkspaceGitTarget(target.cwd))
       assertGitTarget(target)
       const operation = createRepositoryOperation({
         target: scopedTarget,

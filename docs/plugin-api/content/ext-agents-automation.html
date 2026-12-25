@@ -8,7 +8,7 @@
   </ul>
 </div>
 
-<h2 id="agent-sources">Agent 的四种来源与界面管理</h2>
+<h2 id="agent-sources">Aether Code 与其他 Agent：来源和管理</h2>
 <p>自定义 Agent 用于固化角色指令、模型偏好、工具权限与关联资源（技能、MCP、知识库）。Agent 分为内置主 Agent、内置子角色、界面持久化 Agent 与 JSON 文件模板四种来源，其中界面管理与文件模板相互独立：</p>
 
 <table>
@@ -22,7 +22,7 @@
   <tbody>
     <tr>
       <td><strong>内置主 Agent</strong></td>
-      <td>输入框<strong>「管理与选择 Agent」</strong>或左侧<strong>「Agent」→「系统」</strong></td>
+      <td>点击左侧栏顶部的当前 Agent 名称</td>
       <td><strong>「Aether Code」</strong>由引擎提供、配置只读；用于工作区开发、验证与结果说明。与默认<strong>「Aether Work」</strong>成对提供，沿用任务模型、工作区授权、安全模式与工具权限</td>
     </tr>
     <tr>
@@ -32,8 +32,8 @@
     </tr>
     <tr>
       <td><strong>界面自定义 Agent</strong></td>
-      <td>左侧主导航<strong>「Agent」</strong>（或输入框<strong>「Agent」</strong>按钮）</td>
-      <td>保存后<strong>立即生效</strong>；列表分<strong>「系统」</strong>与<strong>「我的 Agent」</strong>。自定义项支持「使用」「编辑 Agent」「删除 Agent」；「Aether Code」不提供修改或删除入口</td>
+      <td>左侧栏底部<strong>「更多 → Agent」</strong></td>
+      <td>在<strong>「我的 Agent」</strong>中创建、使用、编辑或删除自定义助手。保存后可从侧栏顶部选用。内置 Agent 不在此列表中，不能修改或删除</td>
     </tr>
     <tr>
       <td><strong>文件模板 Agent</strong></td>
@@ -43,8 +43,8 @@
   </tbody>
 </table>
 
-<p><strong>Aether Work / Aether Code 切换与权限</strong>：Aether Code 是内置开发 Agent，不是独立的界面模式。新会话默认使用 Aether Work。空闲时可在任务顶栏、输入框「管理与选择 Agent」或「Agent → 系统」切换，下一轮生效。</p>
-<p>新会话默认使用 Aether Work；已开始的会话在空闲时也可随时切换 Agent，并于下一轮请求生效（当前轮正在运行时暂不可切换）。</p>
+<p><strong>切换 Agent</strong>：新会话默认使用 Aether Work。需要开发时，点击左侧栏顶部的 Agent 名称，选择 <strong>Aether Code</strong>。它是内置开发 Agent，不是独立的界面模式。自定义 Agent 列表读取失败时，仍可选择内置项或在菜单中重试。</p>
+<p>已有会话在空闲时也能切换，下一轮生效，原会话和工作区不变。当前轮运行时暂不可切换。聚焦侧栏顶部的按钮后，按 <kbd>↓</kbd> 打开列表，用方向键选择，按 <kbd>Enter</kbd> 确认或 <kbd>Esc</kbd> 取消。两个内置选项共用<a href="config-workbench.html#conversation-task-mode">任务模式设置</a>。</p>
 <ul>
   <li><strong>开发角色</strong>：选择 Aether Code 后使用 Aether 开发角色，不套用 Aether Work 的身份。只问原因、方案或要求审查时按分析请求处理；明确要求实施后，才在授权范围内修改。</li>
   <li><strong>限定修改范围</strong>：例如“只分析保存失败的原因”不会要求改文件；改为“修复保存失败并验证”后，若自动保存与手动保存共用出错逻辑，证据充分、风险可控且授权允许时，可一起修复并验证。无关改动不在范围内，超出授权或未确认的不可逆操作仍需先确认。</li>

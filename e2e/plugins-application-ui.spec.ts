@@ -61,7 +61,7 @@ test('正式货币插件可直接输入、选择币种并换算，固定版本�
     await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 45000 })
     await page.evaluate(key => {
       localStorage.setItem(key, JSON.stringify({ tasks: [], activeTaskId: null, homeDraft: '', homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] } }))
-      localStorage.setItem('aether.app.mode', 'work'); localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
+      localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'plugins', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
     }, stateKey)
     await page.reload()
     await page.getByRole('button', { name: '打开插件 货币换算器', exact: true }).click()

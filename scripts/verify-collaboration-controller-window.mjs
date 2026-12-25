@@ -56,7 +56,7 @@ const server = http.createServer(async (req, res) => {
     requests.push({ method: req.method, path: route, query: Object.fromEntries(url.searchParams), profile: req.headers['x-aether-tool-profile'] })
     if ((route.startsWith('/api/') || route.startsWith('/qa/')) && req.headers['x-aether-instance-token'] !== token) return send(res, null, 401)
     if (route === '/health') return send(res, { status: 'ok' })
-    if (route === '/meta') return send(res, { version: '2.0.0', buildId: 'sha256:' + 'f'.repeat(64), protocolVersion: 1, toolProfiles: ['code', 'general'], subagentSchemaVersion: 1, instanceId })
+    if (route === '/meta') return send(res, { version: '2.0.0', buildId: 'sha256:' + 'f'.repeat(64), protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId })
     if (route === '/qa/audit') return send(res, { requests, posts, continuations, held: [...held.keys()], receipts: [...receipts] })
     if (route === '/qa/control') {
       if (body.mode) mode = body.mode
@@ -130,7 +130,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, { outcome: 'accepted', receipt: mode === 'malformed' ? { ...receipt, payloadHash: '0'.repeat(64) } : receipt })
     }
     if (route === '/api/v1/chat/admission/context') { const root = rootFor(sessionId); return send(res, { protocolVersion: 1, tenantId: 'owned-tenant', sessionId,
-      namespace: { id: 'owned-controller-db', generation: 'one' }, transport: { toolProfile: req.headers['x-aether-tool-profile'] || 'general', runLifetime: 'durable', subagentProtocol: 2 }, root,
+      namespace: { id: 'owned-controller-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root,
       predecessor: { runId: root.runId, attemptId: root.attemptId, version: root.version } }) }
     if (route === '/api/v1/chat/snapshot') { const run = rootFor(sessionId); return send(res, { schemaVersion: 1, sessionId, source: 'live', eventId: run.runId + ':1', finished: rootTerminal,
       ...(modern ? { eventId: 'stream-' + sessionId + ':7', projection: [{ content: '合成现代恢复前缀' }], projectionIndices: [0], subagentRecovery: recoveryFor(sessionId),

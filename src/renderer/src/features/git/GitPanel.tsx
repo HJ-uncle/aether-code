@@ -52,7 +52,7 @@ export interface GitPanelProps {
   onOpenDiff?: (path: string, staged: boolean) => void
 }
 
-/** Work and Code share the full Git UI; only ownership and file navigation differ. */
+/** Git navigation and operations stay bound to the current task workspace. */
 export function GitPanel(props: GitPanelProps): JSX.Element {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   if (!props.sessionId)
@@ -207,8 +207,6 @@ function TaskGitPanel({
       store,
       target: () => JSON.stringify([source, getEngineSource(), repoKey]),
       cwd: () => selectedCwd,
-      profile: 'general',
-      sessionId: () => sessionIdRef.current,
       matchesSession: (id) => sessionMatchesGitWorkspace(id, sessionIdRef.current, workspaceCwd),
       initialDelayMs: 250,
       eligible: () => active && source === getEngineSource() && isEngineReady(),
