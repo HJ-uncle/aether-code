@@ -297,7 +297,7 @@
 .session-portability-drop {
   position: fixed;
   inset: var(--space-3);
-  z-index: 9999;
+  z-index: var(--z-drop-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -306,6 +306,21 @@
   background: var(--material-bg, var(--bg-surface));
   backdrop-filter: blur(12px);
   pointer-events: none;
+}
+
+.session-portability-drop[data-motion-state] {
+  translate: none;
+  scale: 1;
+  transition: opacity var(--motion-enter) var(--motion-ease), scale var(--motion-enter) var(--motion-ease);
+}
+
+.session-portability-drop:is([data-motion-state='entering'], [data-motion-state='closing']) {
+  opacity: 0;
+  scale: 0.99;
+}
+
+.session-portability-drop[data-motion-state='closing'] {
+  transition-duration: var(--motion-exit);
 }
 
 .session-portability-drop__card {

@@ -14,6 +14,7 @@ import { collectTurnFileChanges, mergeFileChanges, ownsFileChange, type TurnFile
 import { filterTurnSessionChanges, loadSessionChanges } from '@renderer/core/engine/session-changes-cache'
 import { getEngineSource, getExpectedEngine, isEngineReady } from '@renderer/core/engine/source'
 import { loadDeferredMessageContent } from '@renderer/core/engine/deferred-body-cache'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -492,7 +493,11 @@ export const MessageContent = memo(function MessageContent({
   const processOpen = inlineProcess || revealedProcess || (processMemory ?? defaultProcessOpen ?? false)
   const effectiveProcessOpen = singleSection ? singleSectionOpen : processOpen
   const handleSingleSectionOpenChange = (next: boolean): void => {
-    if (next && !singleSectionOpen && message.deferredReasoning?.messageIds.length) onLoadProcess?.()
+    if (next && !singleSectionOpen && message.deferredReasoning?.messageIds.length) {
+      void Promise.resolve(onLoadProcess?.()).catch((err) => {
+        console.warn('[conversation] Failed to load deferred process:', err)
+      })
+    }
     setSingleSectionOpen(next)
   }
   // A folded process is not visible output. Keep acknowledging active work
@@ -747,7 +752,7 @@ export const MessageContent = memo(function MessageContent({
         {usage}
         {canCopy || (!readOnly && replyActions) || assistantMenuButton ? <div className="work-message__reply-controls" data-menu-open={pluginMenu ? 'true' : undefined} role="group" aria-label="回复操作">
           {canCopy ? <button type="button" className="message__action" aria-label={copied ? '已复制回复' : '复制回复'} title={copied ? '已复制' : '复制回复'}
-            onClick={() => { void navigator.clipboard.writeText(answerText).then(() => setCopied(true), error => toast.error(error instanceof Error ? error.message : String(error))) }}>
+            onClick={() => { void writeClipboardText(answerText).then(() => setCopied(true), error => toast.error(error instanceof Error ? error.message : String(error))) }}>
             <Icon name={copied ? 'check' : 'copy'} size={14} />
           </button> : null}
           {readOnly ? null : replyActions}

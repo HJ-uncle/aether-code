@@ -649,6 +649,11 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.fsCopyIntoWorkspace, input)
   },
 
+  clipboard: {
+    writeText: (text: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.clipboardWriteText, text),
+    writeImage: (pngBytes: Uint8Array): Promise<void> => ipcRenderer.invoke(IPC.invoke.clipboardWriteImage, pngBytes)
+  },
+
   /**
    * 版本控制（Git 面板）。主进程直接调用 git，cwd 受工作区白名单限制。
    * 全部方法返回 { success, error?, errorCode? } 信封（见 shared/git-types.ts），

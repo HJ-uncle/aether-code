@@ -431,7 +431,11 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
         { path: sourceName, name: sourceName, type: 'text/markdown', size: Buffer.byteLength(sourceText) }
       ] : [] }))
     await page.evaluate(({ tasks, taskA }) => {
-      localStorage.setItem('aether.work.state.v1', JSON.stringify({ tasks, activeTaskId: taskA }))
+      const key = 'aether.work.state.v1'
+      const state = { tasks, activeTaskId: taskA }
+      // Seed both the synchronous startup read and the later storage hydration.
+      localStorage.setItem(key, JSON.stringify(state))
+      if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
       localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     }, { tasks, taskA })

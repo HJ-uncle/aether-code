@@ -21,9 +21,11 @@ import {
 import { wireGitStoreLiveSync } from '@renderer/core/git/store-live-sync'
 import { GitProvider } from '@renderer/core/git/git-context'
 import { PreviewSplit } from '@renderer/ui/PreviewSplit'
+import { toast } from '@renderer/core/toast'
 import { GitChangesPanel } from '@renderer/features/git/GitChangesPanel'
 import { Icon } from '@renderer/ui/icons'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
+import { Select } from '@renderer/ui/Select'
 import { gitFilePath } from '@renderer/core/git/git-target'
 import { publishGitActivity } from '@renderer/core/git/git-activity'
 import { changeCountOf, totalAdditionsOf, totalDeletionsOf } from '@renderer/core/git/git-store'
@@ -127,18 +129,11 @@ function TaskGitPanel({
   const [reviewLoading, setReviewLoading] = useState(false)
   const [reviewError, setReviewError] = useState('')
   const [reviewComments, setReviewComments] = useState<GitReviewComment[]>([])
-  const [reviewToast, setReviewToast] = useState('')
   const canBranchReview = !isRemoteEngine() && git.isRepo && Boolean(git.branch)
   const compareCandidates = useMemo(() => {
     const merged = [...new Set([...git.branches, ...git.remoteBranches])]
     return merged.filter((name) => name && name !== git.branch)
   }, [git.branches, git.remoteBranches, git.branch])
-
-  useEffect(() => {
-    if (!reviewToast) return
-    const timer = window.setTimeout(() => setReviewToast(''), 2400)
-    return () => window.clearTimeout(timer)
-  }, [reviewToast])
 
   useEffect(() => {
     if (!reviewOpen || !canBranchReview) return
@@ -190,8 +185,9 @@ function TaskGitPanel({
       baseRef: reviewOpen && reviewBaseRef ? reviewBaseRef : undefined
     })
     if (dispatchComposerQuote(formatted)) {
+      const count = reviewComments.length
       setReviewComments([])
-      setReviewToast(`已将 ${reviewComments.length} 条审阅意见发送到对话输入框`)
+      toast.success(`已将 ${count} 条审阅意见发送到对话输入框`)
     }
   }
   const selectRepository = (path: string): void => {
@@ -281,34 +277,32 @@ function TaskGitPanel({
                     清空
                   </button>
                 </div>
-              ) : reviewToast ? (
-                <span className="work-git-review__toast" role="status">
-                  {reviewToast}
-                </span>
               ) : null}
             </div>
           ) : null}
           {reviewOpen && canBranchReview ? (
             <section className="work-git-review__drawer" aria-label="本地分支对比 Review">
               <header className="work-git-review__controls">
-                <label className="work-git-review__base">
+                <div className="work-git-review__base">
                   <span>对比基准</span>
-                  <select
-                    aria-label="选择分支对比基准"
+                  <Select
+                    className="work-git-review__base-select"
+                    ariaLabel="选择分支对比基准"
+                    title={reviewBaseRef || (compareCandidates.length === 0 ? '暂无其他分支' : '选择分支对比基准')}
                     value={reviewBaseRef}
-                    onChange={(event) => setReviewBaseRef(event.target.value)}
-                  >
-                    {compareCandidates.length === 0 ? (
-                      <option value="">暂无其他分支</option>
-                    ) : (
-                      compareCandidates.map((branch) => (
-                        <option key={branch} value={branch}>
-                          {branch}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </label>
+                    disabled={compareCandidates.length === 0}
+                    triggerLabel={
+                      compareCandidates.length === 0
+                        ? '暂无其他分支'
+                        : reviewBaseRef
+                          ? undefined
+                          : '选择基准分支'
+                    }
+                    width={220}
+                    options={compareCandidates.map((branch) => ({ value: branch, label: branch }))}
+                    onChange={setReviewBaseRef}
+                  />
+                </div>
                 <span className="work-git-review__meta">
                   {reviewLoading
                     ? '对比中…'

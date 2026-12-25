@@ -34,7 +34,7 @@
   <tbody>
     <tr>
       <td class="nowrap"><code>safe</code><span class="cell-sub">安全</span></td>
-      <td>严格限制在绑定工作区内；命中 <code>deny</code> 直接拒绝，未知命令人工审批；29 类宿主脚本解释器受保护，规则无法弱化为自动放行；免审批放行的只读白名单命令强制运行在平台 OS 沙箱（Windows AppContainer v2，含选择性工作区可写隔离、<code>.git/hooks</code> 禁写保护与内核默认断网，向下兼容 Low IL <code>S-1-16-4096</code> + Job Object / macOS Seatbelt / Linux <code>bwrap</code> 或 Landlock+seccomp）内，沙箱不可用或请求 <code>pty=true</code> 时 Fail-Closed 退回人工审批</td>
+      <td>严格限制在绑定工作区内；命中 <code>deny</code> 直接拒绝，未知命令人工审批；29 类宿主脚本解释器受保护，规则无法弱化为自动放行；免审批放行的只读白名单命令强制运行在平台 OS 沙箱（Windows AppContainer v2，含选择性工作区可写隔离、<code>.git/hooks</code> 禁写保护与内核默认断网，向下兼容 Low IL <code>S-1-16-4096</code> + Job Object / macOS Seatbelt / Linux <code>bwrap</code> 或 Landlock+seccomp）内，运行器完整性检查失败时直接阻止。其他不可用情况不会自动放行；<code>pty=true</code> 取决于平台沙箱能力</td>
       <td><code>safe</code> 模式下按平台真实 OS 沙箱能力门控 Skill / Plugin / MCP：仅当具备文件系统、进程与网络隔离时方可在沙箱内放行（默认脱敏最小环境变量 + 显式 <code>envAllowlist</code> 透传 + 工作区隔离缓存 <code>.ae/sandbox-cache</code> + 默认断网/显式审批放行网络）；否则拦截未受隔离扩展；强制开启 <code>blockPrivateIP</code> 拦截内网 SSRF</td>
       <td>审查陌生代码库、处理高敏感资产或家庭子账号场景</td>
     </tr>
@@ -59,7 +59,7 @@
     <li><strong>高危硬删除拦截（最高优先级）</strong>：即便处于 <code>full-access</code> 或已点击同意，系统仍无条件阻断 <code>rm</code>、<code>unlink</code>、<code>rmdir</code>、<code>shred</code>、<code>del</code>、<code>erase</code>、<code>rd</code>、<code>Remove-Item</code>、<code>Remove-ItemProperty</code>、<code>ri</code>、<code>git clean</code> 以及内联脚本中的 <code>fs.rm</code> / <code>os.remove</code> / <code>shutil.rmtree</code> 等永久删除命令；</li>
     <li><strong>拒绝与待审批不同</strong>：例如删除命令被拒绝时，命令不会执行，模型收到原因后可继续其他已授权工作或说明阻碍。需要审批的操作仍须等待确认；连续失败保护仍生效。</li>
     <li><strong>主动提问仍会暂停</strong>：Agent 调用 <code>ask_user</code> 征询方案决策或补充信息时，会话依然挂起等待回复；</li>
-    <li><strong>审计记录与源码保护始终生效</strong>：所有调用判定都会写入审计记录，且外部源码变更保护协议独立运行（见 <a href="config-workspace.html#source-change-protocol">源码变更保护协议</a>）。</li>
+    <li><strong>审计与源码保护</strong>：命令判定会记录到审计日志。目录级<a href="config-workspace.html#source-change-protocol">源码变更保护</a>默认关闭；启用后，即使选择完全访问，受保护的构建也须在前台执行。</li>
   </ol>
 </div>
 
@@ -67,7 +67,7 @@
 <p>每当 AI 准备执行终端或工具命令时，策略引擎按以下 8 步自上而下依次判定，命中即返回结果并写入审计：</p>
 <ol>
   <li><strong>不可绕过硬删除拦截</strong>：检测到永久删除类命令、<code>git clean</code> 或脚本内联删除调用时，全模式直接拒绝；</li>
-  <li><strong>已人工审批放行</strong>：本条工具调用、相同命令，或同会话已审批的安全只读/测试/构建类命令前缀（不含 Shell 包装器及管道/重定向等元字符）已获用户显式确认时直接放行；</li>
+  <li><strong>核对审批范围</strong>：单次批准只适用于对应的工具调用。会话授权可覆盖同一命令或安全的只读、测试、构建命令前缀，不包括 Shell 包装器、管道或重定向。单次批准与当前调用不匹配时，不能改用会话授权；<a href="ext-tools-cli.html#command-jobs">重启服务</a>也不继承旧审批；</li>
   <li><strong><code>full-access</code> 自动放行</strong>：当前会话处于完全访问模式时跳过后续策略检查，直接执行并记入审计；</li>
   <li><strong>命令注入特征扫描</strong>：发现管道注入或异常元字符拼接时，<code>safe</code> 模式直接 <code>deny</code>（后台解释器启动除外），<code>standard</code> 模式降级为 <code>ask</code>；</li>
   <li><strong>数据库与项目规则聚合</strong>：汇总全局数据库规则（内置 <strong>21 条</strong>默认规则）与受信任项目的 <code>.ae/rules/*.json</code>，按最严优先归并，并在 <code>standard</code> 模式下执行 <code>deny → ask</code>、<code>ask → allow</code> 降级；</li>
@@ -176,6 +176,12 @@
 </div>
 
 <h2 id="network-policy">网络访问策略、沙箱域名代理与 webFetch 配置</h2>
+<p><strong>命令卡中的沙箱状态</strong>：审批时先看请求的文件权限及是否允许回退。明确申请在沙箱外执行的命令需要单独确认。启动后以作业回执为准，普通审批不代表沙箱已生效。后台命令可在命令结果或服务详情中查看已记录的限制。</p>
+<ul>
+  <li>文件范围和联网能力分开显示。例如「只读沙箱 · 仅策略代理」表示文件只读，直连受限，但仍可能访问策略允许的地址，并非断网。</li>
+  <li>「禁止联网」需要同时确认禁网策略和隔离已生效。「网络未隔离」不表示所有地址都可访问。历史回执缺少判断依据时显示「网络状态未知」。</li>
+  <li>「沙箱未确认」表示尚无生效证据；「沙箱未生效」表示已回退，展开卡片可查看原因。没有沙箱标记也不能据此判断网络是否可用。</li>
+</ul>
 <p>出站网络请求由两套互补机制保护：一是数据库托管的 <code>NetworkPolicy</code>（支持通过服务端安全接口及桌面端「设置 → 高级 → 安全 → 沙箱域名出网代理（proxy-only）」维护，<code>full-access</code> 会话跳过常规检查），二是引擎工作目录下 <code>config/security.json</code> 中的 <code>webFetch</code> 配置。</p>
 <ul>
   <li><strong>沙箱域名出网代理（<code>proxy-only</code>，默认关闭）</strong>：可在「设置 → 高级 → 安全」开启 <code>sandboxProxyEnabled</code> 并配置 <code>allowDomains</code>（支持精确域名与 <code>*.domain.com</code>，附常用只读包源一键追加）。默认关闭或白名单为空时，<code>safe</code> 模式下的沙箱命令、Skill 与 MCP 均保持严格离线（<code>networkMode: "none"</code>，Fail-Closed）。开启并配置白名单后，引擎按需懒启动本机回环策略代理（要求每次会话随机 <code>Proxy-Authorization</code> 令牌；HTTPS 走标准 <code>CONNECT</code> 隧道不做 TLS 解密；由代理侧一次性解析 DNS 并直连已校验 IP 防御 DNS 重绑定；强制 <code>blockPrivateIP</code> 拦截内网、回环与云元数据 SSRF；仅放行 <code>sandboxAllowedPorts</code>，默认 <code>[80, 443]</code>），全部放行与拦截记录写入安全审计日志。跨平台边界：macOS Seatbelt / Linux <code>bwrap</code> 仅放行本地代理连接；Windows AppContainer 下 <code>proxy-only</code> 依赖本地策略代理约束域名，若需严格零内网暴露请关闭此开关保持完全断网。</li>

@@ -9,6 +9,7 @@ import {
   type McpEventState
 } from '@renderer/core/engine/mcp-elicitation-state'
 import { Icon } from '@renderer/ui/icons'
+import { Select } from '@renderer/ui/Select'
 import './mcp-elicitation-card.css'
 
 export interface McpElicitationRespondOutcome {
@@ -251,21 +252,21 @@ function ElicitationFieldControl({
       {field.description ? <p className="mcp-elicit-field__desc">{field.description}</p> : null}
 
       {hasEnum && field.enumOptions ? (
-        <select
+        <Select
           id={id}
-          className="mcp-elicit-field__control"
-          value={textValue}
+          className={'mcp-elicit-field__select' + (!textValue ? ' is-placeholder' : '')}
+          ariaLabel={field.title}
+          ariaInvalid={Boolean(error)}
           disabled={disabled}
-          aria-invalid={Boolean(error)}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          <option value="">请选择…</option>
-          {field.enumOptions.map((opt) => (
-            <option key={String(opt.value)} value={String(opt.value)}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+          value={textValue}
+          triggerLabel={!textValue ? '请选择…' : undefined}
+          width={260}
+          options={[
+            { value: '', label: '请选择…' },
+            ...field.enumOptions.map((opt) => ({ value: String(opt.value), label: opt.label }))
+          ]}
+          onChange={onChange}
+        />
       ) : field.type === 'number' || field.type === 'integer' ? (
         <input
           id={id}

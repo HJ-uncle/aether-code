@@ -9,6 +9,7 @@ import { SettingsGroup, SettingsRow, Toggle } from '../settings/SettingsGroup'
 import { Select } from '@renderer/ui/Select'
 import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import {
   browserAction,
@@ -166,7 +167,7 @@ export function BrowserSettingsView(): JSX.Element {
         cdpUrl: cdpUrl.trim() || settings.cdpUrl
       })
       setLaunchInfo(info)
-      await navigator.clipboard.writeText(info.command)
+      await writeClipboardText(info.command)
       toast.success('已复制 Chrome 136+ 兼容启动命令')
     } catch (reason: unknown) {
       setSaveError(reason instanceof Error ? reason.message : String(reason))

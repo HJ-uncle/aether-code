@@ -1156,7 +1156,9 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
       const keyword = before.slice(at + 1)
       const namedAgent = /^(?:agent|智能体)[ \u00a0\u3000]/i.test(keyword) &&
         !/[\s@]/.test(keyword.replace(/[ \u00a0\u3000]/g, ''))
-      if (/[\s　@]/.test(keyword) && !namedAgent && !isToolkitNameQuery(keyword)) return null
+      const explicitToolkit = /^toolkit[ \u00a0\u3000]/i.test(keyword) &&
+        !/[\s@]/.test(keyword.replace(/[ \u00a0\u3000]/g, ''))
+      if (/[\s　@]/.test(keyword) && !namedAgent && !explicitToolkit && !isToolkitNameQuery(keyword)) return null
       return keyword
     }, [])
 
@@ -1172,11 +1174,11 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
       const prev = slash > 0 ? before[slash - 1] : ''
       if (prev && !/[\s　]/.test(prev)) return null
       const keyword = before.slice(slash + 1)
-      // The resource palette supports category + name searches; ordinary slash
-      // text still ends at whitespace so prose cannot trap the completion keys.
-      const namedResource = /^(?:skill|skills|技能|mcp|kb|knowledge|知识库)[ \u00a0\u3000]/i.test(keyword) &&
+      // The slash palette supports category + name searches and multi-word toolkit labels;
+      // ordinary slash text still ends at whitespace so prose cannot trap completion keys.
+      const namedResource = /^(?:skill|skills|技能|mcp|外部服务|toolkit|toolkits|工具包|plugin|plugins|插件|kb|knowledge|知识库)[ \u00a0\u3000]/i.test(keyword) &&
         !/[\s/@]/.test(keyword.replace(/[ \u00a0\u3000]/g, ''))
-      if (/[\s　/@]/.test(keyword) && !namedResource) return null
+      if (/[\s　/@]/.test(keyword) && !namedResource && !isToolkitNameQuery(keyword)) return null
       return keyword
     }, [])
 
@@ -1277,7 +1279,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     }, [insertMention, closeCompletion])
 
     const removeSlashResource = useCallback((mention: Mention): boolean => {
-      if (disabledRef.current || composingRef.current || !isResourceSource(mention.source)) return false
+      if (disabledRef.current || composingRef.current || (!isResourceSource(mention.source) && mention.source !== 'toolkit')) return false
       const box = boxRef.current, selection = window.getSelection(), query = detectSlashQuery()
       if (!box || !selection?.rangeCount || query === null) return false
       const range = selection.getRangeAt(0).cloneRange()

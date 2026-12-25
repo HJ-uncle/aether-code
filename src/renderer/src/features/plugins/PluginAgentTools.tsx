@@ -12,6 +12,12 @@ type Props = { disabled: boolean; onBusyChange?: (busy: boolean) => void } & (
   | { plugin: PluginRecord; development?: never; onUpdated: (plugin: PluginRecord) => void }
   | { development: PluginDevelopmentSession; plugin?: never; onUpdated: (session: PluginDevelopmentSession) => void }
 )
+function compactToolDescription(description: string): string {
+  const clean = description.replace(/\s+/g, ' ').trim()
+  const firstSentence = clean.split(/[。；.;!?]/)[0]?.trim() || clean
+  return firstSentence.length > 64 ? `${firstSentence.slice(0, 64)}…` : firstSentence
+}
+
 export function PluginAgentTools(props: Props): JSX.Element {
   const { disabled, onBusyChange } = props, target = props.development ?? props.plugin
   const targetId = props.development ? `${props.development.devSessionId}:${props.development.hash}` : props.plugin.id
@@ -57,7 +63,7 @@ export function PluginAgentTools(props: Props): JSX.Element {
       {error ? <InlineNotice className="plugin-permissions__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
       {notice ? <InlineNotice className="plugin-permissions__feedback" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
       {loading ? <p className="plugin-permissions__empty" role="status">正在读取工具…</p> : <ul className="plugin-permissions__list">
-        {filtered.map(tool => <li key={tool.name}><div className="plugin-permissions__copy"><strong>{tool.name}</strong><span>{tool.description}</span>{tool.reason ? <div><ErrorText message={tool.reason} fallback="此工具暂不可用。" /></div> : null}</div><Toggle label={`允许 Agent 工具 ${tool.name}`} checked={tool.enabled} disabled={disabled || busy || !tool.available && !tool.enabled} onChange={enabled => { void change(tool, enabled) }} /></li>)}
+        {filtered.map(tool => <li key={tool.name}><div className="plugin-permissions__copy"><strong>{tool.name}</strong><span title={tool.description}>{compactToolDescription(tool.description)}</span>{tool.reason ? <div><ErrorText message={tool.reason} fallback="此工具暂不可用。" /></div> : null}</div><Toggle label={`允许 Agent 工具 ${tool.name}`} checked={tool.enabled} disabled={disabled || busy || !tool.available && !tool.enabled} onChange={enabled => { void change(tool, enabled) }} /></li>)}
       </ul>}
       {!loading && !error && !filtered.length ? <p className="plugin-permissions__empty">{query ? '没有匹配的工具。' : '暂无可用工具。'}</p> : null}
     </div> : null}

@@ -44,7 +44,7 @@
 </tr>
 <tr>
 <td>通用调用</td>
-<td><a href="#call">call</a></td>
+<td><a href="#call">call</a>、<a href="#define-tools">defineTools（仅 Node 工具）</a></td>
 </tr>
 </tbody></table>
 <h2 id="common">通用约定</h2>
@@ -79,6 +79,13 @@
 <p><strong>参数：</strong>无。<strong>权限：</strong>不需要单独声明能力。</p>
 <p><strong>返回：</strong>插件标识和版本，以及宿主提供的会话、工作区和操作目标。全局入口的 <code>sessionId</code>、<code>workspacePath</code> 可以为 <code>null</code>；消息、文件、选区字段只在相应入口提供。上下文中的路径或标识本身不授予读写权限。</p>
 <pre><code class="language-js">const { sessionId, selectionText } = await $AE.context();
+</code></pre>
+<h2 id="define-tools"><code>$AE.defineTools(handlers)</code>（仅 Node 工具）</h2>
+<p>在单个 <code>.mjs</code> / <code>.ts</code> / <code>.mts</code> 文件中一次性注册多个本地工具处理函数，免去手写 <code>stdin</code> 读取与 <code>stdout</code> 包装。</p>
+<p>同一份代码自动兼容默认一次性进程（<code>ephemeral</code>）与热进程池（<code>persistent</code>），每次调用均按独立上下文隔离 <code>$AE.context()</code>。</p>
+<pre><code class="language-ts">$AE.defineTools({
+  add: ({ a, b }: { a: number; b: number }) =&gt; ({ sum: a + b }),
+})
 </code></pre>
 <a id="models"></a>
 <h2 id="models-list"><code>$AE.models.list()</code></h2>

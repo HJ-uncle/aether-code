@@ -958,12 +958,28 @@ export function applyNextTurnQueueMutation(
       const entry = next.entries.find(item => item.id === operation.id)
       if (!entry || (entry.phase !== 'dispatching' && entry.phase !== 'admission-unknown'))
         throw new NextTurnQueueError('CONFLICT', 'Only an unconfirmed admission can be accepted')
+      const { reason: previousReason, ...acceptedBase } = entry
       next.entries = next.entries.map(item => item.id === entry.id
-        ? { ...entry, phase: 'accepted', updatedAt: Math.max(entry.updatedAt, operation.at),
+        ? { ...acceptedBase, phase: 'accepted', updatedAt: Math.max(entry.updatedAt, operation.at),
             receipt: structuredClone(operation.receipt),
             ...(operation.submittedAt === undefined ? {} : { submittedAt: operation.submittedAt }),
             ...(operation.startedAt === undefined ? {} : { startedAt: operation.startedAt }) }
         : item)
+      // Once reconciliation confirms this entry was accepted, lift only the
+      // auto-pause that this unconfirmed admission itself triggered. Manual
+      // pauses, failed/interrupted pauses, and recovery barriers stay intact.
+      const autoPausedByEntry = entry.phase === 'admission-unknown' && !entry.envelope.recovery && next.paused && (
+        (previousReason !== undefined && next.pauseReason === previousReason) ||
+        next.pauseReason === 'Unconfirmed admission requires reconciliation'
+      )
+      if (
+        autoPausedByEntry &&
+        !next.recoveryBarrier &&
+        !next.entries.some(item => item.phase === 'dispatching' || item.phase === 'admission-unknown')
+      ) {
+        next.paused = false
+        delete next.pauseReason
+      }
       break
     }
     case 'confirmed-start': {
@@ -980,8 +996,9 @@ export function applyNextTurnQueueMutation(
       const entry = next.entries.find(item => item.id === operation.id)
       if (!entry || entry.phase !== 'accepted')
         throw new NextTurnQueueError('CONFLICT', 'Only an accepted entry can finish')
+      const { reason: previousReason, ...terminalBase } = entry as typeof entry & { reason?: string }
       next.entries = next.entries.map(item => item.id === entry.id
-        ? { ...entry, phase: 'terminal', outcome: operation.outcome, updatedAt: Math.max(item.updatedAt, operation.at) }
+        ? { ...terminalBase, phase: 'terminal', outcome: operation.outcome, updatedAt: Math.max(item.updatedAt, operation.at) }
         : item)
       if (operation.outcome !== 'succeeded' && !entry.envelope.recovery) {
         next.paused = true
@@ -989,6 +1006,19 @@ export function applyNextTurnQueueMutation(
           operation.outcome === 'cancelled' || operation.outcome === 'interrupted'
             ? '上一轮已中断，后续待发队列已自动暂停'
             : '上一轮执行失败，后续待发队列已自动暂停'
+      } else if (
+        operation.outcome === 'succeeded' &&
+        !entry.envelope.recovery &&
+        !next.recoveryBarrier &&
+        next.paused &&
+        ((previousReason !== undefined && next.pauseReason === previousReason) ||
+          next.pauseReason === 'Unconfirmed admission requires reconciliation') &&
+        !next.entries.some(item => item.phase === 'dispatching' || item.phase === 'admission-unknown')
+      ) {
+        // Self-heal queues stuck in paused state from older builds that confirmed
+        // acceptance without clearing the entry's admission-unknown pauseReason.
+        next.paused = false
+        delete next.pauseReason
       }
       break
     }

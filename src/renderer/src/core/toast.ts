@@ -25,6 +25,8 @@ export interface ToastItem {
   kind: ToastKind
   message: string
   action?: ToastAction
+  /** Incremented when an identical active toast refreshes instead of stacking. */
+  pulse?: number
 }
 
 interface ToastState {
@@ -60,10 +62,26 @@ export function useToasts(): ToastItem[] {
 const MAX_VISIBLE = 4
 
 function push(kind: ToastKind, message: string, durationMs: number, options?: ToastOptions): number {
+  const timeoutMs = options?.durationMs ?? durationMs
+  // Deduplicate identical action-less toasts so repeated clicks (e.g. copy)
+  // refresh the visible pill with a subtle pulse instead of jumping the stack.
+  if (!options?.action) {
+    const existing = state.items.find(item => item.kind === kind && item.message === message && !item.action)
+    if (existing) {
+      const oldTimer = timers.get(existing.id)
+      if (oldTimer) clearTimeout(oldTimer)
+      const nextPulse = (existing.pulse ?? 0) + 1
+      setState({
+        items: state.items.map(item => item.id === existing.id ? { ...item, pulse: nextPulse } : item)
+      })
+      timers.set(existing.id, setTimeout(() => dismissToast(existing.id), timeoutMs))
+      return existing.id
+    }
+  }
   const item: ToastItem = { id: nextId++, kind, message, ...(options?.action ? { action: options.action } : {}) }
   const items = [...state.items, item]
   setState({ items: items.length > MAX_VISIBLE ? items.slice(-MAX_VISIBLE) : items })
-  const timer = setTimeout(() => dismissToast(item.id), options?.durationMs ?? durationMs)
+  const timer = setTimeout(() => dismissToast(item.id), timeoutMs)
   timers.set(item.id, timer)
   return item.id
 }

@@ -27,6 +27,8 @@ export interface NodeCapabilityProfile {
   engineVersion: string
   publicKeyFingerprint: string
   capabilities: {
+    /** Only explicit support counts: older nodes may only echo the prompt. */
+    taskExecution?: boolean
     cpuCores: number
     freeMemoryMB: number
     totalMemoryMB: number
@@ -62,6 +64,7 @@ export interface PeerMeshStatus {
   trustedPeerCount: number
   discoveredPeerCount: number
   activeLeasesCount?: number
+  verifiedDispatch?: boolean
   activeDispatchCount?: number
   relayConnected?: boolean
   relayUrl?: string

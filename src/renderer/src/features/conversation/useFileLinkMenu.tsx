@@ -3,6 +3,7 @@ import { OPEN_WITH_APP_IDS, type OpenWithApp, type OpenWithAppId } from '@shared
 import { getEngineSource, getExpectedEngine, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { assertSessionFileTarget, readSessionFile, resolveExistingSessionFilePath, resolveSessionFilePath, saveSessionFile } from '@renderer/core/workspace/fs-client'
 import { copyFilePaths, revealFile } from '@renderer/core/editor/file-context-actions'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { toast } from '@renderer/core/toast'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
@@ -146,7 +147,7 @@ function FileLinkMenu({ request, context, assertCurrent, openFile, onClose }: {
       assertCurrent()
       if (file.isBinary) throw new Error('此文件不是文本，无法复制文件内容。')
       if (file.truncated || file.tooLarge) throw new Error('文件内容过长，请使用“另存为…”获取完整文件。')
-      await navigator.clipboard.writeText(file.content)
+      await writeClipboardText(file.content)
       toast.success('文件内容已复制')
     }) },
     { id: 'reveal-file', label: '在资源管理器中显示', icon: <Icon name="folder-outline" size={14} />, separatorBefore: true,

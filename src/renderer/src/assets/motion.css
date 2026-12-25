@@ -62,6 +62,48 @@
 }
 :root :is(.modal-overlay, .palette-overlay, .replace-preview-overlay)[data-motion-state='closing'] > :is(.modal, .palette, .replace-preview) { transition-duration: var(--motion-exit); }
 :root :is(.palette-overlay.is-leaving, .toast-host__item)[data-motion-state] { animation: none; }
+:root .toast-host__item[data-motion-state] {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  transition:
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root .toast-host__item[data-motion-state='entering'] {
+  opacity: 0;
+  translate: 20px 6px;
+  scale: 0.97;
+  will-change: opacity, translate, scale;
+}
+:root .toast-host__item[data-motion-state='closing'] {
+  opacity: 0;
+  translate: 16px 0;
+  scale: 0.97;
+  pointer-events: none;
+  will-change: opacity, translate, scale;
+  transition:
+    opacity 160ms cubic-bezier(0.4, 0, 1, 1),
+    translate 160ms cubic-bezier(0.4, 0, 1, 1),
+    scale 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+:root .toast-host__item[data-motion-state='open'][data-toast-pulse='a'] {
+  animation: toast-pulse-a 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root .toast-host__item[data-motion-state='open'][data-toast-pulse='b'] {
+  animation: toast-pulse-b 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes toast-pulse-a {
+  0% { scale: 1; }
+  40% { scale: 1.035; }
+  100% { scale: 1; }
+}
+@keyframes toast-pulse-b {
+  0% { scale: 1; }
+  40% { scale: 1.035; }
+  100% { scale: 1; }
+}
 
 /* Chromium's native details content supplies both directions without keeping
  * expensive receipts active or measuring their height on every frame. */

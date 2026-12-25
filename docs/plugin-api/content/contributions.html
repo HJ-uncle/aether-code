@@ -82,7 +82,7 @@
 </code></pre>
 <p>快捷键仅在应用窗口活动时生效；<code>Ctrl</code> 在 macOS 自动映射为 Command、其他平台为 Control（不要填写 <code>Mod</code>）。通过顶部菜单<strong>「查看 → 命令面板」</strong>或 <kbd>Ctrl+Shift+P</kbd> 打开命令面板，插件命令以「插件名: 标题」显示（空检索时按「最近使用 / 其他命令」分组）；建议保留菜单入口以避免冲突。</p>
 <h2 id="menus">menus</h2>
-<p>将命令放到指定操作区域。必要字段：<code>id, title, location, command</code>。</p>
+<p>将命令放到指定操作区域。必要字段：<code>id, title, location, command</code>；可选 <code>icon</code>（小写字母开头的图标名，在 <code>composer.toolbar</code> 与 <code>editor.toolbar</code> 工具栏按钮上显示，缺省为 <code>puzzle</code>）。执行中按钮会自动禁用防止重复触发，完成后给出状态反馈。</p>
 <pre><code class="language-json">{ &quot;menus&quot;: [{ &quot;id&quot;: &quot;review-message&quot;, &quot;title&quot;: &quot;检查这条消息&quot;, &quot;location&quot;: &quot;message.actions&quot;, &quot;command&quot;: &quot;review&quot;, &quot;scope&quot;: &quot;session&quot; }] }
 </code></pre>
 <table>
@@ -192,6 +192,28 @@
 <p>用事件触发工具。定义与示例见 <a href="events.html#hooks">事件 hooks</a>。</p>
 <h2 id="background">background</h2>
 <p>声明可恢复的周期任务。定义与示例见 <a href="events.html#background">后台任务</a>。</p>
+<h2 id="skills">skills</h2>
+<p>随插件打包只读领域技能 Markdown（必要字段：<code>id, title, description, entry</code>，<code>entry</code> 为包内 ≤ 128 KiB 的 <code>.md</code> 文件）。启用插件时自动以 <code>plugin:&lt;插件ID&gt;:&lt;技能ID&gt;</code> 挂载至只读层，停用或卸载自动摘除，不会覆盖用户同名技能。</p>
+<pre><code class="language-json">{ &quot;skills&quot;: [{ &quot;id&quot;: &quot;playbook&quot;, &quot;title&quot;: &quot;服务工作流指南&quot;, &quot;description&quot;: &quot;指导 Agent 规范调用连接器工具&quot;, &quot;entry&quot;: &quot;skills/playbook.md&quot; }] }
+</code></pre>
+<h2 id="connectors">connectors</h2>
+<p>声明宿主托管的远端 MCP 连接器（必要字段：<code>id, title, transportType, url</code>），随插件启用自动挂载、停用或卸载自动摘除：</p>
+<ul>
+  <li><strong>传输与网络安全</strong>：仅支持 <code>http</code>、<code>sse</code>、<code>streamableHttp</code>（禁止 <code>stdio</code>）；目标主机必须列在 <code>manifest.network.allowHosts</code> 中并强制 HTTPS 与 SSRF 校验。</li>
+  <li><strong>凭据托管边界</strong>：<code>headers</code> 使用 <code>${secret:key}</code> 占位符，由宿主独立加密托管并在出站请求时注入，对插件进程不可见。</li>
+</ul>
+<pre><code class="language-json">{
+  &quot;connectors&quot;: [{
+    &quot;id&quot;: &quot;remote-mcp&quot;,
+    &quot;title&quot;: &quot;远端 MCP 服务&quot;,
+    &quot;transportType&quot;: &quot;streamableHttp&quot;,
+    &quot;url&quot;: &quot;https://mcp.example.com/mcp&quot;,
+    &quot;headers&quot;: { &quot;Authorization&quot;: &quot;Bearer ${secret:api_token}&quot; },
+    &quot;toolLoading&quot;: &quot;on-demand&quot;,
+    &quot;auth&quot;: { &quot;kind&quot;: &quot;bearer&quot;, &quot;secretKey&quot;: &quot;api_token&quot; }
+  }]
+}
+</code></pre>
 <h2 id="icons">图标</h2>
 <p><code>navigation</code>、<code>workspaceTabs</code>、<code>statusBar</code> 支持 <code>puzzle</code>、<code>clock</code>、<code>clock-outline</code>、<code>activity</code>、<code>terminal</code>、<code>folder</code>、<code>file</code>、<code>bell</code>、<code>settings</code>、<code>globe</code>、<code>users</code>；未识别名称显示默认拼图图标。注意：<code>bell</code> 图标在以上三处图标挂载位置当前均映射渲染为 <code>info</code> 图标。</p>
 <h2 id="unsupported-regions">尚不能直接声明的区域</h2>

@@ -29,6 +29,8 @@ export interface PluginContributions {
   editorDecorations?: PluginEditorDecorationContribution[]
   hooks?: PluginHookContribution[]
   background?: PluginBackgroundContribution[]
+  skills?: PluginSkillContribution[]
+  connectors?: PluginConnectorContribution[]
 }
 
 export type PluginMenuLocation = 'message.actions' | 'session.context' | 'file.context' | 'editor.context' | 'editor.toolbar' | 'app.menu' | 'service.context' | 'composer.toolbar'
@@ -37,10 +39,25 @@ export type PluginHostEventName = 'app.started' | 'app.stopping' | 'session.open
 /** Agent lifecycle facts originate in the engine; hooks may subscribe without widening host publishers. */
 export type PluginEventName = PluginHostEventName | 'agent.started' | 'agent.completed' | 'agent.failed' | 'agent.cancelled'
 export type PluginCommandContribution = PluginContributionBase & ({ tool: string; page?: never } | { page: string; tool?: never }) & { args?: Record<string, unknown>; shortcut?: string }
-export interface PluginMenuContribution extends PluginContributionBase { location: PluginMenuLocation; command: string }
+export interface PluginMenuContribution extends PluginContributionBase { location: PluginMenuLocation; command: string; icon?: string }
 export interface PluginViewContribution extends PluginContributionBase { location: PluginViewLocation; page: string; height?: number }
 export interface PluginStatusBarContribution extends PluginContributionBase { command: string; icon?: string }
 export interface PluginSettingsContribution extends PluginContributionBase { page: string }
 export interface PluginEditorDecorationContribution extends PluginContributionBase { pattern?: string; text: string; tooltip?: string; severity?: 'info' | 'warning' | 'error' }
 export interface PluginHookContribution extends PluginContributionBase { event: PluginEventName; tool: string; args?: Record<string, unknown> }
 export interface PluginBackgroundContribution extends PluginContributionBase { tool: string; args?: Record<string, unknown>; intervalMs: number; runOnStartup?: boolean }
+export interface PluginSkillContribution extends PluginContributionBase { description: string; entry: string }
+export interface PluginConnectorAuth {
+  kind: 'none' | 'bearer' | 'apiKey' | 'oauth'
+  secretKey?: string
+  headerName?: string
+  authorizeUrl?: string
+}
+export interface PluginConnectorContribution extends PluginContributionBase {
+  description?: string
+  transportType: 'http' | 'sse' | 'streamableHttp'
+  url: string
+  headers?: Record<string, string>
+  toolLoading?: 'on-demand' | 'eager'
+  auth?: PluginConnectorAuth
+}

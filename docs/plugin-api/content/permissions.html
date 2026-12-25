@@ -1,5 +1,8 @@
 <p>在清单 <code>permissions.requested</code> 中声明所需权限，再由用户在界面中显式授权后才会生效：</p>
 <ul>
+  <li><strong>安装即用与升级增量审查</strong>：在<strong>「插件 → 导入插件」</strong>中预览本地目录、ZIP 或 GitHub 插件后，可直接按风险分组勾选权限并点击<strong>「安装并启用」</strong>（默认仅预选低风险只读与界面交互权限，写入与 AI/后台类权限默认不勾选）；也可选择仅保存草稿。对同源同 ID 插件再次导入会展示<strong>权限增量 Diff（保留 / 新增 / 移除）</strong>并支持原地升级；异源同 ID 替换须显式确认并重置历史授权。</li>
+  <li><strong>运行时按需授权（JIT Consent）</strong>：当已启用插件触发在清单中声明但尚未授予的权限时，宿主会在页面外弹出确认框，支持选择<strong>「仅本次会话允许」</strong>（仅存于引擎内存，切换/重启/停用后自动失效）或<strong>「永久允许」</strong>，并自动重试本次操作一次；未在清单声明的权限会直接以 <code>PLUGIN_CAPABILITY_UNDECLARED</code> 拒绝，绝不弹窗。</li>
+  <li><strong>AI 对话按需发现</strong>：在单插件「权限」面板或安装预览中可开启<strong>「允许 AI 按需自动调用」</strong>，让当前会话的 AI 通过 <code>load_tools("plugin:&lt;插件ID&gt;")</code> 按需加载该插件工具；旧版 <code>plugin-&lt;id&gt;--r&lt;rev&gt;</code> 会话绑定在新轮次中也会自动跟随最新已发布版本。</li>
   <li><strong>单插件授权</strong>：左侧主导航点<strong>「插件」</strong>→<strong>「编辑插件」</strong>→<strong>「权限」</strong>页签。存在未保存草稿时开关置灰，须先点「保存草稿」；可逐项切换或点击「全部开启」「全部关闭」「刷新权限目录」，存在旧修订授权时可点「撤销旧版本授权」。</li>
   <li><strong>批量授权</strong>：在插件列表工具栏点<strong>「权限管理」</strong>→ 勾选目标插件（或点「选择当前列表全部插件」）→ 批量切换权限开关 → 点<strong>「完成」</strong>。</li>
   <li><strong>开发模式授权</strong>：在<strong>「插件 → 开发模式 → 权限」</strong>页签逐项开关（无全部开启/关闭按钮；同一工程刷新时保留仍声明的已授权项）。</li>

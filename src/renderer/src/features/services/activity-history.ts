@@ -134,6 +134,14 @@ export function rememberNotificationHistory(item: ServiceItem, notification: Ser
     tone: notification.tone, updatedAt: notification.updatedAt, readAt: Date.now() })
 }
 
+export function clearNotificationHistory(): void {
+  const next = entries.filter(entry => entry.kind !== 'notification')
+  if (next.length === entries.length) return
+  entries = next
+  persist()
+  notify()
+}
+
 export function clearActivityHistory(): void {
   if (!entries.length) return
   entries = []

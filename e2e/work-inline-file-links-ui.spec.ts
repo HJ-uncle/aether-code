@@ -210,7 +210,7 @@ const server = createServer((request, response) => { void (async () => {
     response.end(envelope({ root: roots.get(id) ?? '/remote/inline-default', bindingEpoch: `binding-${id}`, entries: directoryEntries(id, relative) })); return
   }
   if (/\/(search|files)$/.test(path)) { scans.push(path); throw new Error('Inline reference lookup must not scan the workspace') }
-  if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities'].includes(path)) {
+  if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities', '/api/v1/codegraph/activate'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
   if (request.method !== 'GET' && path !== '/api/v1/workspace/bind') { mutations.push(`${request.method} ${path}`); throw new Error(`Preview must not mutate ${path}`) }
@@ -337,7 +337,7 @@ async function verifyLinkAppearance(): Promise<void> {
   await paragraphLink.locator('code').hover()
   await expect.poll(() => paragraphLink.evaluate(element => element.matches(':hover'))).toBe(true)
   await expect(paragraphLink).toHaveCSS('background-color', expected.hover)
-  await expect(paragraphLink).toHaveCSS('text-decoration-line', 'underline')
+  await expect(paragraphLink).toHaveCSS('text-decoration-line', 'none')
   await verifyLinkContrast(paragraphLink)
   await page.mouse.down()
   try {
@@ -350,7 +350,7 @@ async function verifyLinkAppearance(): Promise<void> {
   await expect(paragraphLink).toBeFocused()
   expect(await paragraphLink.evaluate(element => element.matches(':focus-visible'))).toBe(true)
   expect(await paragraphLink.evaluate(element => getComputedStyle(element).boxShadow)).not.toBe('none')
-  await expect(paragraphLink).toHaveCSS('text-decoration-line', 'underline')
+  await expect(paragraphLink).toHaveCSS('text-decoration-line', 'none')
   await verifyLinkContrast(paragraphLink)
   await paragraphLink.evaluate(element => (element as HTMLAnchorElement).blur())
   await expect(paragraphLink).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
@@ -373,14 +373,14 @@ async function verifyReferences(id: string): Promise<void> {
   await expect(explicit.locator('a')).toHaveAttribute('href', `/api/v1/workspace/file/download?sessionId=${id}&path=${encodeURIComponent(`${directories.get(id)}/${names[0]}`)}`)
   await expect(answer().locator('a a')).toHaveCount(0)
   for (const value of ['node --test', 'unknown.docx', 'report.docx', 'failed.docx']) {
-    const code = answer().locator('code').filter({ hasText: new RegExp(`^${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
-    await expect(code).toHaveCount(1)
-    expect(await code.evaluate(element => Boolean(element.closest('a'))), `${value} must remain code`).toBe(false)
+    const plainCodes = answer().locator('code').filter({ hasText: new RegExp(`^${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
+    const unlinked = await plainCodes.evaluateAll(elements => elements.filter(element => !element.closest('a')).length)
+    expect(unlinked, `${value} must remain unlinked code exactly once`).toBe(1)
   }
   const foreign = id === taskA ? 'only-in-b.txt' : `outputs/${names[0]}`
   await expect(answer().getByRole('link', { name: foreign, exact: true })).toHaveCount(0)
-  if (id === taskA) for (const path of ['draft/report.docx', `${roots.get(id)}/archive/report.docx`])
-    await expect(answer().getByRole('link', { name: path, exact: true })).toHaveCount(1)
+  if (id === taskA) for (const path of ['draft/report.docx', 'archive/report.docx'])
+    await expect(answer().locator(`a[data-work-file-path="${path}"]`)).toHaveCount(1)
 }
 async function openDocument(id: string, index: number, entry: 'link' | 'menu' = 'link'): Promise<void> {
   const relative = `${directories.get(id)}/${names[index]}`, asset = assets.get(assetKey(id, relative))!, before = contentReads.length
@@ -429,7 +429,10 @@ test.beforeAll(async () => {
   const tasks = [...titles].map(([id, title]) => ({ id, title, status: 'done', draft: '', createdAt: now, updatedAt: now,
     workspacePath: roots.get(id), modelId, attachments: [], sources: [] }))
   await page.evaluate(({ key, tasks, activeTaskId }) => {
-    localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId }))
+    const state = { tasks, activeTaskId }
+    // Seed both the synchronous startup read and the later storage hydration.
+    localStorage.setItem(key, JSON.stringify(state))
+    if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
     localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })), tasks, activeTaskId: taskA })
@@ -621,7 +624,7 @@ test('远程连接时顶部菜单只预览显式选中的本机文件，关标�
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await tab.press('Delete')
     await expect(tab).toHaveCount(0)
-    await expect(work().getByRole('tabpanel', { name: '首页', exact: true })).toBeVisible()
+    await expect(work().locator('.work-workspace')).toHaveCount(0)
     await expect(page.evaluate(token => window.aether.fs.readPickedFile(token), token)).rejects.toThrow('本机文件引用已失效')
     expect([contentReads.length, downloads.length, mutations.length]).toEqual(before)
   } finally {
@@ -732,6 +735,7 @@ test('登记超限时无需正文或预览即可保存原件，超大原件仍�
   const big = originals.getByRole('listitem').filter({ hasText: archiveOriginalPath })
   await expect(big).toContainText('超过 50 MiB，请在远端工作区取用')
   await expect(big.getByRole('button', { name: '另存原件…' })).toHaveCount(0)
+  await focusTestWindow()
   await big.getByRole('button', { name: '复制路径' }).click()
   await expect.poll(() => app!.evaluate(({ clipboard }) => clipboard.readText())).toBe(`${roots.get(deliveryTask)}/${archiveOriginalPath}`)
   expect(downloads).toHaveLength(beforeDownloads)

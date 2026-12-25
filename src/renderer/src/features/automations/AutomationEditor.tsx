@@ -66,7 +66,11 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
     }).catch(cause => { if (alive && source === getEngineSource()) { setBindingError(cause instanceof Error ? cause.message : '无法确认聊天绑定'); setBindingLoading(false) } })
     return () => { alive = false }
   }, [draft.target, draft.sessionId])
-  const update = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft[K]): void => setDraft(previous => ({ ...previous, [key]: value }))
+  const migrating = savedJob?.configuration?.toolProfile === 'code'
+  const update = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft[K]): void => setDraft(previous => ({
+    ...previous, [key]: value,
+    ...(['agentId', 'target', 'sessionId', 'sourceSessionId'].includes(key) ? { confirmToolMigration: false } : {})
+  }))
   const errors = useMemo(() => draftErrors(draft, capabilities), [draft, capabilities])
   const scheduleKey = JSON.stringify({ repeat: draft.repeat, everyMinutes: draft.everyMinutes, anchorAt: draft.anchorAt, localTime: draft.localTime, daysOfWeek: draft.daysOfWeek, timeZone: draft.timeZone, expression: draft.expression })
   useEffect(() => {
@@ -88,7 +92,7 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
   }, [scheduleKey, capabilities])
   const save = async (): Promise<void> => {
     setAttempted(true)
-    if (savePending.current || Object.keys(errors).length) return
+    if (savePending.current || changingEnabled || Object.keys(errors).length || (migrating && !draft.confirmToolMigration)) return
     if (draft.target === 'session' && (bindingLoading || bindingError)) { setError(bindingError || '请等待聊天绑定确认后保存。'); return }
     savePending.current = true; setSaving(true); setError('')
     const source = getEngineSource()
@@ -100,7 +104,7 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
     finally { savePending.current = false; if (owned.current && source === getEngineSource()) setSaving(false) }
   }
   const toggleEnabled = async (): Promise<void> => {
-    if (!savedJob || changingEnabled || saving) return
+    if (!savedJob || changingEnabled || saving || (migrating && !savedJob.enabled)) return
     const source = getEngineSource()
     setChangingEnabled(true); setError('')
     try {
@@ -130,7 +134,6 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
   ]
   const hasAdvancedConfig =
     draft.repeat === 'legacy' ||
-    draft.toolProfile !== 'general' ||
     draft.thinking !== 'auto' ||
     draft.timeoutPreset !== 'unlimited' ||
     draft.notificationPolicy !== 'all_runs' ||
@@ -139,9 +142,9 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
   const advancedHasError = attempted && Boolean(errors.thinking || errors.timeout || (draft.repeat === 'legacy' && errors.schedule))
   const disabled = saving || changingEnabled
   return <Dialog open={show} title={savedJob ? '编辑自动化' : '新建自动化'} width={760} className="automation-editor" closeDisabled={saving} onClose={() => { if (!saving) onClose() }} footer={<>
-    <div className="automation-editor__footer-status">{savedJob ? <button className="btn btn--sm" type="button" disabled={disabled || (!savedJob.enabled && capabilities?.executionSupported === false)} onClick={() => void toggleEnabled()}>{changingEnabled ? <Spinner size={13} /> : <Icon name={savedJob.enabled ? 'stop' : 'play'} size={13} />}{savedJob.enabled ? '暂停未来触发' : '恢复计划'}</button> : <label className="automation-toggle"><input type="checkbox" checked={draft.enabled} disabled={disabled || capabilities?.executionSupported === false} onChange={event => update('enabled', event.target.checked)} />保存后启用</label>}</div>
+    <div className="automation-editor__footer-status">{savedJob ? <button className="btn btn--sm" type="button" disabled={disabled || (!savedJob.enabled && (migrating || capabilities?.executionSupported === false))} onClick={() => void toggleEnabled()}>{changingEnabled ? <Spinner size={13} /> : <Icon name={savedJob.enabled ? 'stop' : 'play'} size={13} />}{savedJob.enabled ? '暂停未来触发' : '恢复计划'}</button> : <label className="automation-toggle"><input type="checkbox" checked={draft.enabled} disabled={disabled || capabilities?.executionSupported === false} onChange={event => update('enabled', event.target.checked)} />保存后启用</label>}</div>
     <button className="btn" type="button" disabled={saving} onClick={onClose}>取消</button>
-    {tab === 'settings' ? <button className="btn btn--primary" type="button" disabled={disabled || Boolean(errors.timeout)} onClick={() => formRef.current?.requestSubmit()}>{saving ? <Spinner size={14} /> : <Icon name="check" size={14} />}{saving ? '正在保存…' : '保存自动化'}</button> : <button className="btn btn--primary" type="button" onClick={onClose}>完成</button>}
+    {tab === 'settings' ? <button className="btn btn--primary" type="button" disabled={disabled || Boolean(errors.timeout) || (migrating && !draft.confirmToolMigration)} onClick={() => formRef.current?.requestSubmit()}>{saving ? <Spinner size={14} /> : <Icon name="check" size={14} />}{saving ? '正在保存…' : '保存自动化'}</button> : <button className="btn btn--primary" type="button" onClick={onClose}>完成</button>}
   </>}>
     {savedJob && capabilities?.runHistory ? <div className="automation-editor__tabs" role="tablist" aria-label="自动化详情"><button type="button" role="tab" aria-selected={tab === 'settings'} disabled={saving} onClick={() => setTab('settings')}>设置</button><button type="button" role="tab" aria-selected={tab === 'runs'} disabled={saving} onClick={() => setTab('runs')}>运行记录</button></div> : null}
     {error ? <p className="automation-error" role="alert"><ErrorText message={error} /></p> : null}
@@ -173,11 +176,15 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
         {draft.target === 'session' ? <><div className="automation-field"><span>目标会话</span><Select panelClassName="automation-select-panel" ariaLabel="自动化目标会话" value={draft.sessionId} disabled={disabled} triggerLabel={!draft.sessionId ? '选择已有会话' : undefined} options={knownSessions.map(session => ({ value: session.id, label: session.title, description: session.workspacePath || '独立任务' }))} onChange={value => update('sessionId', value)} /></div><p className={bindingError ? 'automation-field-error' : 'automation-note'}>{bindingLoading ? '正在确认会话的 Agent 绑定…' : bindingError || `Agent：${binding?.agent?.name || selectedAgent?.name || binding?.agentId || '引擎默认'}。沿用会话当前绑定，不在自动化中切换。`}</p></> : draft.target === 'workspace' ? <><div className="automation-field"><span>沿用目录的会话</span><Select panelClassName="automation-select-panel" ariaLabel="自动化沿用目录的会话" value={draft.sourceSessionId} disabled={disabled} triggerLabel={!draft.sourceSessionId ? '选择已绑定项目的会话' : undefined} options={workspaceSessions.map(session => ({ value: session.id, label: session.title, description: session.workspacePath || '保存时验证服务端绑定' }))} onChange={value => update('sourceSessionId', value)} /></div><p className="automation-note">每次创建新项目会话，沿用该会话已授权的工作目录。该会话改选项目后，后续运行随之同步；来源失效时会报告失败。</p></> : <p className="automation-note">每次创建独立会话，无需先打开项目。新会话使用引擎默认安全范围。</p>}
         {draft.target !== 'session' ? <div className="automation-field"><span>Agent</span><Select panelClassName="automation-select-panel" ariaLabel="自动化使用的 Agent" value={draft.agentId} disabled={disabled} options={[{ value: '', label: '引擎默认 Agent' }, ...(draft.agentId && !agents.some(agent => agent.id === draft.agentId) ? [{ value: draft.agentId, label: draft.agentId, description: '当前配置，未在列表中找到' }] : []), ...agents.map(agent => ({ value: agent.id, label: agent.name, description: agent.model || '跟随引擎模型' }))]} onChange={value => update('agentId', value)} /><button className="automation-link" type="button" onClick={() => setConfirmManage(true)}>管理 Agent 配置</button>{confirmManage ? <p className="automation-note">打开管理会放弃当前未保存的草稿。<button type="button" className="btn btn--sm" onClick={onManageAgent}>放弃草稿并打开</button><button type="button" className="btn btn--sm" onClick={() => setConfirmManage(false)}>继续编辑</button></p> : null}{agentError ? <p className="automation-field-error"><ErrorText message={agentError} /></p> : null}</div> : null}
         <p className="automation-note">模型：{selectedAgent?.model ? `${selectedAgent.model} · Agent 配置` : '运行时由引擎解析'}。实际使用的模型在运行记录中显示。</p>
+        {migrating ? <div className="automation-preview">
+          <p className="automation-note" role="status">旧版代码工具范围已停用。{draft.target === 'session' ? '已有会话沿用绑定的 Agent。' : '开发任务可在上方选择 Aether Code。'}可用工具可能增加，请确认后保存，再单独恢复计划。</p>
+          <label className="automation-toggle"><input type="checkbox" checked={draft.confirmToolMigration} disabled={disabled} onChange={event => update('confirmToolMigration', event.target.checked)} />确认使用当前 Agent 的工具范围，保存后保持暂停</label>
+        </div> : null}
         {attempted && errors.target ? <p className="automation-field-error">{errors.target}</p> : null}
       </section>
       <SettingsDisclosure
         title="高级执行选项"
-        description="可用工具范围、思考档位覆盖、最长运行时间与自定义 Cron"
+        description="通知、思考档位、最长运行时间与自定义 Cron"
         badge={hasAdvancedConfig ? '已自定义' : undefined}
         defaultOpen={initialAdvancedOpen || advancedHasError}
         className="automation-advanced"
@@ -189,7 +196,6 @@ export function AutomationEditor({ job, capabilities, sessions, currentSessionId
           {!['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'on'].includes(draft.thinking) ? <label className="automation-field"><span id={`${id}-thinking-label`}>自定义思考档位</span><input className="ui-input" value={draft.thinking} disabled={disabled} placeholder="例如 max、turbo" aria-labelledby={`${id}-thinking-label`} aria-describedby={errors.thinking ? `${id}-thinking-error` : undefined} aria-invalid={Boolean(errors.thinking)} onChange={event => update('thinking', event.target.value)} />{errors.thinking ? <small id={`${id}-thinking-error`} className="automation-field-error">{errors.thinking}</small> : null}</label> : null}
           {draft.timeoutPreset === 'custom' ? <label className="automation-field"><span id={`${id}-timeout-label`}>自定义时长（秒）</span><input className="ui-input" type="number" min={0} step={1} value={draft.customTimeout} disabled={disabled} aria-labelledby={`${id}-timeout-label`} aria-describedby={errors.timeout ? `${id}-timeout-error` : undefined} aria-invalid={Boolean(errors.timeout)} onChange={event => setDraft(previous => ({ ...previous, customTimeout: event.target.value, timeoutChanged: true }))} />{errors.timeout ? <small id={`${id}-timeout-error`} className="automation-field-error">{errors.timeout}</small> : null}</label> : null}
           <p className="automation-note">0 或“不限”表示没有单次时限。修改从下一次运行生效；暂停计划不会停止当前运行。</p>
-          {capabilities ? <div className="automation-field"><span>可用工具范围</span><Select panelClassName="automation-select-panel" ariaLabel="自动化工具配置" value={draft.toolProfile} disabled={disabled} options={[{ value: 'general', label: '全部常用工具' }, { value: 'code', label: '仅代码开发工具' }]} onChange={value => update('toolProfile', value as AutomationDraft['toolProfile'])} /></div> : null}
           {supportsLegacyCron && capabilities ? (
             <div className="automation-field">
               <label className="automation-toggle">

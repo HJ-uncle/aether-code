@@ -37,14 +37,20 @@ export function observeIndex(source: number, path: string | null | undefined, se
   const expectedEngine = getExpectedEngine()
   let attempts = 0
   function schedule(): void {
-    const timer = setTimeout(async () => {
-      if (source !== getEngineSource()) { jobs.delete(key); return }
-      const result = await request<{ indexing: boolean }>({ method: 'GET', path: '/codegraph/status',
-        expectedEngine, query: { path: path || undefined, sessionId: entry.sessionId } }).catch(() => null)
-      if (jobs.get(key)?.timer !== timer) return
-      jobs.delete(key)
-      if (result?.ok && !result.data?.indexing) done()
-      else if (++attempts < 60 && (result?.ok || attempts < 3)) schedule()
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          if (source !== getEngineSource()) { jobs.delete(key); return }
+          const result = await request<{ indexing: boolean }>({ method: 'GET', path: '/codegraph/status',
+            expectedEngine, query: { path: path || undefined, sessionId: entry.sessionId } }).catch(() => null)
+          if (jobs.get(key)?.timer !== timer) return
+          jobs.delete(key)
+          if (result?.ok && !result.data?.indexing) done()
+          else if (++attempts < 60 && (result?.ok || attempts < 3)) schedule()
+        } catch (err) {
+          console.warn('[codegraph] Status polling failed:', err)
+        }
+      })()
     }, 5000)
     entry.timer = timer
     jobs.set(key, entry)

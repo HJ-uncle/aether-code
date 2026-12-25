@@ -679,11 +679,18 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     if (response.ok && contentType.includes('application/json')) {
       const payload = await response.json().catch(() => null) as { ok?: boolean; data?: unknown; message?: string; error?: { message?: string } } | null
       if (requestKey && payload?.ok && payload.data && typeof payload.data === 'object') {
-        if (this.lastSubmitReceipt.size >= 16) {
-          const oldest = this.lastSubmitReceipt.keys().next().value
-          if (oldest !== undefined) this.lastSubmitReceipt.delete(oldest)
+        const inlineData = payload.data as Record<string, unknown>
+        // Current engine JSON admission responses omit `projection` for normal user
+        // admissions. Only cache inline receipts that carry the required shape;
+        // otherwise receipt() queries the authoritative receipt endpoint cleanly.
+        const cacheable = Boolean(body.continuation) || (inlineData.projection !== null && typeof inlineData.projection === 'object')
+        if (cacheable) {
+          if (this.lastSubmitReceipt.size >= 16) {
+            const oldest = this.lastSubmitReceipt.keys().next().value
+            if (oldest !== undefined) this.lastSubmitReceipt.delete(oldest)
+          }
+          this.lastSubmitReceipt.set(requestKey, payload.data)
         }
-        this.lastSubmitReceipt.set(requestKey, payload.data)
       } else {
         const msg = payload?.message ?? payload?.error?.message
         fail(typeof msg === 'string' && msg.trim()
@@ -720,7 +727,18 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     if (direct !== undefined) {
       this.lastSubmitReceipt.delete(entry.frozen.requestKey)
       this.lastSubmitDiag.delete(entry.frozen.requestKey)
-      return (continuation ? parseExactContinuation : parseExactAdmission)(direct, scope, entry.frozen)
+      try {
+        return (continuation ? parseExactContinuation : parseExactAdmission)(direct, scope, entry.frozen)
+      } catch (error) {
+        // An incomplete or incompatible inline POST response must not falsely pause
+        // an already-accepted run; always verify via the authoritative receipt route.
+        console.warn('[next-turn-gateway] inline submit receipt rejected, falling back to authoritative receipt', {
+          taskId: scope.taskId,
+          continuation,
+          requestKey: entry.frozen.requestKey,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
     }
     const { facts } = await this.scoped(scope)
     const parsed = (continuation ? parseExactContinuation : parseExactAdmission)(await this.request(facts, 'POST', continuation ? '/chat/continuation/receipt' : '/chat/admission/receipt', { sessionId: scope.taskId, namespace: scope.namespace,

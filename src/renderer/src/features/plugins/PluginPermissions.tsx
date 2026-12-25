@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { canSetAllPluginPermissions, grantedPluginPermissions, hasPreviousPluginPermissions, listPluginCapabilities, requestedPluginPermissions, revokePluginPermissions, setAllPluginPermissions, setPluginPermission, type PluginCapability, type PluginPermissionRecord } from '@renderer/core/engine/plugin-permissions'
-import type { PluginRecord } from '@renderer/core/engine/plugins'
-import { Icon } from '@renderer/ui/icons'
+import { setPluginAllowAiAutoInvoke, type PluginRecord } from '@renderer/core/engine/plugins'
+import { toast } from '@renderer/core/toast'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Toggle } from '../settings/SettingsGroup'
 import { PluginAgentTools } from './PluginAgentTools'
@@ -18,7 +18,7 @@ export function PluginPermissions({ plugins, disabled = false, onUpdated, onBusy
   const [capabilities, setCapabilities] = useState<PluginCapability[]>([])
   const [loading, setLoading] = useState(true), [loaded, setLoaded] = useState(false), [busy, setBusy] = useState(false)
   const [agentToolsBusy, setAgentToolsBusy] = useState(false)
-  const [error, setError] = useState(''), [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
   const current = useCallback(() => mounted.current && source === getEngineSource(), [source])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const load = useCallback(async (): Promise<void> => {
@@ -33,11 +33,12 @@ export function PluginPermissions({ plugins, disabled = false, onUpdated, onBusy
   const previous = plugins.filter(hasPreviousPluginPermissions)
   const enableTargets = plugins.filter(plugin => canSetAllPluginPermissions(plugin, true, capabilities))
   const disableTargets = plugins.filter(plugin => canSetAllPluginPermissions(plugin, false, capabilities))
+  const hasAgentCapability = requested.has('agents.run')
   const unavailable = loading || busy || agentToolsBusy || !loaded || disabled
-  const update = (targets: PluginRecord[], action: (plugin: PluginRecord) => Promise<PluginRecord>, message: string): void => {
+  const update = (targets: PluginRecord[], action: (plugin: PluginRecord) => Promise<PluginRecord>, message?: string): void => {
     if (running.current || unavailable || !current()) return
     if (!targets.length) return
-    running.current = true; setBusy(true); onBusyChange?.(true); setError(''); setNotice('')
+    running.current = true; setBusy(true); setError('')
     void (async () => {
       const failures: string[] = []; let completed = 0
       for (const plugin of targets) {
@@ -51,32 +52,59 @@ export function PluginPermissions({ plugins, disabled = false, onUpdated, onBusy
         } catch (cause) { failures.push(`${plugin.name}：${cause instanceof Error ? cause.message : String(cause)}`) }
       }
       if (current()) {
-        if (completed) setNotice(`${completed === 1 && plugins.length === 1 ? '' : `${completed} 个插件` }${message}`)
+        if (completed && message) toast.success(`${completed === 1 && plugins.length === 1 ? '' : `${completed} 个插件`}${message}`)
         if (failures.length) setError(failures.join('\n'))
       }
-    })().finally(() => { running.current = false; if (current()) { setBusy(false); onBusyChange?.(false) } })
+    })().finally(() => { running.current = false; if (current()) setBusy(false) })
+  }
+  const toggleAutoInvoke = (plugin: PluginRecord, enabled: boolean): void => {
+    if (running.current || unavailable || !current()) return
+    running.current = true
+    setError('')
+    // Optimistically reflect switch change with zero layout shift or full-page busy flash.
+    onUpdated({ ...plugin, allowAiAutoInvoke: enabled })
+    void setPluginAllowAiAutoInvoke(plugin.id, enabled)
+      .then(updated => { if (source === getEngineSource()) onUpdated(updated) })
+      .catch(cause => {
+        if (source === getEngineSource()) onUpdated(plugin)
+        if (current()) setError(cause instanceof Error ? cause.message : String(cause))
+      })
+      .finally(() => { running.current = false })
   }
   const change = (capability: Pick<PluginCapability, 'id' | 'title'>, enabled: boolean): void => update(
     plugins.filter(plugin => requestedPluginPermissions(plugin).includes(capability.id) && grantedPluginPermissions(plugin).includes(capability.id) !== enabled),
-    plugin => setPluginPermission(plugin, capability.id, enabled), `已${enabled ? '允许' : '关闭'}「${capability.title}」。`)
+    plugin => setPluginPermission(plugin, capability.id, enabled))
   return <section className="plugin-permissions" aria-label={plugins.length > 1 ? '批量插件权限' : '插件权限'} aria-busy={loading || busy}>
-    <header className="plugin-permissions__heading"><div><h2>{plugins.length > 1 ? '所选插件的权限' : '平台权限'}</h2><p>仅调整插件已声明的权限。修改立即保存。</p></div><div className="plugin-permissions__toolbar" role="group" aria-label="权限操作"><button type="button" className="btn btn--ghost" aria-label="开启全部权限" disabled={unavailable || !enableTargets.length} onClick={() => update(enableTargets, plugin => setAllPluginPermissions(plugin, true, capabilities), '已开启全部可用的已声明权限。')}>全部开启</button><button type="button" className="btn btn--ghost" aria-label="关闭全部权限" disabled={unavailable || !disableTargets.length} onClick={() => update(disableTargets, plugin => setAllPluginPermissions(plugin, false, capabilities), '已关闭全部权限并撤销旧版授权。')}>全部关闭</button><button type="button" className="btn btn--icon btn--ghost" aria-label="刷新权限目录" title="刷新权限目录" disabled={loading || busy || disabled} onClick={() => { void load() }}><Icon name="refresh" size={16} /></button></div></header>
     {error ? <InlineNotice className="plugin-permissions__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
-    {notice ? <InlineNotice className="plugin-permissions__feedback" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
-    {plugins.length === 1 ? <p className="plugin-permissions__version">管理草稿 r{plugins[0].revision}{plugins[0].publishedRevision ? ` · 已发布 r${plugins[0].publishedRevision}${plugins[0].enabled ? ' · 已启用' : ' · 已停用'}` : ' · 尚未发布'}</p> : null}
-    {previous.length ? <div className="plugin-permissions__previous"><p>{plugins.length === 1 ? `现有授权属于 r${(previous[0] as PluginPermissionRecord).permissionRevision}。为当前草稿授权将替换旧版授权。` : `${previous.length} 个插件保留旧版授权。为草稿授权将替换对应的旧版授权。`}</p><button type="button" className="btn btn--ghost" disabled={unavailable} onClick={() => update(previous, revokePluginPermissions, '已撤销旧版本授权。')}>撤销旧版本授权</button></div> : null}
-    {loading ? <p className="plugin-permissions__empty" role="status">正在读取权限…</p> : !loaded ? null : !plugins.length ? <p className="plugin-permissions__empty">选择插件后可批量调整权限。</p> : !requested.size ? <p className="plugin-permissions__empty">{plugins.length > 1 ? '所选插件均未申请平台权限。' : '此插件未申请平台权限。'}</p> : <ul className="plugin-permissions__list">
-      {rows.map(capability => {
-        const eligible = plugins.filter(plugin => requestedPluginPermissions(plugin).includes(capability.id))
-        const granted = eligible.filter(plugin => grantedPluginPermissions(plugin).includes(capability.id)).length
-        const unsupported = capability.available === false
-        return <li key={capability.id}><div className="plugin-permissions__copy"><strong>{capability.title}</strong><span>{capability.description}</span>{plugins.length > 1 ? <small>{granted}/{eligible.length} 个已申请此权限的插件已开启</small> : null}{unsupported ? <small>当前引擎尚未开放此接口。</small> : null}</div><Toggle label={`${plugins.length > 1 ? '批量' : ''}允许${capability.title}`} checked={unsupported ? granted > 0 : granted === eligible.length && eligible.length > 0} disabled={unavailable || unsupported && !granted} onChange={enabled => change(capability, unsupported ? false : enabled)} /></li>
-      })}
-      {[...requested].filter(id => !capabilities.some(item => item.id === id)).map(id => {
-        const granted = plugins.some(plugin => grantedPluginPermissions(plugin).includes(id))
-        return <li key={id}><div className="plugin-permissions__copy"><strong>{id}</strong><span>当前引擎不支持此权限。</span></div><Toggle label={`${plugins.length > 1 ? '批量' : ''}允许${id}`} checked={granted} disabled={unavailable || !granted} onChange={() => change({ id, title: id }, false)} /></li>
-      })}
-    </ul>}
-    {plugins.length === 1 ? <PluginAgentTools key={plugins[0].id} plugin={plugins[0]} disabled={loading || busy || !loaded || disabled} onUpdated={onUpdated} onBusyChange={value => { setAgentToolsBusy(value); onBusyChange?.(value) }} /> : null}
+    {plugins.length === 1 ? <div className="plugin-permissions__auto-invoke">
+      <div className="plugin-permissions__copy">
+        <strong>允许 AI 在对话中自动调用</strong>
+        <span>开启后，对话时 AI 会在需要时自动发现并调用此插件，无需每次手动 @。</span>
+      </div>
+      <Toggle label={`允许 AI 自动调用 ${plugins[0].name}`} checked={Boolean(plugins[0].allowAiAutoInvoke)} disabled={loading || !loaded || disabled} onChange={enabled => toggleAutoInvoke(plugins[0], enabled)} />
+    </div> : null}
+    {previous.length ? <div className="plugin-permissions__previous"><p>{plugins.length === 1 ? `现有授权属于旧版本 r${(previous[0] as PluginPermissionRecord).permissionRevision}。` : `${previous.length} 个插件保留旧版授权。`}</p><button type="button" className="btn btn--ghost" disabled={unavailable} onClick={() => update(previous, revokePluginPermissions, '已撤销旧版本授权。')}>撤销旧版授权</button></div> : null}
+    {requested.size > 0 ? <>
+      <header className="plugin-permissions__heading">
+        <div><h2>{plugins.length > 1 ? '所选插件的权限' : '扩展权限'}</h2><p>仅展示此插件申请的平台能力，修改立即生效。</p></div>
+        <div className="plugin-permissions__toolbar" role="group" aria-label="权限操作">
+          <button type="button" className="btn btn--ghost" aria-label="开启全部权限" disabled={unavailable || !enableTargets.length} onClick={() => update(enableTargets, plugin => setAllPluginPermissions(plugin, true, capabilities), '已开启全部已声明权限。')}>全部开启</button>
+          <button type="button" className="btn btn--ghost" aria-label="关闭全部权限" disabled={unavailable || !disableTargets.length} onClick={() => update(disableTargets, plugin => setAllPluginPermissions(plugin, false, capabilities), '已关闭全部权限。')}>全部关闭</button>
+        </div>
+      </header>
+      {loading ? <p className="plugin-permissions__empty" role="status">正在读取权限…</p> : !loaded ? null : <ul className="plugin-permissions__list">
+        {rows.map(capability => {
+          const eligible = plugins.filter(plugin => requestedPluginPermissions(plugin).includes(capability.id))
+          const granted = eligible.filter(plugin => grantedPluginPermissions(plugin).includes(capability.id)).length
+          const unsupported = capability.available === false
+          return <li key={capability.id}><div className="plugin-permissions__copy"><strong>{capability.title}</strong><span>{capability.description}</span>{plugins.length > 1 ? <small>{granted}/{eligible.length} 个插件已开启</small> : null}{unsupported ? <small>当前引擎尚未开放此接口。</small> : null}</div><Toggle label={`${plugins.length > 1 ? '批量' : ''}允许${capability.title}`} checked={unsupported ? granted > 0 : granted === eligible.length && eligible.length > 0} disabled={unavailable || unsupported && !granted} onChange={enabled => change(capability, unsupported ? false : enabled)} /></li>
+        })}
+        {[...requested].filter(id => !capabilities.some(item => item.id === id)).map(id => {
+          const granted = plugins.some(plugin => grantedPluginPermissions(plugin).includes(id))
+          return <li key={id}><div className="plugin-permissions__copy"><strong>{id}</strong><span>当前引擎不支持此权限。</span></div><Toggle label={`${plugins.length > 1 ? '批量' : ''}允许${id}`} checked={granted} disabled={unavailable || !granted} onChange={() => change({ id, title: id }, false)} /></li>
+        })}
+      </ul>}
+    </> : !loading && loaded && plugins.length === 1 ? <p className="plugin-permissions__empty">此插件无需额外系统权限，开箱即用。</p> : null}
+    {plugins.length === 1 && hasAgentCapability ? <PluginAgentTools key={plugins[0].id} plugin={plugins[0]} disabled={loading || busy || !loaded || disabled} onUpdated={onUpdated} onBusyChange={value => { setAgentToolsBusy(value); onBusyChange?.(value) }} /> : null}
   </section>
 }

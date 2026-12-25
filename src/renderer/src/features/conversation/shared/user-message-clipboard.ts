@@ -1,4 +1,5 @@
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { pastedTextLabel } from '@shared/pasted-text-label'
 import { formatMaterialBindingsForDisplay } from '@shared/project-material-contract'
 import { getEngineSource } from '@renderer/core/engine/source'
@@ -207,7 +208,7 @@ export async function copyUserMessage(
   options: UserMessageCopyOptions = {}
 ): Promise<string> {
   const payload = await buildUserMessageClipboardPayload(content, options)
-  await navigator.clipboard.writeText(payload.plainText)
+  await writeClipboardText(payload.plainText)
   if (payload.snapshot) saveAttachmentClipboard(payload.snapshot)
   else clearAttachmentClipboard()
   return payload.plainText

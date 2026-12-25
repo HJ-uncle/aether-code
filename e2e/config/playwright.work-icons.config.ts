@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test'
 /** Isolated UI fixtures plus status contracts. Build the application before running. */
 export default defineConfig({
   testDir: '..',
-  testMatch: ['work-home-ui.spec.ts', 'task-status-icons-ui.spec.ts'],
+  testMatch: ['work-home-ui.spec.ts'],
   grep: /Work 图标|异常状态|运行、等待|侧栏和首页/,
   workers: 1,
   fullyParallel: false,

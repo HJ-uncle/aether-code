@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
-import { createPortal } from 'react-dom'
 import type { GitOutputEntry } from '@shared/git-types'
+import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
+import { writeClipboardText } from '@renderer/core/clipboard'
+import { toast } from '@renderer/core/toast'
 import { clearRendererGitOutput, listRendererGitOutput } from '@renderer/core/git/git-output-store'
 import './git-output-dialog.css'
 
@@ -45,14 +47,7 @@ export function GitOutputDialog({
   useEffect(() => {
     if (!open) return
     void load()
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, load, onClose])
-
-  if (!open) return null
+  }, [open, load])
 
   const handleClear = async (): Promise<void> => {
     clearRendererGitOutput(cwd || undefined)
@@ -69,32 +64,24 @@ export function GitOutputDialog({
       )
       .join('\n\n')
     try {
-      await navigator.clipboard.writeText(text)
+      await writeClipboardText(text)
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
-      /* ignore clipboard failures */
+      toast.error('复制失败，请重试')
     }
   }
 
-  return createPortal(
-    <div
-      className="git-output-dialog__backdrop"
-      onPointerDown={(e) => e.stopPropagation()}
-      onMouseDown={(e) => {
-        e.stopPropagation()
-        if (e.target === e.currentTarget) onClose()
-      }}
-      onClick={(e) => e.stopPropagation()}
-      role="dialog"
-      aria-label="Git 命令日志"
+  return (
+    <Dialog
+      open={open}
+      title="Git 命令日志"
+      hideHeader
+      width="min(760px, 92vw)"
+      className="git-output-dialog-modal"
+      onClose={onClose}
     >
-      <div
-        className="git-output-dialog"
-        onPointerDown={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="git-output-dialog">
         <header className="git-output-dialog__header">
           <div className="git-output-dialog__title">
             <Icon name="terminal" size={15} />
@@ -139,7 +126,6 @@ export function GitOutputDialog({
           )}
         </div>
       </div>
-    </div>,
-    document.body
+    </Dialog>
   )
 }

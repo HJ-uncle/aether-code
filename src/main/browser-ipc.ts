@@ -123,7 +123,7 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
         case 'read': value = await service.read(String(args[0]), args[1] as BrowserReadKind); break
         case 'pickElement': value = await service.pickElement(String(args[0])); break
         case 'cancelPickElement': value = await service.cancelPickElement(String(args[0])); break
-        case 'network': value = await service.network(String(args[0]), args[1] as BrowserNetworkQuery | undefined); break
+        case 'network': value = service.network(String(args[0]), args[1] as BrowserNetworkQuery | undefined); break
         case 'networkRequest': value = await service.networkRequest(String(args[0]), String(args[1]), args[2] as BrowserNetworkDetailOptions | undefined); break
         case 'openLocalFile':
         case 'openLocalDirectory': {

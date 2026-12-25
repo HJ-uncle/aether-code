@@ -1,4 +1,5 @@
 import { notifyCommandsChanged, registerCommands, type CommandDefinition } from '@renderer/core/platform/commands'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import {
   browserAction, createBrowserTab, openBrowser, reloadBrowserTab
@@ -71,7 +72,7 @@ export function registerBrowserMenuCommands(): () => void {
       const value = current(BROWSER_MENU_COMMANDS.copyAddress)
       if (!value) return
       browserAction(async () => {
-        await navigator.clipboard.writeText(value.tab.localFile?.path ?? value.tab.url)
+        await writeClipboardText(value.tab.localFile?.path ?? value.tab.url)
         toast.success(value.tab.localFile ? '文件路径已复制' : '网页地址已复制')
       })
     } },

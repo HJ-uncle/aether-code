@@ -30,6 +30,7 @@ import { directoryListingFeedback, isInvalidArgumentFailure, sessionToolFeedback
 import type { ReadActivityFileSummary, ReadActivityLineRange } from '../activity-presentation'
 import { ToolIcon } from './tool-icon'
 import { FileGlyph } from '../../explorer/FileGlyph'
+import { isPluginDeliveryCardData, PluginDeliveryCard } from '../../plugins/PluginDeliveryCard'
 import './command-receipt.css'
 
 const LIVE_OUTPUT_PIN_THRESHOLD_PX = 24
@@ -315,6 +316,9 @@ export const CompactToolRow = memo(function CompactToolRow({
         {hasDetail ? <Icon name={quiet ? 'chevron-right' : 'chevron'} size={quiet ? 12 : 16} className="logline__chevron" /> : null}
       </button>
       {tooltip}
+      {isPluginDeliveryCardData(tool.metadata?.pluginDeliveryCard) ? (
+        <div className="logline__detail"><PluginDeliveryCard card={tool.metadata.pluginDeliveryCard} /></div>
+      ) : null}
       {open && hasDetail && summaryOnly ? (
         <div id={detailId} className="logline__detail"><ToolOutcome tool={tool} feedback={feedback} /></div>
       ) : open && hasDetail && collaboration && !feedback ? (

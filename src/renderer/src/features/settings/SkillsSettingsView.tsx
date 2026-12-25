@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type DragEvent, type JSX } from 'react'
 import { request, requestOrThrow } from '@renderer/core/engine/client'
 import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
+import { toast } from '@renderer/core/toast'
 import { useApp } from '@renderer/core/app-context'
 import { useWorkspace } from '@renderer/core/workspace/workspace-store'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
@@ -14,7 +15,7 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { Select } from '@renderer/ui/Select'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { Toggle } from './SettingsGroup'
-import { ResourceSettingsEmpty, ResourceSettingsField, ResourceSettingsHeader, ResourceSettingsMenu } from './ResourceSettings'
+import { ResourceSettingsEmpty, ResourceSettingsField, ResourceSettingsHeader } from './ResourceSettings'
 import type { EngineUploadInput } from '@shared/ipc'
 import './skills-settings.css'
 import './settings-pages.css'
@@ -29,6 +30,7 @@ interface SkillListItem {
   enabled: boolean
   order: number
   scope: SkillScope
+  managedByPluginId?: string
 }
 
 interface SkillDetail extends SkillListItem {
@@ -92,7 +94,8 @@ function normalizeList(value: unknown): SkillListItem[] {
     description: typeof item.description === 'string' ? item.description : '',
     enabled: item.enabled !== false,
     order: Number.isFinite(item.order) ? item.order : 0,
-    scope: item.scope === 'global' ? 'global' : 'project'
+    scope: item.scope === 'global' ? 'global' : 'project',
+    managedByPluginId: typeof item.managedByPluginId === 'string' ? item.managedByPluginId : undefined
   }))
 }
 
@@ -183,6 +186,8 @@ function SkillsAccessView({ source, projectRoot }: { source: number; projectRoot
 
 function SkillsSettingsContent({ source, projectRoot }: { source: number; projectRoot: string | null }): JSX.Element {
   const [scope, setScope] = useState<SkillScope>('project')
+  const [historyScope, setHistoryScope] = useState<SkillScope>('project')
+  const [query, setQuery] = useState('')
   const [strategy, setStrategy] = useState<ConflictStrategy>('versioned')
   const [skills, setSkills] = useState<SkillListItem[]>([])
   const [detail, setDetail] = useState<SkillDetail | null>(null)
@@ -208,16 +213,20 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
   const activeUpload = useRef<Promise<unknown> | null>(null)
   const importStops = useRef(new Map<string, Promise<boolean>>())
   const detailRequest = useRef(0)
+  const loadedOnce = useRef(false)
+  const togglingKeys = useRef(new Set<string>())
   const mounted = useRef(true)
   const isCurrent = useCallback(() => mounted.current && source === getEngineSource(), [source])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
-  const refresh = useCallback(async (): Promise<void> => {
-    setLoading(true); setLoadError('')
+  const refresh = useCallback(async (silent = false): Promise<void> => {
+    if (!silent && !loadedOnce.current) setLoading(true)
+    setLoadError('')
     try {
       const result = await request<{ list?: unknown }>({ method: 'GET', path: '/skills', query: { reload: 1, all: 1, path: projectRoot || undefined } })
       if (!isCurrent()) return
       if (!result.ok) throw new Error(result.message || `读取技能失败（${result.code}）`)
+      loadedOnce.current = true
       setSkills(normalizeList(result.data))
     } catch (cause) {
       if (isCurrent()) setLoadError(errorMessage(cause))
@@ -228,15 +237,16 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
 
   const refreshHistory = useCallback(async (expectedEngine?: ReturnType<typeof getExpectedEngine>): Promise<void> => {
     try {
-      const result = await request<ImportRecord[]>({ method: 'GET', path: '/skills/imports', query: { limit: 20, scope, projectRoot: scope === 'global' ? undefined : projectRoot || undefined }, ...(expectedEngine ? { expectedEngine } : {}) })
+      const result = await request<ImportRecord[]>({ method: 'GET', path: '/skills/imports', query: { limit: 20, scope: historyScope, projectRoot: historyScope === 'global' ? undefined : projectRoot || undefined }, ...(expectedEngine ? { expectedEngine } : {}) })
       if (isCurrent() && result.ok && Array.isArray(result.data)) setHistory(result.data)
     } catch {
       // The list is secondary UI; active import errors remain visible above.
     }
-  }, [projectRoot, scope, isCurrent])
+  }, [projectRoot, historyScope, isCurrent])
 
-  useEffect(() => { void refresh(); void refreshHistory() }, [refresh, refreshHistory])
-  useEffect(() => subscribeResourceCatalogueChanges(['skill'], () => { void refresh(); void refreshHistory() }), [refresh, refreshHistory, source])
+  useEffect(() => { loadedOnce.current = false; void refresh() }, [refresh])
+  useEffect(() => { void refreshHistory() }, [refreshHistory])
+  useEffect(() => subscribeResourceCatalogueChanges(['skill', 'plugin'], () => { void refresh(true); void refreshHistory() }), [refresh, refreshHistory, source])
 
   // Import status and an opened detail belong to the selected layer. Clear
   // them when the target changes so a completed project import is never shown
@@ -264,14 +274,24 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
   const closeDetail = (): void => { detailRequest.current++; setDetailTarget(null); setDetail(null); setDetailError('') }
 
   const setEnabled = async (skill: SkillListItem, enabled: boolean): Promise<void> => {
+    const id = skillIdentity(skill)
+    if (togglingKeys.current.has(id) || !isCurrent()) return
+    togglingKeys.current.add(id)
     setError('')
+    const previous = skill.enabled
+    // Optimistically flip the switch with zero refresh flash.
+    setSkills((current) => current.map((item) => skillIdentity(item) === id ? { ...item, enabled } : item))
+    if (detail && skillIdentity(detail) === id) setDetail({ ...detail, enabled })
     try {
       await requestOrThrow({ method: 'PATCH', path: `/skills/${encodeURIComponent(skillKey(skill))}`, query: { path: projectRoot || undefined, scope: skill.scope }, body: { enabled } })
-      if (!isCurrent()) return
-      setSkills((current) => current.map((item) => skillIdentity(item) === skillIdentity(skill) ? { ...item, enabled } : item))
-      if (detail && skillIdentity(detail) === skillIdentity(skill)) setDetail({ ...detail, enabled })
     } catch (cause) {
-      if (isCurrent()) setError(errorMessage(cause))
+      if (isCurrent()) {
+        setSkills((current) => current.map((item) => skillIdentity(item) === id ? { ...item, enabled: previous } : item))
+        if (detail && skillIdentity(detail) === id) setDetail({ ...detail, enabled: previous })
+        setError(errorMessage(cause))
+      }
+    } finally {
+      togglingKeys.current.delete(id)
     }
   }
 
@@ -288,7 +308,8 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
       await requestOrThrow({ method: 'DELETE', path: `/skills/${encodeURIComponent(skillKey(skill))}`, query: { path: projectRoot || undefined, scope: skill.scope } })
       if (!isCurrent()) return
       if (detailTarget && skillIdentity(detailTarget) === skillIdentity(skill)) closeDetail()
-      await refresh()
+      await refresh(true)
+      toast.success(`已删除技能「${skill.name}」`)
     } catch (cause) {
       if (isCurrent()) setError(errorMessage(cause))
     }
@@ -458,7 +479,8 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
       setCreateContent('')
       setCreateOverwrite(false)
       setCreateOpen(false)
-      await refresh()
+      await refresh(true)
+      toast.success(`已创建技能「${name}」`)
     } catch (cause) {
       if (isCurrent()) setError(errorMessage(cause))
     } finally {
@@ -473,36 +495,49 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
     if (file && !busy) void importFile(file)
   }
 
+  const visibleSkills = query.trim()
+    ? skills.filter(skill => `${skill.name} ${skill.description}`.toLowerCase().includes(query.trim().toLowerCase()))
+    : skills
+
   return (
     <div className="settings-view settings-view--skills resource-settings">
       <ResourceSettingsHeader title="已安装技能" count={skills.length}>
-        <button type="button" className="resource-icon-button" disabled={busy || loading} aria-label="刷新技能" title="刷新技能" onClick={() => { void refresh(); void refreshHistory() }}>
+        <button type="button" className="resource-icon-button" disabled={busy || loading} aria-label="刷新技能" title="刷新技能" onClick={() => { void refresh(true); void refreshHistory() }}>
           {loading ? <Spinner size={16} /> : <Icon name="refresh" size={16} />}
         </button>
         <button type="button" className="btn" disabled={createBusy} onClick={() => { setError(''); setImportOpen(true) }}><Icon name="package-up" size={15} />导入技能</button>
         <button type="button" className="btn btn--primary" disabled={busy || createBusy} onClick={() => { setError(''); setCreateOpen(true) }}><Icon name="plus" size={15} />创建技能</button>
       </ResourceSettingsHeader>
 
+      {skills.length > 3 ? <label className="ui-input-shell ui-input-shell--compact" style={{ marginBottom: 10 }}>
+        <Icon name="search" size={15} />
+        <input className="ui-input-field" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索技能名称或用途" aria-label="搜索技能" />
+      </label> : null}
+
       {loadError ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setLoadError('')}>{loadError}</InlineNotice> : null}
       <div className="resource-list skills-list" role="list" aria-label="已安装技能" aria-busy={loading}>
-        {!skills.length ? <ResourceSettingsEmpty icon="package-variant-closed" loading={loading}
-          title={loading ? '正在读取技能…' : loadError ? '技能暂未加载' : '暂无已安装技能'}
-          description={loadError ? '请刷新重试。' : loading ? undefined : '导入技能文件，或直接创建一个技能。'} /> : skills.map(skill => (
+        {!visibleSkills.length ? <ResourceSettingsEmpty icon="package-variant-closed" loading={loading}
+          title={loading ? '正在读取技能…' : loadError ? '技能暂未加载' : query.trim() ? '没有匹配的技能' : '暂无已安装技能'}
+          description={loadError ? '请刷新重试。' : loading ? undefined : query.trim() ? '换个关键词试试。' : '导入技能文件，或直接创建一个技能。'} /> : visibleSkills.map(skill => (
           <div className={`resource-row skills-row${skill.enabled ? '' : ' is-disabled'}`} key={skillIdentity(skill)} role="listitem"
             data-skill-id={skillKey(skill)} data-skill-scope={skill.scope}>
             <button type="button" className="resource-row__main" aria-label={`查看技能：${skill.name}`} onClick={() => void showDetail(skill)}>
               <span className="resource-row__icon"><Icon name="package-variant-closed" size={18} /></span>
               <span className="resource-row__copy"><strong>{skill.name}</strong>
                 {skill.description ? <span className="skills-row__description" title={skill.description}>{skill.description}</span> : null}
-                <span className="resource-row__meta"><span>{skill.scope === 'global' ? '全局' : '项目'}</span><span>{skill.enabled ? '已启用' : '已停用'}</span></span>
+                <span className="resource-row__meta">
+                  <span>{skill.managedByPluginId ? `来自插件：${skill.managedByPluginId}` : skill.scope === 'global' ? '全局' : '项目'}</span>
+                  <span>{skill.enabled ? '已启用' : '已停用'}</span>
+                </span>
               </span>
             </button>
             <div className="resource-row__actions">
-              <Toggle checked={skill.enabled} onChange={enabled => void setEnabled(skill, enabled)} label={`${skill.name} 启用`} disabled={busy} />
-              <ResourceSettingsMenu label={`技能 ${skill.name}`} disabled={busy} actions={[
-                { label: '查看详情', icon: 'file', onSelect: () => void showDetail(skill) },
-                { label: '删除技能', icon: 'trash', danger: true, onSelect: () => void remove(skill) }
-              ]} />
+              {!skill.managedByPluginId ? <>
+                <Toggle checked={skill.enabled} onChange={enabled => void setEnabled(skill, enabled)} label={`${skill.name} 启用`} disabled={busy} />
+                <button type="button" className="resource-icon-button" aria-label={`删除技能 ${skill.name}`} title="删除技能" disabled={busy} onClick={() => void remove(skill)}>
+                  <Icon name="trash" size={15} />
+                </button>
+              </> : null}
             </div>
           </div>
         ))}
@@ -513,12 +548,12 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
         <span><strong>{record.filename}</strong><span title={record.status === 'failed' ? importStatusLabel(record) : undefined}>{importStatusLabel(record)}</span></span><Icon name="chevron-right" size={14} />
       </button> : null}
 
-      <details className="resource-disclosure skills-history">
-        <summary>导入历史</summary>
-        <div className="skills-history__toolbar"><span>保存层级</span><Select value={scope}
+      {history.length > 0 ? <details className="resource-disclosure skills-history">
+        <summary>导入历史（{history.length}）</summary>
+        <div className="skills-history__toolbar"><span>查看层级</span><Select value={historyScope}
           options={[{ value: 'project', label: '项目层' }, { value: 'global', label: '全局层' }]}
-          onChange={value => setScope(value as SkillScope)} disabled={busy || createBusy} ariaLabel="技能历史层级" width={150} /></div>
-        {!history.length ? <p className="resource-description skills-history__empty">暂无导入记录</p> : <div role="list" aria-label="技能导入历史">
+          onChange={value => setHistoryScope(value as SkillScope)} disabled={busy || createBusy} ariaLabel="技能历史层级" width={150} /></div>
+        <div role="list" aria-label="技能导入历史">
           {history.map(item => <div className="skills-history-row" key={item.importId} role="listitem">
             <Icon name={item.status === 'imported' ? 'check' : 'package-up'} size={16} />
             <div><strong title={item.filename}>{item.filename}</strong><span>{item.status === 'failed' && item.errorMessage
@@ -527,8 +562,8 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
             {!importFinished(item) ? <button type="button" className="btn btn--sm" disabled={cancelling !== null}
               aria-label={`取消导入 ${item.filename}`} onClick={() => void cancelImport(item)}>{cancelling === item.importId ? '取消中…' : '取消'}</button> : null}
           </div>)}
-        </div>}
-      </details>
+        </div>
+      </details> : null}
 
       {error && !createOpen && !importOpen ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
 

@@ -10,6 +10,7 @@ import type { CommandJobSnapshot } from '../src/shared/command-job'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 import type { SessionState } from '../src/renderer/src/features/sessions/state'
+import { selectOption } from './fixtures/select'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'composer-context-token', model = 'composer-context-model', now = Date.now() - 10_000
@@ -34,7 +35,7 @@ let workspaceUnavailable = false
 let holdNewWorkspace = false
 let heldWorkspaceOpen: { response: ServerResponse; body: string } | undefined
 const isRecoveryBinding = (sessionId: string, path: string, profile: string): boolean =>
-  profile === 'general' && /^work-[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(sessionId) &&
+  ['', 'general'].includes(profile) && /^work-[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(sessionId) &&
   [draftRoot, recoveryRoot, unavailableRoot].includes(path)
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const runs = new Map<string, RootRun>([...roots.keys()].map(id => [id, {
@@ -97,8 +98,8 @@ const server = createServer((request, response) => { void (async () => {
     // mode switch. The first Code request establishes the exact session/root
     // identity; a later general profile cannot authorize a different session.
     const bootstrap = workspaceRoot === '/remote/configured-default' &&
-      (codeBootstrapSession ? sessionId === codeBootstrapSession && (profile === 'code' || profile === 'general')
-        : profile === 'code' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(sessionId))
+      (codeBootstrapSession ? sessionId === codeBootstrapSession && ['', 'code', 'general'].includes(profile)
+        : ['', 'code', 'general'].includes(profile) && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(sessionId))
     bindings.push({ sessionId, workspaceRoot, profile, bootstrap })
     if (sessionId.startsWith('work-home-') && workspaceRoot === draftRoot) {
       roots.set(sessionId, workspaceRoot)
@@ -206,13 +207,10 @@ async function selectTask(id: string): Promise<void> {
   await expect(work().getByRole('heading', { name: titles.get(id)!, exact: true })).toBeVisible()
 }
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
-  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: '设置', exact: true })
-  await settings.getByRole('tab', { name: '外观', exact: true }).click()
-  await settings.getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()
+  if (await page.locator('html').getAttribute('data-appearance') !== appearance) {
+    await page.getByRole('button', { name: appearance === 'dark' ? '切换到深色主题' : '切换到浅色主题', exact: true }).click()
+  }
   await expect(page.locator('html')).toHaveAttribute('data-appearance', appearance)
-  await settings.getByRole('button', { name: '关闭', exact: true }).click()
-  await expect(settings).toHaveCount(0)
 }
 async function displayBoundary(): Promise<number> {
   // The Code root-list response completes its existing bootstrap bind. Do not
@@ -221,14 +219,20 @@ async function displayBoundary(): Promise<number> {
   return bindings.length
 }
 function sessionState(): Promise<SessionState> {
-  return page.evaluate(key => JSON.parse(localStorage.getItem(key)!) as SessionState, storageKey)
+  return page.evaluate(async key => {
+    const stored = (await window.aether?.storage?.loadAll?.())?.entries?.[key]
+    return (stored ?? JSON.parse(localStorage.getItem(key) ?? 'null')) as SessionState
+  }, storageKey)
 }
 async function seed(activeTaskId: string | null = taskA, homeWorkspacePath: string | null = null, taskADraft = ''): Promise<void> {
   const tasks = [...titles].map(([id, title]) => ({ id, title, status: id === taskDraft ? 'draft' : runs.get(id)?.status === 'running' ? 'running' : 'done',
     draft: id === taskA ? taskADraft : '', createdAt: now, updatedAt: now,
     workspacePath: id === taskDraft ? draftRoot : staleRoot, modelId: model, attachments: [], sources: [] }))
   await page.evaluate(({ key, tasks, activeTaskId, homeWorkspacePath }) => {
-    localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId, homeWorkspacePath, homeDraft: '' }))
+    const state = { tasks, activeTaskId, homeWorkspacePath, homeDraft: '' }
+    // Seed both the synchronous startup read and the later storage hydration.
+    localStorage.setItem(key, JSON.stringify(state))
+    if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
     localStorage.setItem('aether.app.mode', 'work')
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false,
       tab: 'files', pane: 'conversation', ratio: 56 }))
@@ -281,7 +285,7 @@ test.describe.serial('Work 输入区上下文', () => {
       if (binding.sessionId.startsWith('work-home-') && binding.workspaceRoot === draftRoot) continue
       if (isRecoveryBinding(binding.sessionId, binding.workspaceRoot, binding.profile)) continue
       expect(binding).toMatchObject({ sessionId: codeBootstrapSession, workspaceRoot: '/remote/configured-default', bootstrap: true })
-      expect(['code', 'general']).toContain(binding.profile)
+      expect(['', 'code', 'general']).toContain(binding.profile)
     }
   })
   test.afterAll(async () => {
@@ -395,7 +399,7 @@ test.describe.serial('Work 输入区上下文', () => {
       expect(saved.tasks.find(task => task.id === taskA)).toMatchObject({ workspacePath: staleRoot, draft: oldDraft })
     }
     await openPicker()
-    await picker.getByRole('combobox', { name: '最近使用的工作区', exact: true }).selectOption(draftRoot)
+    await selectOption(picker.getByRole('button', { name: '最近使用的工作区', exact: true }), draftRoot)
     await expect(pathInput).toHaveValue(draftRoot)
     await picker.getByRole('button', { name: '取消', exact: true }).click()
     await expect(picker).toHaveCount(0)
@@ -458,7 +462,7 @@ test.describe.serial('Work 输入区上下文', () => {
   test('已结束的失败与停止命令随过程折叠，最终回复始终显示', async ({}, info) => {
     await selectTask(taskA)
     const message = work().locator(`[data-message-id="${runs.get(taskA)!.assistantMessageId}"]`)
-    const controls = message.getByRole('button', { name: '展开过程', exact: true })
+    const controls = message.getByRole('button', { name: /^展开阶段过程/ })
     await expect(message).toContainText(finalText)
     await expect(controls).toHaveAttribute('aria-expanded', 'false')
     await expect(message.locator('[data-tool-kind="command"]')).toHaveCount(0)
@@ -469,11 +473,12 @@ test.describe.serial('Work 输入区上下文', () => {
     for (const job of jobs) {
       const tool = message.locator(`[data-work-tool-id="${job.toolCallId}"]`)
       await expect(tool).toBeVisible()
-      await expect(tool).toContainText(job.command)
+      // Cancelled commands fold down to a summary-only row; failed commands retain their invocation.
+      await expect(tool).toContainText(job.status === 'cancelled' ? '执行命令未完成' : job.command)
       expect(await tool.evaluate(element => Boolean(element.closest('.work-message__process')))).toBe(true)
     }
     await expect(message).toContainText(finalText)
-    await message.getByRole('button', { name: '收起过程', exact: true }).click()
+    await message.getByRole('button', { name: /^收起阶段过程/ }).click()
     await expect(message.locator('[data-tool-kind="command"]')).toHaveCount(0)
     await expect(message).toContainText(finalText)
     const appearance = await page.locator('html').getAttribute('data-appearance')

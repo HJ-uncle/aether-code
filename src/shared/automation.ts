@@ -14,6 +14,7 @@ export interface CronConfigurationV2 {
     | { kind: 'standalone' }
     | { kind: 'workspace'; sourceSessionId: string }
   notificationPolicy: CronNotificationPolicy
+  /** 'code' is only read from older jobs; use agentId for Aether Code. */
   toolProfile: 'general' | 'code'
 }
 export interface CronJobV2 {
@@ -46,7 +47,7 @@ export interface CreateCronJobV2 {
   enabled?: boolean
   configuration: CronConfigurationV2
 }
-export type UpdateCronJobV2 = Partial<CreateCronJobV2> & { expectedRevision?: number }
+export type UpdateCronJobV2 = Partial<CreateCronJobV2> & { expectedRevision?: number; confirmToolMigration?: true }
 export interface CronCapabilities {
   version: 2
   executionSupported: boolean

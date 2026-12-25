@@ -14,11 +14,13 @@
   box-shadow: var(--shadow-card);
 }
 /* 工具按钮保留自己的焦点提示；正文聚焦只加柔和阴影，边框保持中性。 */
-.input-composer.chat__surface:has(> .input-composer__input:focus-visible):not(:has([aria-invalid='true'])) {
+.input-composer.chat__surface:has(> .input-composer__input:focus-visible):not(:has([aria-invalid='true'])),
+.input-composer.chat__surface:has(> .work-composer__input-area > .input-composer__input:focus-visible):not(:has([aria-invalid='true'])) {
   border-color: var(--input-focus-border);
   box-shadow: var(--input-focus-shadow);
 }
-.input-composer > .input-composer__input {
+.input-composer > .input-composer__input,
+.input-composer > .work-composer__input-area > .input-composer__input {
   display: block;
   width: 100%;
   min-height: 56px;
@@ -36,7 +38,8 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
-.input-composer > .input-composer__input:focus-visible {
+.input-composer > .input-composer__input:focus-visible,
+.input-composer > .work-composer__input-area > .input-composer__input:focus-visible {
   outline: none;
   box-shadow: none;
 }
@@ -160,6 +163,30 @@
 }
 .input-composer__delivery .select__trigger:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--bg-hover); }
 .input-composer__delivery .select__trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:root .input-composer.work-composer.chat__surface .input-composer__delivery--draft .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 42%, var(--border));
+  background: color-mix(in srgb, var(--warning, #d97706) 11%, var(--bg-elevated));
+  color: color-mix(in srgb, var(--warning, #d97706) 88%, var(--fg-strong));
+  font-weight: 500;
+}
+:root .input-composer.work-composer.chat__surface .input-composer__delivery--draft .select__trigger:is(:hover, [aria-expanded='true']):not(:disabled) {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 56%, var(--border));
+  background: color-mix(in srgb, var(--warning, #d97706) 16%, var(--bg-elevated));
+}
+.input-composer.is-draft-mode.chat__surface {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 40%, var(--border));
+}
+.input-composer__followup-hint--draft {
+  color: color-mix(in srgb, var(--warning, #d97706) 88%, var(--fg-strong));
+  font-weight: 500;
+}
+.chat__send.chat__send--draft:not(:disabled) {
+  background: color-mix(in srgb, var(--warning, #d97706) 88%, #92400e);
+  color: #fff;
+}
+.chat__send.chat__send--draft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warning, #d97706) 96%, #78350f);
+}
 :root :is(.input-composer__delivery-menu, .root-followup-details, .root-followup-history)[data-motion-state] {
   opacity: 1;
   transition-property: translate;
@@ -188,11 +215,64 @@
   margin-top: 4px;
 }
 .input-composer.work-composer.chat__surface:focus-within { box-shadow: var(--shadow-card); }
-.input-composer.work-composer.chat__surface:has(> .input-composer__input:focus-visible) { box-shadow: var(--composer-focus-shadow); }
-.input-composer.work-composer > .input-composer__input { min-height: 72px; max-height: 240px; padding: 0 2px; font-size: 14px; line-height: 1.7; }
+.input-composer.work-composer.chat__surface:has(> .input-composer__input:focus-visible),
+.input-composer.work-composer.chat__surface:has(> .work-composer__input-area > .input-composer__input:focus-visible) { box-shadow: var(--composer-focus-shadow); }
+.input-composer.work-composer > .input-composer__input,
+.input-composer.work-composer > .work-composer__input-area > .input-composer__input { min-height: 72px; max-height: 240px; padding: 0 2px; font-size: 14px; line-height: 1.7; }
+.work-composer__input-area { position: relative; min-width: 0; }
+.input-composer.work-composer > .work-composer__input-area--with-polish > .input-composer__input { padding-right: 34px; }
+.work-composer__input-area > .chat__polish-btn:not(.is-visible) {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-round);
+  color: var(--fg-muted);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: scale(0.92);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out),
+    visibility 0s linear var(--duration-fast);
+}
+.work-composer__input-area > .chat__polish-btn.is-visible {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-round);
+  color: var(--fg-muted);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: scale(1);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out),
+    visibility 0s linear 0s;
+}
+.work-composer__input-area > .chat__polish-btn.is-visible:disabled:not([aria-busy='true']) {
+  opacity: 0.45;
+  cursor: default;
+}
+.work-composer__input-area > .chat__polish-btn:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--bg-hover);
+}
 .input-composer.work-composer > :is(.work-attachments, .work-resource-strip) { padding: 0 2px; }
 .work-composer .input-composer__toolbar { padding: 4px 0 9px; border-top: 0; min-height: 40px; }
-.work-composer .input-composer__trailing > .chat__polish-btn { position: static; width: 28px; height: 28px; padding: 0; border-radius: var(--radius-round); color: var(--fg-muted); }
 .work-composer .input-composer__trailing > .chat__toolbar-btn {
   height: 27px;
   min-height: 27px;

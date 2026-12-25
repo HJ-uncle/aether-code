@@ -34,6 +34,8 @@ export interface CanvasBoardReadResult {
 
 export type HelpKind = 'docs'
 
+export const MAX_CLIPBOARD_IMAGE_BYTES = 64 * 1024 * 1024
+
 export const IPC = {
   /** 渲染进程 → 主进程（invoke） */
   invoke: {
@@ -130,6 +132,10 @@ export const IPC = {
     fsTrash: 'fs:trash',
     fsStat: 'fs:stat',
     fsReveal: 'fs:reveal',
+    /** Write plain text from the trusted workbench window (no read access). */
+    clipboardWriteText: 'clipboard:write-text',
+    /** Write PNG bytes from the trusted workbench window (no read access). */
+    clipboardWriteImage: 'clipboard:write-image',
     fsOpenInSystem: 'fs:open-in-system',
     fsWatchDocuments: 'fs:watch-documents',
     /** 递归列出工作区全部文件（快速打开 Ctrl+P 用，跳过依赖/构建目录） */

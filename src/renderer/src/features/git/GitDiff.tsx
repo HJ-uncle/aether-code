@@ -18,6 +18,7 @@ import {
 import { watchTheme } from '@renderer/core/theme/palette'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { toast } from '@renderer/core/toast'
 
 /** Snapshot models never enter Code's editor registry or its workspace resolver. */
 export function GitDiff({
@@ -58,7 +59,6 @@ export function GitDiff({
     excerpt: string
     body: string
   } | null>(null)
-  const [sentNotice, setSentNotice] = useState('')
   const fileComments = useMemo(
     () => comments.filter((item) => item.path === path),
     [comments, path]
@@ -66,11 +66,6 @@ export function GitDiff({
   useEffect(() => {
     setDraftComment(null)
   }, [path, staged, commit?.hash, branchCompare?.mergeBase])
-  useEffect(() => {
-    if (!sentNotice) return
-    const timer = window.setTimeout(() => setSentNotice(''), 2200)
-    return () => window.clearTimeout(timer)
-  }, [sentNotice])
   useEffect(() => {
     let current = true
     setLoading(true)
@@ -201,10 +196,10 @@ export function GitDiff({
     }
     if (sendNow) {
       const formatted = formatReviewCommentsForAi([item], { baseRef: branchCompare?.baseRef })
-      if (dispatchComposerQuote(formatted)) setSentNotice('已发送到对话输入框')
+      if (dispatchComposerQuote(formatted)) toast.success('已发送到对话输入框')
     } else {
       onAddComment?.(item)
-      setSentNotice('已加入审阅清单')
+      toast.success('已加入审阅清单')
     }
     setDraftComment(null)
   }
@@ -283,11 +278,6 @@ export function GitDiff({
           </button>
         </div>
       </header>
-      {sentNotice ? (
-        <p className="work-git-diff__toast" role="status">
-          {sentNotice}
-        </p>
-      ) : null}
       {draftComment ? (
         <div className="work-git-diff__review-composer" aria-label="添加行内审阅意见">
           <div className="work-git-diff__review-meta">

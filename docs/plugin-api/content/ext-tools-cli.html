@@ -1,7 +1,7 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li><code>code</code> / <code>general</code> 工具档位、19 类动态加载工具与 6 组 <code>@</code> 工具包的区别</li>
+    <li>桌面会话中的 Agent、按需加载工具与 6 组 <code>@</code> 工具包的区别</li>
     <li>文件安全读写、原生 Office 套件及内置浏览器自动化的界面授权路径</li>
     <li>代码图 7 项操作、<code>index</code> 跳过行为、<code>files</code> 限制与界面重建索引入口</li>
     <li>独立 <code>aether</code> CLI 正确启动参数、模型导出预览及交互斜杠命令速查</li>
@@ -13,17 +13,20 @@
 <h2 id="builtin-tools">内置工具体系与按需加载</h2>
 <p>为控制每轮对话的工具定义上下文开销，Aether 按三层机制组织内置工具：</p>
 <ul>
-  <li><strong>两套工具档位（<code>code</code> / <code>general</code>）</strong>：按研发或通用任务性质区分默认常驻的核心高频工具。</li>
-  <li><strong>动态按需加载目录</strong>：全部已注册内置工具按功能域（含可选 Windows <code>Desktop</code> 桌面 CUA 工具集，默认关闭，显式开启后才注册且不向插件开放）归档；首轮默认暴露当前档位核心工具，其余档位允许的内置工具由模型调用 <code>load_tools</code> 按需加载，无需用户干预。</li>
-  <li><strong>6 组 <code>@</code> 手动内置工具包</strong>：在 <code>general</code> 工具档位下，用户可在对话输入框键入 <code>@</code>，从<strong>「内置工具包」</strong>分组手动开启 <strong>6 组</strong>管理工具包（如<strong>「Skill 管理」「MCP 管理」</strong>等），让模型协助管理平台配置。</li>
+  <li><strong>桌面会话与 Agent</strong>：桌面会话使用统一工具配置。需要开发角色时，选择内置 <a href="ext-agents-automation.html#agent-sources">Aether Code</a>，无需切换界面模式。实际可用工具仍受 Agent 配置、工作区和安全策略约束。</li>
+  <li><strong>动态按需加载目录</strong>：全部已注册内置工具按功能域（含可选 Windows <code>Desktop</code> 桌面 CUA 工具集，默认关闭，显式开启后才注册且不向插件开放）归档；首轮提供核心工具，其余获授权的内置工具由模型调用 <code>load_tools</code> 按需加载，无需用户干预。</li>
+  <li><strong>6 组 <code>@</code> 手动内置工具包</strong>：在桌面对话输入框键入 <code>@</code>，从<strong>「内置工具包」</strong>分组手动开启 <strong>6 组</strong>管理工具包（如<strong>「Skill 管理」「MCP 管理」</strong>等），让模型协助管理平台配置。</li>
 </ul>
+
+<p><strong>工具名称与授权</strong>：旧配置中的 <code>run_command</code>、<code>smart_read</code> 分别按 <code>execute_cmd</code>、<code>read_file</code> 解析。扩展不能用旧别名注册可执行工具，也不能冒用记忆或 Office 文档操作工具的保留名称，即使对应能力未启用。</p>
 
 <h3 id="command-jobs">后台命令、伪终端（PTY）与实时输出</h3>
 <p>构建、测试等有限命令通常在前台等待退出，运行期间会通过实时增量流（<code>commandOutputDelta</code>）向对话过程区推送清洗后的最新输出。</p>
-<p>在有相应权限的 <code>code</code> 或 <code>general</code> 会话中，AI 也可以用 <code>execute_cmd</code> 的 <code>background: true</code>、<code>interactive: true</code> 或 <code>pty: true</code>（可选 <code>cols</code> / <code>rows</code>，Windows 使用系统 ConPTY）启动交互或依赖 TTY 的命令。</p>
+<p>在有相应权限的会话中，AI 也可以用 <code>execute_cmd</code> 的 <code>background: true</code>、<code>interactive: true</code> 或 <code>pty: true</code>（可选 <code>cols</code> / <code>rows</code>，Windows 使用系统 ConPTY）启动交互或依赖 TTY 的命令。</p>
 <ul>
   <li><strong>提交输入与调整窗口</strong>：使用启动时返回的 <code>jobId</code>，调用 <code>write_command_stdin</code> 向同一命令写入 UTF-8 文本（单次最多 64 KiB），也可在 PTY 模式下传入 <code>cols</code> / <code>rows</code> 动态调整终端尺寸。管道模式下输入结束后可传 <code>closeStdin: true</code> 发送 EOF；PTY 模式下建议发送程序退出指令或控制字符。</li>
   <li><strong>跟进任务</strong>：<code>command_output</code> 读取状态与新输出，<code>cancel_command</code> 停止任务。<code>wait_command</code> 和 <code>wait_commands</code> 默认等待 30 秒，最长 5 分钟；等待超时不会取消命令或重新执行。</li>
+  <li><strong>重启服务</strong>：对已结束的后台服务点“重启服务”会按当前工作区和安全策略检查原命令，不沿用上次审批。若需要确认，请在当前会话重新执行并审批；重启按钮不会代替确认。</li>
 </ul>
 
 <h3 id="file-and-office-tools">安全文件操作与原生 Office 套件</h3>
@@ -43,7 +46,7 @@
     </tr>
     <tr>
       <td class="nowrap">原生 Office 套件</td>
-      <td><code>general</code> 档位提供 <code>office_document</code>、<code>office_inspect</code> 与环境诊断 <code>office_environment</code>，<code>code</code> 档位仅开放只读 <code>office_inspect</code>。支持 DOCX、XLSX（整工作簿最高 10 万单元格、公式重算、每表 8 张图表）、PPTX（含备注与图表）及 PDF（支持新建与只读检查，不支持原地修改已有 PDF）；批量检查最多 <strong>16 份</strong>、单文件上限 <strong>32 MiB</strong>。离屏 960×540 视觉渲染核对由桌面端 <code>workbench_render</code>（配视觉模型）独立提供</td>
+      <td>桌面会话可按权限使用 <code>office_document</code>、只读检查 <code>office_inspect</code> 与环境诊断 <code>office_environment</code>。支持 DOCX、XLSX（整工作簿最高 10 万单元格、公式重算、每表 8 张图表）、PPTX（含备注与图表）及 PDF（支持新建与只读检查，不支持原地修改已有 PDF）；批量检查最多 <strong>16 份</strong>、单文件上限 <strong>32 MiB</strong>。离屏 960×540 视觉渲染核对由桌面端 <code>workbench_render</code>（配视觉模型）独立提供</td>
     </tr>
     <tr>
       <td class="nowrap">视觉代理与 OCR</td>
@@ -137,8 +140,8 @@
 <p>除图形桌面端外，Aether 提供独立的 <code>aether</code> 命令行客户端，适用于 SSH 终端、CI 流水线或轻量脚本环境，并支持无回显的安全密钥输入。命令行参数优先级高于同名环境变量（环境变量全表见 <a href="config-env-cli.html#cli-arguments">环境变量与 CLI 参数</a>）。</p>
 
 <h3 id="cli-subcommands">子命令、常用参数与环境变量</h3>
-<pre><code class="language-bash"># 交互模式：指定运行档案、命名配置档案、工具档位与工作目录
-aether chat --runtime-profile full --config-profile team-dev --profile code --cwd .
+<pre><code class="language-bash"># 交互模式：指定运行档案、命名配置档案与工作目录
+aether chat --runtime-profile full --config-profile team-dev --cwd .
 
 # 无头单次执行并禁用工具（注意 --json 仅适用于 models / models export，不可用于 chat）
 aether chat -p "检查最近一次提交的潜在风险" --no-tools
@@ -165,9 +168,9 @@ aether models export --from-sqlite ./data/agent.db --apply</code></pre>
       <td>指定当前会话绑定的工作区目录，默认当前目录；配合 <code>--url</code> 连接远端引擎时原样透传远端路径，不按本机路径改写</td>
     </tr>
     <tr>
-      <td><code>--profile &lt;档位&gt;</code></td>
-      <td><code>code</code>（默认）| <code>general</code></td>
-      <td>选择内置工具档位（研发工具或通用工具）</td>
+      <td><code>--profile &lt;类型&gt;</code></td>
+      <td><code>general</code>（默认）| <code>code</code></td>
+      <td>兼容旧引擎的参数。当前引擎统一使用 <code>general</code>；传入 <code>code</code> 不会选择 Aether Code Agent，也不限制工具权限。</td>
     </tr>
     <tr>
       <td><code class="code-wrap">--runtime-profile</code></td>

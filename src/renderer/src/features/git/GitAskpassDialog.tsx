@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
-import { createPortal } from 'react-dom'
+import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
 
 interface AskpassPrompt {
@@ -35,19 +35,10 @@ export function GitAskpassDialog(): JSX.Element | null {
   useEffect(() => {
     if (!current) return
     inputRef.current?.focus()
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        void window.aether?.git?.replyAskpass?.(current.requestId, null)
-        setCurrent(null)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
   }, [current])
 
-  if (!current) return null
-
   const submit = (e: FormEvent): void => {
+    if (!current) return
     e.preventDefault()
     void window.aether?.git?.replyAskpass?.(current.requestId, value)
     setValue('')
@@ -55,68 +46,64 @@ export function GitAskpassDialog(): JSX.Element | null {
   }
 
   const cancel = (): void => {
+    if (!current) return
     void window.aether?.git?.replyAskpass?.(current.requestId, null)
     setValue('')
     setCurrent(null)
   }
 
-  return createPortal(
-    <div
-      className="git-output-dialog__backdrop"
-      onPointerDown={(e) => e.stopPropagation()}
-      onMouseDown={(e) => {
-        e.stopPropagation()
-        if (e.target === e.currentTarget) cancel()
-      }}
-      onClick={(e) => e.stopPropagation()}
-      role="dialog"
-      aria-label={titleForKind(current.kind)}
+  return (
+    <Dialog
+      open={Boolean(current)}
+      title={current ? titleForKind(current.kind) : 'Git 凭据输入'}
+      hideHeader
+      width="min(440px, 92vw)"
+      className="git-output-dialog-modal"
+      onClose={cancel}
     >
-      <form
-        className="git-output-dialog"
-        style={{ width: 'min(440px, 92vw)', height: 'auto' }}
-        onPointerDown={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={submit}
-      >
-        <header className="git-output-dialog__header">
-          <div className="git-output-dialog__title">
-            <Icon name="terminal" size={14} />
-            <strong>{titleForKind(current.kind)}</strong>
+      {current ? (
+        <form
+          className="git-output-dialog"
+          style={{ height: 'auto' }}
+          onSubmit={submit}
+        >
+          <header className="git-output-dialog__header">
+            <div className="git-output-dialog__title">
+              <Icon name="terminal" size={14} />
+              <strong>{titleForKind(current.kind)}</strong>
+            </div>
+            <button type="button" className="git-output-dialog__close" aria-label="取消" onClick={cancel}>
+              <Icon name="close" size={14} />
+            </button>
+          </header>
+          <div className="git-output-dialog__body" style={{ fontFamily: 'inherit', padding: '14px' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10, wordBreak: 'break-word' }}>
+              {current.prompt || '请输入 Git 认证凭据'}
+            </div>
+            <input
+              ref={inputRef}
+              type={current.secret ? 'password' : 'text'}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              placeholder={current.kind === 'ssh-host-key' ? '输入 yes 确认连接' : '请输入…'}
+              style={{
+                width: '100%',
+                padding: '7px 10px',
+                borderRadius: 6,
+                border: '1px solid var(--border-subtle)',
+                background: 'var(--bg-input, var(--bg-surface))',
+                color: 'var(--text-primary)',
+                fontSize: 13,
+                boxSizing: 'border-box'
+              }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+              <button type="button" className="btn" onClick={cancel}>取消</button>
+              <button type="submit" className="btn btn-primary">确认</button>
+            </div>
           </div>
-          <button type="button" className="git-output-dialog__close" aria-label="取消" onClick={cancel}>
-            <Icon name="close" size={14} />
-          </button>
-        </header>
-        <div className="git-output-dialog__body" style={{ fontFamily: 'inherit', padding: '14px' }}>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10, wordBreak: 'break-word' }}>
-            {current.prompt || '请输入 Git 认证凭据'}
-          </div>
-          <input
-            ref={inputRef}
-            type={current.secret ? 'password' : 'text'}
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder={current.kind === 'ssh-host-key' ? '输入 yes 确认连接' : '请输入…'}
-            style={{
-              width: '100%',
-              padding: '7px 10px',
-              borderRadius: 6,
-              border: '1px solid var(--border-subtle)',
-              background: 'var(--bg-input, var(--bg-surface))',
-              color: 'var(--text-primary)',
-              fontSize: 13,
-              boxSizing: 'border-box'
-            }}
-          />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-            <button type="button" className="btn" onClick={cancel}>取消</button>
-            <button type="submit" className="btn btn-primary">确认</button>
-          </div>
-        </div>
-      </form>
-    </div>,
-    document.body
+        </form>
+      ) : null}
+    </Dialog>
   )
 }

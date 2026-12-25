@@ -235,13 +235,18 @@ await $AE.ui.composer.submit()
   <li><strong>注入对象与生命周期</strong>：宿主自动注入 <code>window.$AE</code>（兼容保留 <code>window.aetherPlugin</code> 旧版子集，不含 Electron IPC 或本机文件访问）。普通 HTTP/HTTPS 浏览器标签不会注入 <code>$AE</code>。<code>sessionId</code> 变化会重载页面，<code>workspacePath</code> 变化会中止进行中的流与事件订阅；触发审批弹层时 iframe 会临时置为 <code>inert</code>。停用、修订替换、切引擎或关闭页面均会释放订阅并取消流。</li>
   <li><strong>桌面开发预览流程</strong>：① 进入「插件 → 开发模式」打开本机目录 → ② 在下方选择绑定的会话 → ③ 切到「界面预览」或点顶部「在浏览器中打开」联调 → ④ 修改源码后点顶部标题栏<strong>「重新读取本地插件」</strong>刷新生效。</li>
 </ul>
-<p>主题自动同步 <code>color-scheme</code>、<code>data-appearance</code> 和以下 CSS 变量，切换主题不会重载页面：</p>
+<p>宿主在最近活跃的最多 4 个已发布 Webview 页面间维持 LRU 保活池，切回已打开页签无需重新加载。全局页面跨会话切换时保持实例存活，可通过 <code>$AE.onContextChange()</code> 与 <code>$AE.onVisibilityChange()</code> 感知变化：</p>
+<pre><code class="language-js">const stopCtx = $AE.onContextChange(ctx =&gt; console.log(ctx.sessionId, ctx.workspacePath))
+const stopVis = $AE.onVisibilityChange(({ visible }) =&gt; console.log(&#39;visible:&#39;, visible))
+</code></pre>
+<p>主题在首帧加载前即预注入 <code>&lt;style id=&quot;aether-host-theme&quot;&gt;</code> 并自动同步 <code>color-scheme</code>、<code>data-appearance</code> 与以下 CSS 变量，避免白闪且切换主题无需重载页面：</p>
 <pre><code class="language-css">/* 示例：继承平台配色 */
-main { background: var(--bg-surface); color: var(--fg); }
-button { background: var(--accent); color: var(--accent-fg); }
+main { background: var(--bg-surface); color: var(--fg); font-family: var(--font-sans); }
+button { background: var(--accent); color: var(--accent-fg); border-radius: var(--radius-sm); }
 </code></pre>
 <ul>
   <li><strong>背景</strong>：<code>--bg-app</code>、<code>--bg-surface</code>、<code>--bg-elevated</code>、<code>--bg-input</code>、<code>--bg-hover</code>、<code>--bg-active</code></li>
   <li><strong>文字与强调</strong>：<code>--fg</code>、<code>--fg-strong</code>、<code>--fg-muted</code>、<code>--fg-faint</code>、<code>--accent</code>、<code>--accent-hover</code>、<code>--accent-fg</code>、<code>--accent-soft</code></li>
-  <li><strong>边框</strong>：<code>--border</code>、<code>--border-strong</code></li>
+  <li><strong>边框与语义色</strong>：<code>--border</code>、<code>--border-strong</code>、<code>--success</code>、<code>--warning</code>、<code>--danger</code></li>
+  <li><strong>圆角与字体</strong>：<code>--radius</code>、<code>--radius-sm</code>、<code>--radius-md</code>、<code>--radius-lg</code>、<code>--font-sans</code>、<code>--font-mono</code></li>
 </ul>

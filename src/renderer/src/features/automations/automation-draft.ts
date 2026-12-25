@@ -23,7 +23,7 @@ export interface AutomationDraft {
   customTimeout: string
   timeoutChanged: boolean
   notificationPolicy: CronNotificationPolicy
-  toolProfile: 'general' | 'code'
+  confirmToolMigration: boolean
   enabled: boolean
 }
 export const AUTOMATION_TIMEOUT_OPTIONS = [
@@ -71,8 +71,9 @@ export function createAutomationDraft(options: { job?: AutomationJob; sessionId?
     thinking: thinking === false ? 'off' : thinking === true ? 'on' : thinking ?? 'auto',
     timeoutPreset: Number(timeout) <= 0 ? 'unlimited' : AUTOMATION_TIMEOUT_OPTIONS.some(option => option.value === timeout) ? timeout : 'custom',
     customTimeout: timeout, timeoutChanged: false,
-    notificationPolicy: job?.configuration?.notificationPolicy ?? 'all_runs', toolProfile: job?.configuration?.toolProfile ?? 'general',
-    enabled: job?.enabled ?? (capabilities ? capabilities.executionSupported : true)
+    notificationPolicy: job?.configuration?.notificationPolicy ?? 'all_runs',
+    confirmToolMigration: false,
+    enabled: job?.configuration?.toolProfile === 'code' ? false : job?.enabled ?? (capabilities ? capabilities.executionSupported : true)
   }
 }
 export function scheduleFromDraft(draft: AutomationDraft): CronSchedule {
@@ -118,13 +119,17 @@ export function draftErrors(draft: AutomationDraft, capabilities: CronCapabiliti
 }
 /** Names/metadata can be edited without replacing the legacy null/0 timeout. */
 export function automationWriteBody(draft: AutomationDraft, capabilities: CronCapabilities | null, job?: AutomationJob): object {
+  const migrating = job?.configuration?.toolProfile === 'code'
+  if (migrating && (!draft.confirmToolMigration || job.revision === undefined)) {
+    throw new Error('请先确认旧版工具范围变更，保存后计划将保持暂停。')
+  }
   const errors = draftErrors(draft, capabilities)
   if (Object.keys(errors).length) throw new Error(Object.values(errors)[0])
   const seconds = Number(draft.timeoutPreset === 'unlimited' ? 0 : draft.timeoutPreset === 'custom' ? draft.customTimeout : draft.timeoutPreset)
   const thinkingMode = draft.thinking === 'off' ? false : draft.thinking === 'on' ? true : draft.thinking === 'auto' ? null : draft.thinking.trim()
   const common = { name: draft.name.trim(), message: draft.message.trim(), description: draft.description.trim(), thinkingMode,
     ...(!job || draft.timeoutChanged ? { timeoutSeconds: seconds > 0 ? seconds : null } : {}),
-    ...(!job || draft.enabled !== job.enabled ? { enabled: draft.enabled } : {}) }
+    ...(migrating ? { confirmToolMigration: true, enabled: false } : !job || draft.enabled !== job.enabled ? { enabled: draft.enabled } : {}) }
   if (!capabilities) {
     if (job?.configuration) throw new Error('当前引擎无法安全编辑新版自动化，请重新连接支持 v2 的引擎。')
     return { ...common, cronExpr: draft.expression.trim(), sessionId: job?.sessionId || draft.sessionId }
@@ -132,7 +137,7 @@ export function automationWriteBody(draft: AutomationDraft, capabilities: CronCa
   const target: CronConfigurationV2['target'] = draft.target === 'session' ? { kind: 'session', sessionId: draft.sessionId }
     : draft.target === 'workspace' ? { kind: 'workspace', sourceSessionId: draft.sourceSessionId } : { kind: 'standalone' }
   return { ...common, ...(draft.target === 'session' ? {} : draft.agentId ? { agentId: draft.agentId } : job?.agentId ? { agentId: null } : {}), configuration: {
-    version: 2, schedule: scheduleFromDraft(draft), target, notificationPolicy: draft.notificationPolicy, toolProfile: draft.toolProfile
+    version: 2, schedule: scheduleFromDraft(draft), target, notificationPolicy: draft.notificationPolicy, toolProfile: 'general'
   }, ...(job?.revision !== undefined ? { expectedRevision: job.revision } : {}) }
 }
 export function scheduleLabel(job: Pick<AutomationJob, 'configuration' | 'cronExpr'>): string {

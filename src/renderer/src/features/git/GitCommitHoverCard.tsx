@@ -12,6 +12,8 @@ import { createPortal } from 'react-dom'
 import type { GitCommitRef } from '@shared/git-types'
 import { compareRefs } from '@renderer/core/git/git-history-graph'
 import { Icon } from '@renderer/ui/icons'
+import { writeClipboardText } from '@renderer/core/clipboard'
+import { toast } from '@renderer/core/toast'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 
 /** 卡片只用到提交这几个字段：提交历史（GitLogEntry）与文件时间线条目都能直接喂进来 */
@@ -123,13 +125,13 @@ export function GitCommitHoverCard({
   if (!motion.present || !commit) return null
 
   const copyHash = (): void => {
-    void navigator.clipboard.writeText(commit.hash)
+    void writeClipboardText(commit.hash).catch(() => toast.error('复制失败，请重试'))
   }
 
   /** 复制完整提交说明（subject + body） */
   const copyMessage = (): void => {
     const text = commit.body ? `${commit.subject}\n${commit.body}` : commit.subject
-    void navigator.clipboard.writeText(text)
+    void writeClipboardText(text).catch(() => toast.error('复制失败，请重试'))
   }
 
   return createPortal(

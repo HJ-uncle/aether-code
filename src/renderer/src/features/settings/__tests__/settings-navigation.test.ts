@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { getSectionRequest, openAppSettings, resolveSettingsSection } from '../app-settings-navigation'
 import { searchSettings } from '../settings-registry'
+import type { CronCapabilities, CronConfigurationV2 } from '@shared/automation'
+import type { AutomationJob } from '../../automations/automation-client'
 import { automationWriteBody, createAutomationDraft, draftErrors } from '../../automations/automation-draft'
 
 describe('settings section consolidation & backward compatibility', () => {
@@ -53,12 +55,11 @@ describe('settings section consolidation & backward compatibility', () => {
   })
 
   it('preserves automation backend fields while using plain Chinese validation errors', () => {
-    const capabilities = {
-      executionSupported: true,
-      runHistory: true,
-      schedules: ['once', 'interval', 'calendar', 'legacy'] as Array<'once' | 'interval' | 'calendar' | 'legacy'>,
-      targets: ['session', 'standalone', 'workspace'] as Array<'session' | 'standalone' | 'workspace'>,
-      notificationPolicies: ['all_runs', 'on_alert', 'silent'] as Array<'all_runs' | 'on_alert' | 'silent'>
+    const capabilities: CronCapabilities = {
+      version: 2, executionSupported: true, runHistory: true, ownedCancellation: true, persistentNotifications: true,
+      overlapPolicy: 'skip', missedRunPolicy: 'skip', manualRun: false, authEnabledDispatch: false,
+      schedules: ['once', 'interval', 'calendar', 'legacy'], targets: ['session', 'standalone', 'workspace'],
+      notificationPolicies: ['all_runs', 'on_alert', 'silent']
     }
     const draft = createAutomationDraft({ capabilities })
     draft.target = 'session'
@@ -72,9 +73,21 @@ describe('settings section consolidation & backward compatibility', () => {
     draft.name = '每日巡检'
     draft.message = '检查依赖更新'
     draft.target = 'standalone'
-    draft.toolProfile = 'code'
-    const body = automationWriteBody(draft, capabilities) as { configuration: { toolProfile: string; target: { kind: string } } }
-    expect(body.configuration.toolProfile).toBe('code')
+    draft.agentId = 'builtin:developer'
+    const body = automationWriteBody(draft, capabilities) as { agentId: string; configuration: CronConfigurationV2 }
+    expect(body.agentId).toBe('builtin:developer')
+    expect(body.configuration.toolProfile).toBe('general')
     expect(body.configuration.target.kind).toBe('standalone')
+    expect(draft).not.toHaveProperty('toolProfile')
+    const oldJob: AutomationJob = { id: 'legacy', name: draft.name, message: draft.message, enabled: true, revision: 7, createdAt: 0,
+      configuration: { ...body.configuration, toolProfile: 'code' } }
+    expect(createAutomationDraft({ job: oldJob, capabilities })).toMatchObject({ enabled: false, confirmToolMigration: false })
+    expect(() => automationWriteBody(draft, capabilities, oldJob)).toThrow('工具范围')
+    draft.confirmToolMigration = true
+    expect(automationWriteBody(draft, capabilities, oldJob)).toMatchObject({ confirmToolMigration: true, enabled: false, expectedRevision: 7,
+      agentId: 'builtin:developer', configuration: { toolProfile: 'general' } })
+    draft.target = 'session'
+    draft.sessionId = 'existing'
+    expect(automationWriteBody(draft, capabilities)).not.toHaveProperty('agentId')
   })
 })

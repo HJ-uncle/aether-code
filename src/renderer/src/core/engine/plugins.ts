@@ -1,19 +1,46 @@
-import { abortStream, acknowledgeStream, onStreamEvent, requestOrThrow, startStream } from './client'
+import { abortStream, acknowledgeStream, EngineRequestError, onStreamEvent, requestOrThrow, startStream } from './client'
 import { getEngineSource, getExpectedEngine, subscribeEngineSource } from './source'
 import type { PluginContributions } from '@shared/plugin-contributions'
 import type { RootPending } from '@shared/root-run'
 
-export interface PluginTool { name: string; description: string; inputSchema: Record<string, unknown>; entry: string }
+export interface PluginTool {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  kind?: 'node' | 'http'
+  entry?: string
+  exportName?: string
+  executionMode?: 'ephemeral' | 'persistent'
+}
 export interface PluginManifest {
-  apiVersion: 1; id: string; name: string; version: string; description: string; runtime: 'node'; tools: PluginTool[]; contributes?: PluginContributions
+  apiVersion: 1; id: string; name: string; version: string; description: string; runtime: 'node'
+  executionMode?: 'ephemeral' | 'persistent'
+  engines?: { aether?: string }
+  network?: { allowHosts?: string[] }
+  tools: PluginTool[]; contributes?: PluginContributions
+  permissions?: { requested: string[] }
+}
+export interface PluginPermissionDiff { retained: string[]; added: string[]; removed: string[] }
+export interface PluginImportUpgradeInfo { existingVersion: string; existingRevision: number; sameOrigin: boolean; diff: PluginPermissionDiff }
+export interface PluginInstallOptions {
+  mode?: 'draft' | 'enable'
+  grantedPermissions?: string[]
+  allowAiAutoInvoke?: boolean
+  allowUpgrade?: boolean
+  confirmOriginChange?: boolean
 }
 export interface PluginRecord {
   id: string; name: string; description: string; enabled: boolean; revision: number; publishedRevision?: number
   manifest: PluginManifest; files?: Record<string, string>; revisions: Array<{ revision: number; hash: string; createdAt: number }>
   source?: unknown; createdAt: number; updatedAt: number
+  permissionGrants?: string[]
+  permissionRevision?: number
+  reviewedRequestedPermissions?: string[]
+  allowAiAutoInvoke?: boolean
+  originFingerprint?: string
   agentDisabledTools?: string[]
 }
-export interface PluginImport { jobId: string; status: string; manifest?: PluginManifest; source?: unknown; requirements?: unknown; error?: string; failureStage?: 'prepare' | 'install' }
+export interface PluginImport { jobId: string; status: string; manifest?: PluginManifest; source?: unknown; requirements?: unknown; upgradeInfo?: PluginImportUpgradeInfo; error?: string; failureStage?: 'prepare' | 'install' }
 export interface PluginTemplateSummary { id: string; name: string; description: string }
 export interface PluginProtocol { apiVersion: 1; runtime: 'node'; [key: string]: string | number }
 export interface PluginTemplate extends PluginTemplateSummary { manifest: PluginManifest; files: Record<string, string>; protocol: PluginProtocol }
@@ -23,9 +50,17 @@ export interface PluginApplication {
   execution: { allowed: boolean; reason?: string }
   uiDocuments?: Record<string, string>
 }
+export interface PluginCapabilityTraceEntry {
+  capability: string
+  method: string
+  durationMs: number
+  ok: boolean
+  error?: string
+}
 export interface PluginInvocation {
   result: unknown; artifacts: Array<{ path: string; content: string; encoding?: 'utf8' | 'base64' }>; stderr: string; stderrTruncated?: boolean; durationMs: number
   plugin: { id: string; revision: number; hash: string }
+  capabilityTrace?: PluginCapabilityTraceEntry[]
 }
 /** A transient source directory opened in developer mode. It is intentionally
  * separate from PluginRecord: editing the directory must never create or
@@ -57,9 +92,47 @@ function validatePluginDevelopment(value: PluginDevelopmentOpenResult): PluginDe
   return value
 }
 export const pluginDevelopmentPath = (devSessionId: string): string => `/plugins/dev/${encodeURIComponent(devSessionId)}`
-export async function openPluginDevelopment(path: string): Promise<PluginDevelopmentOpenResult> {
-  const value = await requestOrThrow<PluginDevelopmentOpenResult>({ method: 'POST', path: '/plugins/dev/open', body: { path: path.trim(), watch: false } })
+export async function openPluginDevelopment(path: string, options: { watch?: boolean } = {}): Promise<PluginDevelopmentOpenResult> {
+  const value = await requestOrThrow<PluginDevelopmentOpenResult>({ method: 'POST', path: '/plugins/dev/open', body: { path: path.trim(), watch: options.watch ?? true } })
   return validatePluginDevelopment(value)
+}
+export function subscribePluginDevelopmentEvents(
+  devSessionId: string,
+  handlers: {
+    onReloaded: (value: PluginDevelopmentOpenResult) => void
+    onError?: (message: string) => void
+    onClosed?: () => void
+  },
+): () => void {
+  const streamId = `plugin-dev-${crypto.randomUUID()}`, source = getEngineSource(), expectedEngine = getExpectedEngine()
+  let disposed = false
+  const stop = (): void => {
+    if (disposed) return
+    disposed = true
+    eventsOff(); sourceOff()
+    void abortStream(streamId).catch(() => {})
+  }
+  const eventsOff = onStreamEvent(event => {
+    if (disposed || event.streamId !== streamId || source !== getEngineSource()) return
+    if (event.type !== 'payload' || !event.payload || typeof event.payload !== 'object' || !('devPluginEvent' in event.payload)) return
+    const payload = (event.payload as { devPluginEvent?: unknown }).devPluginEvent
+    if (!payload || typeof payload !== 'object' || !('type' in payload)) return
+    const item = payload as { type: string; message?: unknown; session?: unknown; examples?: unknown; application?: unknown }
+    if (item.type === 'reloaded') {
+      try { handlers.onReloaded(validatePluginDevelopment(item as unknown as PluginDevelopmentOpenResult)) }
+      catch (cause) { handlers.onError?.(cause instanceof Error ? cause.message : String(cause)) }
+    } else if (item.type === 'error' && typeof item.message === 'string') {
+      handlers.onError?.(item.message)
+    } else if (item.type === 'closed') {
+      stop()
+      handlers.onClosed?.()
+    }
+  })
+  const sourceOff = subscribeEngineSource(stop)
+  void startStream({ streamId, method: 'GET', path: `${pluginDevelopmentPath(devSessionId)}/events`, expectedEngine, body: null }).then(result => {
+    if (!result.ok && !disposed) stop()
+  }).catch(() => { if (!disposed) stop() })
+  return stop
 }
 export async function refreshPluginDevelopment(session: PluginDevelopmentSession): Promise<PluginDevelopmentOpenResult> {
   const value = await requestOrThrow<PluginDevelopmentOpenResult>({ method: 'POST', path: `${pluginDevelopmentPath(session.devSessionId)}/refresh`, body: {} })
@@ -166,13 +239,76 @@ function streamPluginRequest(path: string, body: Record<string, unknown>, option
   })
 }
 export const pluginApplicationPath = (id: string): string => `/plugins/runtime/apps/${encodeURIComponent(id)}`
-export async function getPluginApplication(id: string, revision: number): Promise<PluginApplication> {
-  const data = await requestOrThrow<{ application: PluginApplication }>({ method: 'GET', path: `${pluginApplicationPath(id)}?revision=${revision}` })
+export async function getPluginApplication(id: string, revision: number, options?: { includeDocuments?: boolean }): Promise<PluginApplication> {
+  const query = options?.includeDocuments === false ? `revision=${revision}&includeDocuments=0` : `revision=${revision}`
+  const data = await requestOrThrow<{ application: PluginApplication }>({ method: 'GET', path: `${pluginApplicationPath(id)}?${query}` })
   const application = data?.application
   if (!application || application.id !== id || application.revision !== revision || application.manifest?.id !== id ||
-    !Array.isArray(application.manifest.tools) || !application.manifest.tools.length || !Array.isArray(application.examples) || typeof application.execution?.allowed !== 'boolean')
+    !Array.isArray(application.manifest.tools) || !Array.isArray(application.examples) || typeof application.execution?.allowed !== 'boolean')
     throw new Error('插件运行信息无效，请刷新插件列表后重试。')
   return application
+}
+
+const UI_DOCUMENT_CACHE_LIMIT = 32
+const uiDocumentCache = new Map<string, string>()
+const uiDocumentPending = new Map<string, Promise<string>>()
+const uiDocumentCacheKey = (source: number, id: string, revision: number, hash: string, pageId: string): string => JSON.stringify([source, id, revision, hash, pageId])
+
+export function clearPluginUiDocumentCache(pluginId?: string): void {
+  if (!pluginId) { uiDocumentCache.clear(); uiDocumentPending.clear(); return }
+  for (const key of uiDocumentCache.keys()) {
+    try { if ((JSON.parse(key) as [number, string])[1] === pluginId) uiDocumentCache.delete(key) } catch { /* ignore */ }
+  }
+  for (const key of uiDocumentPending.keys()) {
+    try { if ((JSON.parse(key) as [number, string])[1] === pluginId) uiDocumentPending.delete(key) } catch { /* ignore */ }
+  }
+}
+
+/** Lazily fetch and LRU-cache a single UI document for a pinned published revision. */
+export async function getPluginUiDocument(id: string, revision: number, hash: string, pageId: string): Promise<string> {
+  const source = getEngineSource()
+  const key = uiDocumentCacheKey(source, id, revision, hash, pageId)
+  const cached = uiDocumentCache.get(key)
+  if (cached !== undefined) {
+    uiDocumentCache.delete(key)
+    uiDocumentCache.set(key, cached)
+    return cached
+  }
+  const inflight = uiDocumentPending.get(key)
+  if (inflight) return inflight
+  const load = (async (): Promise<string> => {
+    try {
+      const data = await requestOrThrow<{ pluginId: string; revision: number; hash: string; pageId: string; document: string }>({
+        method: 'GET',
+        path: `${pluginApplicationPath(id)}/documents/${encodeURIComponent(pageId)}?revision=${revision}`,
+      })
+      if (data.pluginId !== id || data.revision !== revision || data.hash !== hash || data.pageId !== pageId || typeof data.document !== 'string')
+        throw new Error('插件页面文档与当前版本不一致，请重新打开插件。')
+      return data.document
+    } catch (error) {
+      // Backward compatibility: older engines without /documents/:pageId fall back to full application read.
+      if (error instanceof EngineRequestError && (error.code === 404 || error.code === 405)) {
+        const full = await getPluginApplication(id, revision, { includeDocuments: true })
+        const doc = full.uiDocuments?.[pageId]
+        if (typeof doc === 'string') return doc
+      }
+      throw error
+    }
+  })().then(document => {
+    if (source === getEngineSource()) {
+      uiDocumentCache.delete(key)
+      uiDocumentCache.set(key, document)
+      while (uiDocumentCache.size > UI_DOCUMENT_CACHE_LIMIT) {
+        const oldest = uiDocumentCache.keys().next().value
+        if (oldest !== undefined) uiDocumentCache.delete(oldest)
+      }
+    }
+    return document
+  }).finally(() => {
+    if (uiDocumentPending.get(key) === load) uiDocumentPending.delete(key)
+  })
+  uiDocumentPending.set(key, load)
+  return load
 }
 export async function invokePluginApplication(application: PluginApplication, tool: string, args: Record<string, unknown>, sessionId?: string | null, hostContext?: Record<string, string>): Promise<PluginInvocation> {
   const result = await requestOrThrow<PluginInvocation>({ method: 'POST', path: `${pluginApplicationPath(application.id)}/invoke`, body: { revision: application.revision, tool, args, ...(sessionId ? { sessionId } : {}), ...(hostContext && Object.keys(hostContext).length ? { hostContext } : {}) } })
@@ -181,6 +317,246 @@ export async function invokePluginApplication(application: PluginApplication, to
   return result
 }
 export const pluginPath = (id: string): string => `/plugins/${encodeURIComponent(id)}`
+export async function grantPluginSessionPermission(
+  pluginId: string,
+  expectedRevision: number,
+  sessionId: string,
+  capability: string,
+): Promise<void> {
+  await requestOrThrow({
+    method: 'POST',
+    path: `${pluginPath(pluginId)}/permissions/session`,
+    body: { sessionId, expectedRevision, capability },
+  })
+}
+export async function setPluginAllowAiAutoInvoke(pluginId: string, allowAiAutoInvoke: boolean): Promise<PluginRecord> {
+  const data = await requestOrThrow<{ plugin: PluginRecord }>({
+    method: 'PATCH',
+    path: pluginPath(pluginId),
+    body: { allowAiAutoInvoke },
+  })
+  return data.plugin
+}
+export async function installPluginImport(jobId: string, options?: PluginInstallOptions): Promise<PluginRecord> {
+  const hasOptions = Boolean(options && Object.values(options).some(v => v !== undefined))
+  const data = await requestOrThrow<{ plugin: PluginRecord }>({
+    method: 'POST',
+    path: `/plugins/imports/${encodeURIComponent(jobId)}/install`,
+    ...(hasOptions ? { body: options } : {}),
+  })
+  return data.plugin
+}
+export interface PluginExportArchive {
+  fileName: string
+  base64: string
+  sha256: string
+  revision: number
+}
+export async function exportPluginArchiveZip(pluginId: string, revision?: number): Promise<PluginExportArchive> {
+  const query = revision ? `?revision=${revision}` : ''
+  const data = await requestOrThrow<{ archive: PluginExportArchive }>({
+    method: 'GET',
+    path: `${pluginPath(pluginId)}/export${query}`,
+  })
+  return data.archive
+}
+export interface PluginMarketSource {
+  id: string
+  name: string
+  url: string
+  enabled: boolean
+  allowInsecureLocal?: boolean
+}
+export interface PluginMarketItem {
+  id: string
+  name: string
+  version: string
+  description: string
+  author?: string
+  homepage?: string
+  tags?: string[]
+  uiKind?: 'native' | 'webview' | 'tool' | 'none'
+  engines?: { aether?: string }
+  requestedPermissions?: string[]
+  sourceId: string
+  sourceName: string
+  status: 'not_installed' | 'installed' | 'update_available' | 'incompatible'
+  installedVersion?: string
+  compatible: boolean
+  incompatibilityReason?: string
+}
+export interface PluginMarketCatalogue {
+  items: PluginMarketItem[]
+  sources: PluginMarketSource[]
+  errors: Array<{ sourceId: string; sourceName: string; message: string }>
+  fetchedAt: number
+}
+export async function listPluginMarketSources(): Promise<PluginMarketSource[]> {
+  const data = await requestOrThrow<{ sources: PluginMarketSource[] }>({ method: 'GET', path: '/plugins/market/sources' })
+  return data.sources ?? []
+}
+export async function savePluginMarketSources(sources: PluginMarketSource[]): Promise<PluginMarketSource[]> {
+  const data = await requestOrThrow<{ sources: PluginMarketSource[] }>({
+    method: 'PUT',
+    path: '/plugins/market/sources',
+    body: { sources },
+  })
+  return data.sources ?? []
+}
+export async function listPluginMarketCatalogue(options: { hostVersion?: string; refresh?: boolean } = {}): Promise<PluginMarketCatalogue> {
+  const params = new URLSearchParams()
+  if (options.hostVersion) params.set('hostVersion', options.hostVersion)
+  if (options.refresh) params.set('refresh', '1')
+  const qs = params.toString()
+  return await requestOrThrow<PluginMarketCatalogue>({
+    method: 'GET',
+    path: `/plugins/market/catalogue${qs ? `?${qs}` : ''}`,
+  })
+}
+export async function previewMarketPlugin(input: {
+  sourceId: string
+  pluginId: string
+  hostVersion?: string
+  ignoreCompatibility?: boolean
+}): Promise<PluginImport> {
+  const data = await requestOrThrow<{ import: PluginImport }>({
+    method: 'POST',
+    path: '/plugins/market/preview',
+    body: input,
+  })
+  return data.import
+}
+export async function rollbackPluginRevision(
+  pluginId: string,
+  targetRevision: number,
+  expectedRevision?: number,
+): Promise<PluginRecord> {
+  const data = await requestOrThrow<{ plugin: PluginRecord }>({
+    method: 'POST',
+    path: `${pluginPath(pluginId)}/rollback`,
+    body: { targetRevision, ...(expectedRevision !== undefined ? { expectedRevision } : {}) },
+  })
+  return data.plugin
+}
+export interface PluginConnectorSecretStatus {
+  pluginId: string
+  connectorId: string
+  configuredKeys: string[]
+  authStatus: 'ready' | 'needs_auth'
+}
+export async function getPluginConnectorSecretStatus(pluginId: string, connectorId: string): Promise<PluginConnectorSecretStatus> {
+  return await requestOrThrow<PluginConnectorSecretStatus>({
+    method: 'GET',
+    path: `${pluginPath(pluginId)}/connectors/${encodeURIComponent(connectorId)}/secret`,
+  })
+}
+export async function setPluginConnectorSecret(pluginId: string, connectorId: string, secretKey: string, value: string): Promise<PluginConnectorSecretStatus> {
+  const data = await requestOrThrow<{ status: PluginConnectorSecretStatus }>({
+    method: 'PUT',
+    path: `${pluginPath(pluginId)}/connectors/${encodeURIComponent(connectorId)}/secret`,
+    body: { secretKey, value },
+  })
+  return data.status
+}
+export async function deletePluginConnectorSecret(pluginId: string, connectorId: string, secretKey?: string): Promise<void> {
+  const qs = secretKey ? `?secretKey=${encodeURIComponent(secretKey)}` : ''
+  await requestOrThrow({
+    method: 'DELETE',
+    path: `${pluginPath(pluginId)}/connectors/${encodeURIComponent(connectorId)}/secret${qs}`,
+  })
+}
+export interface PluginRuntimeDiagnostics {
+  workerPool: {
+    activeWorkers: number
+    maxWorkers: number
+    hitCount: number
+    coldStartCount: number
+    workers: Array<{ tenantId: string; pluginId: string; revision: number; pid?: number }>
+  }
+  background: unknown[]
+}
+export async function getPluginRuntimeDiagnostics(): Promise<PluginRuntimeDiagnostics> {
+  return await requestOrThrow<PluginRuntimeDiagnostics>({
+    method: 'GET',
+    path: '/plugins/runtime/diagnostics',
+  })
+}
+export async function resetPluginDiagnostics(pluginId: string): Promise<void> {
+  await requestOrThrow({
+    method: 'POST',
+    path: `${pluginPath(pluginId)}/diagnostics/reset`,
+  })
+}
+export interface PluginHostStreamEvent {
+  id: string
+  type: string
+  sessionId: string | null
+  payload: Record<string, unknown>
+  timestamp: number
+  sequence: number
+}
+export function subscribePluginHostEvents(
+  options: { sessionId?: string | null; cursor?: number },
+  handlers: {
+    onEvent: (event: PluginHostStreamEvent) => void
+    onUnsupported?: () => void
+    onError?: (message: string) => void
+  },
+): () => void {
+  const streamId = `plugin-host-events-${crypto.randomUUID()}`
+  const source = getEngineSource()
+  const expectedEngine = getExpectedEngine()
+  let disposed = false
+  const stop = (): void => {
+    if (disposed) return
+    disposed = true
+    eventsOff()
+    sourceOff()
+    void abortStream(streamId).catch(() => {})
+  }
+  const eventsOff = onStreamEvent(event => {
+    if (disposed || event.streamId !== streamId || source !== getEngineSource()) return
+    if (event.type === 'error') {
+      if (event.code === 404 || event.code === 405) {
+        stop()
+        handlers.onUnsupported?.()
+        return
+      }
+      handlers.onError?.(event.message)
+      return
+    }
+    if (event.type !== 'payload' || !event.payload || typeof event.payload !== 'object' || !('hostEvent' in event.payload)) return
+    const hostEvent = (event.payload as { hostEvent?: unknown }).hostEvent
+    if (!hostEvent || typeof hostEvent !== 'object') return
+    const item = hostEvent as Partial<PluginHostStreamEvent>
+    if (typeof item.sequence === 'number' && typeof item.type === 'string') {
+      handlers.onEvent(item as PluginHostStreamEvent)
+    }
+  })
+  const sourceOff = subscribeEngineSource(stop)
+  const params = new URLSearchParams()
+  if (options.sessionId) params.set('sessionId', options.sessionId)
+  if (typeof options.cursor === 'number' && options.cursor > 0) params.set('cursor', String(options.cursor))
+  const qs = params.toString()
+  void startStream({
+    streamId,
+    method: 'GET',
+    path: `/plugins/runtime/host-events${qs ? `?${qs}` : ''}`,
+    expectedEngine,
+    body: null,
+  }).then(result => {
+    if (!result.ok && !disposed) {
+      stop()
+      handlers.onUnsupported?.()
+    }
+  }).catch(() => {
+    if (!disposed) {
+      stop()
+      handlers.onUnsupported?.()
+    }
+  })
+  return stop
+}
 export async function listPlugins(): Promise<PluginRecord[]> {
   const data = await requestOrThrow<{ plugins: PluginRecord[] }>({ method: 'GET', path: '/plugins' })
   if (!Array.isArray(data?.plugins)) throw new Error('插件目录格式无效，请检查引擎版本。')

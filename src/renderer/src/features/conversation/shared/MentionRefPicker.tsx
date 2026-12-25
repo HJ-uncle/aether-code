@@ -13,6 +13,7 @@ import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { Icon } from '@renderer/ui/icons'
 import { isPluginToolkitId } from '@shared/toolkits'
 import { ToolkitIcon } from './toolkit-icons'
+import { filterExplicitMentionToolkits, parseExplicitMentionToolkitQuery } from './picker-boundary'
 import { isMotionInteractive } from '@renderer/ui/motion'
 import { isTopOverlay } from '@renderer/ui/overlay'
 import { usePickerPointerSelection } from '@renderer/ui/usePickerPointerSelection'
@@ -58,24 +59,24 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   const wasOpen = useRef(false)
   const keyword = showSearch ? search : query
   const agentAlias = agentMentionSearch(keyword)
+  const explicitToolkitQuery = onSelectToolkit ? parseExplicitMentionToolkitQuery(keyword) : null
   const materialOptions = useMaterialOptions(materials, keyword)
   const agents = useAgentReferences(keyword)
-  const files = useFileReferences(root, keyword, sessionId, open && agentAlias === null && (Boolean(sessionId) || !isRemoteEngine()))
-  const toolkits = useToolkitCatalogue(open && Boolean(onSelectToolkit), toolkitSessionId, toolkitAgentId, root)
-  const attachmentOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null ? [] : attachments
+  const files = useFileReferences(root, keyword, sessionId, open && agentAlias === null && explicitToolkitQuery === null && (Boolean(sessionId) || !isRemoteEngine()))
+  const toolkits = useToolkitCatalogue(open && Boolean(onSelectToolkit) && explicitToolkitQuery !== null, toolkitSessionId, toolkitAgentId, root)
+  const attachmentOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null || explicitToolkitQuery !== null ? [] : attachments
     .filter(reference => `${reference.label} ${reference.file.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))
-    .map(reference => ({ id: `attachment:${reference.id}`, kind: 'attachment', reference })), [attachments, keyword, agentAlias])
-  const historyOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null ? [] : historyImages
+    .map(reference => ({ id: `attachment:${reference.id}`, kind: 'attachment', reference })), [attachments, keyword, agentAlias, explicitToolkitQuery])
+  const historyOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null || explicitToolkitQuery !== null ? [] : historyImages
     .filter(reference => `${reference.label} ${reference.file.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))
-    .map(reference => ({ id: `history-image:${reference.id}`, kind: 'history-image', reference })), [historyImages, keyword, agentAlias])
-  const fileOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null ? [] : (keyword.trim() ? files.filtered : files.filtered.slice(0, 3))
-    .map(entry => ({ id: `${entry.isDir ? 'dir' : 'file'}:${entry.path}`, kind: 'file', entry })), [files.filtered, agentAlias, keyword])
-  const agentOptions = useMemo<ReferenceOption[]>(() => agents.filtered
-    .map(agent => ({ id: `agent:${agent.id}`, kind: 'agent', agent })), [agents.filtered])
-  const toolkitOptions = useMemo<ReferenceOption[]>(() => !onSelectToolkit ? [] : toolkits.items
-    .filter(toolkit => `${toolkit.name} ${toolkit.description} ${toolkit.id} ${isPluginToolkitId(toolkit.id) ? '已安装插件 插件工具包' : '平台管理能力 内置工具包'}`.toLowerCase().includes(keyword.replace(/[ \u00a0\u3000]+/g, ' ').trim().toLowerCase()))
-    .map(toolkit => ({ id: `toolkit:${toolkit.id}`, kind: 'toolkit', toolkitId: toolkit.id, name: toolkit.name, description: toolkit.description,
-      available: toolkit.available && toolkitSelectionReady, reason: toolkitSelectionReady ? toolkit.reason : '正在读取会话工具包选择…' })), [keyword, onSelectToolkit, toolkits.items, toolkitSelectionReady])
+    .map(reference => ({ id: `history-image:${reference.id}`, kind: 'history-image', reference })), [historyImages, keyword, agentAlias, explicitToolkitQuery])
+  const fileOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null || explicitToolkitQuery !== null ? [] : (keyword.trim() ? files.filtered : files.filtered.slice(0, 3))
+    .map(entry => ({ id: `${entry.isDir ? 'dir' : 'file'}:${entry.path}`, kind: 'file', entry })), [files.filtered, agentAlias, explicitToolkitQuery, keyword])
+  const agentOptions = useMemo<ReferenceOption[]>(() => explicitToolkitQuery !== null ? [] : agents.filtered
+    .map(agent => ({ id: `agent:${agent.id}`, kind: 'agent', agent })), [agents.filtered, explicitToolkitQuery])
+  // Toolkits live in `/` by default; only an explicit `@toolkit` prefix surfaces them here for compatibility.
+  const toolkitOptions = useMemo<ReferenceOption[]>(() => !onSelectToolkit ? [] : filterExplicitMentionToolkits(toolkits.items, keyword, toolkitSelectionReady),
+    [keyword, onSelectToolkit, toolkits.items, toolkitSelectionReady])
   const toolkitGroups = useMemo(() => [
     { name: '内置工具包', heading: '平台管理能力 · 内置工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && !isPluginToolkitId(option.toolkitId)) },
     { name: '插件工具包', heading: '已安装插件 · 插件工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && isPluginToolkitId(option.toolkitId)) },
@@ -165,17 +166,18 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
       {option.kind === 'toolkit' ? <span className="mention-ref-picker__check" aria-hidden="true">{enabled ? <Icon name="check" size={14} /> : null}</span> : null}
     </button>
   }
-  const hasFileScope = agentAlias === null && Boolean(root || sessionId)
+  const hasFileScope = agentAlias === null && explicitToolkitQuery === null && Boolean(root || sessionId)
   const showFiles = hasFileScope && (fileOptions.length > 0 || files.loading || files.error)
-  const showAgents = agentOptions.length > 0 || agents.loading || agents.error
-  const loading = agents.loading || toolkits.loading || (hasFileScope && files.loading)
+  const showAgents = explicitToolkitQuery === null && (agentOptions.length > 0 || agents.loading || agents.error)
+  const showToolkitStatus = explicitToolkitQuery !== null
+  const loading = (explicitToolkitQuery === null && agents.loading) || (showToolkitStatus && toolkits.loading) || (hasFileScope && files.loading)
   return <div ref={rootRef} className="mention-ref-picker">
     {showSearch ? <input className="mention-ref-picker__search ui-input ui-input--compact" aria-label="搜索引用" autoFocus value={search}
       aria-controls={`${id}-list`} aria-activedescendant={active ? optionId(active) : undefined}
-      placeholder="搜索素材、文件、附件、Agent 或工具包…" onChange={event => setSearch(event.target.value)} /> : null}
-    <div id={`${id}-list`} className="mention-ref-picker__list" role="listbox" aria-label="选择引用或工具包" aria-busy={loading}
+      placeholder="搜索素材、文件、附件或 Agent…" onChange={event => setSearch(event.target.value)} /> : null}
+    <div id={`${id}-list`} className="mention-ref-picker__list" role="listbox" aria-label="引用文件与对象" aria-busy={loading}
       aria-activedescendant={active ? optionId(active) : undefined}>
-      {materials && <MaterialOptionGroup notice={materials.notice}>{materialOptions.map(renderOption)}</MaterialOptionGroup>}
+      {explicitToolkitQuery === null && materials && <MaterialOptionGroup notice={materials.notice}>{materialOptions.map(renderOption)}</MaterialOptionGroup>}
       {attachmentOptions.length ? <div role="group" aria-label="当前附件" className="mention-ref-picker__group">
         <div className="mention-ref-picker__heading" aria-hidden="true">当前附件</div>{attachmentOptions.map(renderOption)}
       </div> : null}
@@ -196,9 +198,9 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
       {toolkitGroups.map(group => <div key={group.name} role="group" aria-label={group.name} className="mention-ref-picker__group">
         <div className="mention-ref-picker__heading" aria-hidden="true">{group.heading}</div>{group.items.map(renderOption)}
       </div>)}
-      {toolkits.loading ? <div className="mention-ref-picker__empty" role="status">正在加载工具包…</div> : toolkits.error ?
+      {showToolkitStatus && toolkits.loading ? <div className="mention-ref-picker__empty" role="status">正在加载工具包…</div> : showToolkitStatus && toolkits.error ?
         <div className="mention-ref-picker__empty" role="alert">{toolkits.error}<button type="button" data-mention-list-control className="mention-ref-picker__retry" onClick={toolkits.retry}>重试</button></div> : null}
-      {!options.length && !loading && !files.error && !agents.error && !toolkits.error ? <div className="mention-ref-picker__empty">没有匹配的引用或工具包</div> : null}
+      {!options.length && !loading && !files.error && !agents.error && !(showToolkitStatus && toolkits.error) ? <div className="mention-ref-picker__empty">{explicitToolkitQuery !== null ? '没有匹配的工具包' : '没有匹配的引用'}</div> : null}
     </div>
   </div>
 }

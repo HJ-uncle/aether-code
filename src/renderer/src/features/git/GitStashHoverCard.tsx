@@ -9,6 +9,8 @@ import { useLayoutEffect, useMemo, useRef, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import type { GitStashEntry } from '@shared/git-types'
 import { Icon } from '@renderer/ui/icons'
+import { writeClipboardText } from '@renderer/core/clipboard'
+import { toast } from '@renderer/core/toast'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 
 export interface GitStashHoverCardProps {
@@ -99,14 +101,14 @@ export function GitStashHoverCard({
 
   const copyHash = (): void => {
     if (!stash.hash) return
-    void navigator.clipboard.writeText(stash.hash)
+    void writeClipboardText(stash.hash).catch(() => toast.error('复制失败，请重试'))
   }
 
   /** 复制完整存储说明（去前缀后的展示文本；自定义消息原样） */
   const copyMessage = (): void => {
     const text = message || stash.message
     if (!text) return
-    void navigator.clipboard.writeText(text)
+    void writeClipboardText(text).catch(() => toast.error('复制失败，请重试'))
   }
 
   return createPortal(

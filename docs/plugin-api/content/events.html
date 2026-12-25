@@ -5,7 +5,8 @@
   console.log(event.sessionId, event.payload)
 })
 </code></pre>
-<p><code>eventName</code> 为下表名称或 <code>&quot;*&quot;</code>。<code>listener</code> 接收 <code>{ id, type, sessionId, payload, timestamp, sequence }</code>，其中 <code>timestamp</code> 为毫秒时间戳。SDK 每 1500ms 轮询拉取（单次最多 50 条），首次订阅可能回放近期缓冲事件；界面事件仅在存在订阅或 hooks 时才上报。</p>
+<p><code>eventName</code> 为下表名称或 <code>&quot;*&quot;</code>。<code>listener</code> 接收 <code>{ id, type, sessionId, payload, timestamp, sequence }</code>，其中 <code>timestamp</code> 为毫秒时间戳。</p>
+<p>桌面宿主优先通过引擎 SSE 事件流实时推送；若目标引擎不支持 SSE，自动回退至每 1500ms 轮询（单次最多 50 条）。首次订阅可能回放近期缓冲事件，界面事件仅在存在订阅或 hooks 时才上报。</p>
 <h2 id="unsubscribe">events.unsubscribe(id)</h2>
 <p>释放订阅，不返回业务数据。</p>
 <pre><code class="language-js">await $AE.events.unsubscribe(subscription)

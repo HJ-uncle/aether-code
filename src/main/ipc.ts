@@ -6,8 +6,8 @@
  *
  * 流式对话例外：SSE 需要主进程持续推送，用 start/abort + 事件通道实现。
  */
-import { app, dialog, ipcMain, session, shell, webContents, BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import { IPC } from '../shared/ipc'
+import { app, clipboard, dialog, ipcMain, nativeImage, session, shell, webContents, BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { IPC, MAX_CLIPBOARD_IMAGE_BYTES } from '../shared/ipc'
 import { readWindowVisibility } from './window-visibility'
 import { updateTaskbarCompletionBadge } from './window-taskbar'
 import {
@@ -1198,6 +1198,18 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   handleTrusted(IPC.invoke.fsCopy, '复制工作区路径', (_event, src: string, dest: string) =>
     fileService.copyPath(src, dest)
   )
+  handleTrusted(IPC.invoke.clipboardWriteText, '写入剪贴板', (_event, text: unknown) => {
+    if (typeof text !== 'string') throw new Error('剪贴板内容无效')
+    clipboard.writeText(text)
+  })
+  handleTrusted(IPC.invoke.clipboardWriteImage, '写入剪贴板图片', (_event, bytes: unknown) => {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) throw new Error('图片内容无效，无法复制到剪贴板')
+    if (bytes.byteLength > MAX_CLIPBOARD_IMAGE_BYTES) throw new Error('图片过大，请改用“保存图片”后复制文件')
+    // Preserve exact pixel dimensions on high-DPI displays instead of scaling as DIP.
+    const image = nativeImage.createFromBuffer(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { scaleFactor: 1 })
+    if (image.isEmpty()) throw new Error('图片内容无效，无法复制到剪贴板')
+    clipboard.writeImage(image)
+  })
   handleTrusted(IPC.invoke.fsTrash, '删除工作区路径', (_event, target: string) => fileService.trashPath(target))
   handleTrusted(IPC.invoke.fsStat, '读取工作区路径信息', (_event, target: string) => fileService.statPath(target))
   ipcMain.handle(IPC.invoke.fsReveal, async (event, target: unknown) => {

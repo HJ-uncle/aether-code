@@ -3,6 +3,7 @@ import { toast } from '@renderer/core/toast'
 import { Icon } from './icons'
 import { formatMediaClock, MediaScrubber } from './MediaScrubber'
 import { Popover } from './Popover'
+import { Select } from './Select'
 import { Spinner } from './ui-primitives'
 import './audio-player.css'
 
@@ -161,11 +162,18 @@ export function AudioPlayer({
                 setMuted(false)
               }} />
             </label>
-            <label className="audio-player__rate"><span>播放速度</span>
-              <select value={rate} onChange={event => setRate(Number(event.currentTarget.value))}>
-                {AUDIO_RATES.map(value => <option key={value} value={value}>{value}×</option>)}
-              </select>
-            </label>
+            <div className="audio-player__rate"><span>播放速度</span>
+              <Select
+                className="audio-player__rate-select"
+                ariaLabel="播放速度"
+                placement="up"
+                align="end"
+                width={112}
+                value={String(rate)}
+                options={AUDIO_RATES.map(value => ({ value: String(value), label: `${value}×` }))}
+                onChange={value => setRate(Number(value))}
+              />
+            </div>
           </Popover>
         </>}
       </div>}

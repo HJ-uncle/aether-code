@@ -143,10 +143,31 @@ export function cancelAttachmentUpload(requestId: string): Promise<void> {
   return bridge().engine.cancelAttachmentUpload(requestId)
 }
 
+/** 带结构化错误码的引擎请求异常，保持与 Error 的完全向后兼容。 */
+export class EngineRequestError extends Error {
+  readonly code: number
+  readonly errorCode?: string
+  readonly details?: Record<string, unknown>
+  readonly data: unknown
+  constructor(result: Pick<EngineRequestResult<unknown>, 'code' | 'message' | 'data'>) {
+    super(result.message || `请求失败（code ${result.code}）`)
+    this.name = 'EngineRequestError'
+    this.code = result.code
+    this.data = result.data
+    if (result.data && typeof result.data === 'object' && !Array.isArray(result.data)) {
+      const payload = result.data as Record<string, unknown>
+      if (typeof payload.errorCode === 'string' && payload.errorCode) this.errorCode = payload.errorCode
+      if (payload.details && typeof payload.details === 'object' && !Array.isArray(payload.details)) {
+        this.details = payload.details as Record<string, unknown>
+      }
+    }
+  }
+}
+
 /** 发起请求并在业务失败时抛错，适合「失败即中断」的调用场景 */
 export async function requestOrThrow<T = unknown>(input: EngineRequestInput): Promise<T> {
   const result = await request<T>(input)
-  if (!result.ok) throw new Error(result.message || `请求失败（code ${result.code}）`)
+  if (!result.ok) throw new EngineRequestError(result)
   return result.data as T
 }
 

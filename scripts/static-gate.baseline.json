@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "rules": [
+    "@typescript-eslint/await-thenable",
+    "@typescript-eslint/no-floating-promises",
+    "@typescript-eslint/no-misused-promises",
+    "no-empty",
+    "no-restricted-syntax"
+  ],
+  "totalViolations": 9,
+  "files": {
+    "src/main/lsp/server.ts": {
+      "no-empty": 2
+    },
+    "src/main/next-turn-dispatcher.ts": {
+      "@typescript-eslint/no-floating-promises": 5
+    },
+    "src/main/next-turn-engine-gateway.ts": {
+      "no-empty": 1
+    },
+    "src/renderer/src/features/sessions/runtime.ts": {
+      "@typescript-eslint/no-misused-promises": 1
+    }
+  }
+}

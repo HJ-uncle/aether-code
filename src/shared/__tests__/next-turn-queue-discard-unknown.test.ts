@@ -118,3 +118,119 @@ test('recovery identities remain reusable after abandon and after a legacy tombs
   expect(restored.removed).toHaveLength(0)
   expect(restored.entries[0]?.id).toBe(id)
 })
+
+const acceptedReceipt = {
+  runId: 'run-1',
+  turnId: 'turn-1',
+  userMessageId: 'user-1',
+  assistantMessageId: 'assistant-1'
+}
+
+test('accepted clears entry reason and auto-unpauses when admission-unknown triggered the pause', () => {
+  const before = makeUnknownState(true)
+  expect(before.paused).toBe(true)
+  expect(before.pauseReason).toBe('重试后仍未取得接纳回执；未继续发送')
+
+  const after = applyQueueMutation(before, {
+    kind: 'accepted',
+    id: 'e1',
+    receipt: acceptedReceipt,
+    at: 2000
+  })
+  expect(after.entries[0]?.phase).toBe('accepted')
+  expect('reason' in after.entries[0]!).toBe(false)
+  expect(after.paused).toBe(false)
+  expect(after.pauseReason).toBeUndefined()
+})
+
+test('accepted preserves manual user pause and failed-turn pause', () => {
+  let state = makeUnknownState(true)
+  state = applyQueueMutation(state, { kind: 'pause', reason: '用户暂停待发队列' })
+  const after = applyQueueMutation(state, {
+    kind: 'accepted',
+    id: 'e1',
+    receipt: acceptedReceipt,
+    at: 2000
+  })
+  expect(after.entries[0]?.phase).toBe('accepted')
+  expect('reason' in after.entries[0]!).toBe(false)
+  expect(after.paused).toBe(true)
+  expect(after.pauseReason).toBe('用户暂停待发队列')
+})
+
+test('accepted unpauses after recover-interrupted-submissions once receipt is confirmed', () => {
+  let state = createEmptyQueueState(scope)
+  state = applyQueueMutation(state, { kind: 'enqueue', id: 'e1', envelope: makeEnvelope('first'), at: 1000 })
+  state = applyQueueMutation(state, { kind: 'enqueue', id: 'e2', envelope: makeEnvelope('second'), at: 1001 })
+  state = applyQueueMutation(state, {
+    kind: 'claim',
+    id: 'e1',
+    entryRevision: 1,
+    at: 1002,
+    frozen: {
+      requestKey: 'req-1',
+      bodyDigest: 'a'.repeat(64),
+      entryRevision: 1,
+      wireBody: '{}',
+      anchor: { runId: 'run-0', attemptId: 'att-0', version: 1 }
+    }
+  })
+  state = applyQueueMutation(state, { kind: 'recover-interrupted-submissions', at: 1005 })
+  expect(state.paused).toBe(true)
+  expect(state.pauseReason).toBe('Unconfirmed admission requires reconciliation')
+
+  const after = applyQueueMutation(state, {
+    kind: 'accepted',
+    id: 'e1',
+    receipt: acceptedReceipt,
+    at: 2000
+  })
+  expect(after.paused).toBe(false)
+  expect(after.pauseReason).toBeUndefined()
+})
+
+test('terminal succeeded self-heals legacy accepted entry still carrying admission-unknown pauseReason', () => {
+  const before = makeUnknownState(true)
+  const legacyAccepted: NextTurnQueueState = {
+    ...before,
+    entries: before.entries.map((entry, idx) =>
+      idx === 0
+        ? {
+            ...entry,
+            phase: 'accepted',
+            receipt: acceptedReceipt
+          }
+        : entry
+    )
+  }
+  const after = applyQueueMutation(legacyAccepted, {
+    kind: 'terminal',
+    id: 'e1',
+    outcome: 'succeeded',
+    at: 3000
+  })
+  expect(after.entries[0]?.phase).toBe('terminal')
+  expect('reason' in after.entries[0]!).toBe(false)
+  expect(after.paused).toBe(false)
+  expect(after.pauseReason).toBeUndefined()
+})
+
+test('terminal failed still pauses remaining pending entries', () => {
+  const before = makeUnknownState(true)
+  const accepted = applyQueueMutation(before, {
+    kind: 'accepted',
+    id: 'e1',
+    receipt: acceptedReceipt,
+    at: 2000
+  })
+  expect(accepted.paused).toBe(false)
+
+  const failed = applyQueueMutation(accepted, {
+    kind: 'terminal',
+    id: 'e1',
+    outcome: 'failed',
+    at: 3000
+  })
+  expect(failed.paused).toBe(true)
+  expect(failed.pauseReason).toBe('上一轮执行失败，后续待发队列已自动暂停')
+})

@@ -108,7 +108,22 @@
 <tr>
 <td><code>tools</code></td>
 <td>是</td>
-<td>非空工具列表，见下表</td>
+<td>工具列表（支持 <code>.mjs/.ts/.mts</code> 入口或声明式 <code>kind: &quot;http&quot;</code> 工具）；纯界面插件若已声明 <code>contributes.pages</code>，允许 <code>tools: []</code></td>
+</tr>
+<tr>
+<td><code>executionMode</code></td>
+<td>否</td>
+<td>默认 <code>&quot;ephemeral&quot;</code>（每次启动独立进程）；设为 <code>&quot;persistent&quot;</code> 并配合 <code>$AE.defineTools()</code> 可启用安全隔离热进程池</td>
+</tr>
+<tr>
+<td><code>engines.aether</code></td>
+<td>否</td>
+<td>兼容宿主版本范围（如 <code>&quot;&gt;=1.2.0&quot;</code>），市场安装与预览时自动校验</td>
+</tr>
+<tr>
+<td><code>network.allowHosts</code></td>
+<td>否</td>
+<td>声明式 HTTP 工具允许访问的 HTTPS 主机白名单（自动拦截私网与回环地址防 SSRF）</td>
 </tr>
 <tr>
 <td><code>contributes</code></td>
@@ -173,7 +188,7 @@
 </ul>
 <h2 id="development-and-distribution">调试与分发</h2>
 <ul>
-  <li><strong>开发模式</strong>：仅支持<strong>本机桌面托管回环引擎</strong>且具备本机管理员身份（远端引擎请改用「导入」）。进入「插件 → 开发模式」，填写本机工程目录并点<strong>「打开开发工程」</strong>；顶部栏提供「在浏览器中打开」（仅 Webview）、「切换工程」与「重新读取本地插件」（源码变化而未刷新时会拒绝运行旧快照），下方可选择「开发模式绑定会话」或点「刷新可绑定会话」。含 <code>contributes.pages</code> 时显示<strong>「界面预览」「工具测试」「权限」</strong>三页签（纯工具插件仅显示「工具测试」「权限」），在「工具测试」点<strong>「运行本地代码」</strong>；<code>kind: "tool"</code> 页面仅在「工具测试」运行，不在「界面预览」渲染表单。</li>
+  <li><strong>开发模式</strong>：仅支持<strong>本机桌面托管回环引擎</strong>且具备本机管理员身份（远端引擎自动隐藏该入口，请改用「导入」）。进入「插件 → 开发模式」，可通过<strong>「选择目录」</strong>原生弹窗或手动填写本机工程目录后点<strong>「打开开发工程」</strong>；打开后默认启用文件监听并经 SSE 自动热重载最新修订与页面，顶部栏同时提供「在浏览器中打开」（仅 Webview）、「切换工程」与手动「重新读取本地插件」，下方可选择「开发模式绑定会话」或点「刷新可绑定会话」。含 <code>contributes.pages</code> 时显示<strong>「界面预览」「工具测试」「权限」</strong>三页签（纯工具插件仅显示「工具测试」「权限」），在「工具测试」点<strong>「运行本地代码」</strong>可实时查看耗时、返回结果、<code>stderr</code> 与 <code>$AE</code> 能力调用追踪；<code>kind: "tool"</code> 页面仅在「工具测试」运行，不在「界面预览」渲染表单。</li>
   <li><strong>导入插件</strong>：点击「插件 → 导入」，支持<strong>「GitHub」「本地目录」「ZIP 文件」</strong>三种来源，以及<strong>「Aether 原生插件」</strong>与<strong>「remark · Markdown 处理插件」</strong>两种格式（remark 格式安装时拉取依赖并禁用 npm 安装脚本；导出 ZIP 仅支持无 <code>node_modules</code> 的原生插件）。先点<strong>「预览插件」</strong>确认清单，再点<strong>「安装插件」</strong>；ZIP 批量导入支持「选择 ZIP」「导入所选（N）」，单次最多 20 个、单个 ≤ 20 MiB、总计 ≤ 50 MiB，支持根目录直接含 <code>aether-plugin.json</code> 或 <code>plugins/*.zip</code> 组合包。</li>
   <li><strong>新建、编辑、发布与列表管理</strong>：在插件列表页可执行「启用插件」开关、「编辑插件」「删除插件」「多选」「权限管理」「刷新插件」。编辑页顶部提供<strong>「导出插件 ZIP」</strong>（导出已保存的当前草稿修订，须先保存且无未保存修改）、<strong>「保存草稿」「发布并启用」</strong>，下方分为「概览」「工具清单」「源文件」「测试」（点「运行测试」；注意此处不注入 <code>$AE</code> 且不绑定会话，测平台 API 请用「开发模式」）、「权限」「版本」六个页签。</li>
 </ul>
@@ -186,5 +201,5 @@
   <li><strong>子进程环境变量隔离</strong>：Node 工具子进程采用最小白名单（Windows 仅透传 <code>SystemRoot</code>、<code>WINDIR</code>、<code>TEMP</code>、<code>TMP</code>；macOS/Linux 仅透传 <code>TMPDIR</code>、<code>LANG</code>、<code>LC_ALL</code>，不透传 <code>PATH</code>、<code>NODE_OPTIONS</code> 及任何密钥），工具不应依赖读取宿主 <code>.env</code>。</li>
   <li><strong><code>inputSchema</code> 校验范围</strong>：支持常用类型、枚举、必填、范围和组合校验；不支持 <code>$ref</code>、正则 <code>pattern</code>、<code>patternProperties</code>、<code>format</code>、<code>uniqueItems: true</code> 或异步校验，复杂业务校验写在工具入口中。</li>
   <li><strong>Schema 结构上限</strong>：根类型必须为 <code>object</code>，序列化后最多 64 KiB；JSON 结构最多 4096 个值、24 层深度，子 Schema 最多 256 个、16 层深度；单个组合最多 8 个分支、累计最多 32 个，单个 <code>enum</code> 最多 64 个值。校验不自动转换类型、填充默认值或删除额外参数。</li>
-  <li><strong>运行配额与日志预览</strong>：Node 工具和工程测试默认不强加执行时限、V8 内存、输入输出字节配额。运行中日志使用磁盘缓冲，返回的 <code>stderr</code> 为最多 64 KiB 尾部预览（<code>stderrTruncated: true</code> 表示省略了更早日志，不影响完整结果）。仅独立 <code>npm test</code> 支持设置 <code>AETHER_PLUGIN_TEST_TIMEOUT_MS</code>（非负整数毫秒）限定运行时间，省略或 <code>0</code> 不附加时限。</li>
+  <li><strong>运行配额与日志预览</strong>：Published / Dev 工具默认附带 30 秒空闲超时护栏（活跃 <code>$AE</code> 能力调用或流式输出自动续期，单次总上限 5 分钟；显式 <code>timeoutMs: 0</code> 可关闭），独立工程测试默认不强加执行时限。输入输出字节上限默认关闭，可通过环境变量 <code>AETHER_PLUGIN_MAX_INPUT_BYTES</code> / <code>AETHER_PLUGIN_MAX_OUTPUT_BYTES</code> / <code>AETHER_PLUGIN_MAX_STDERR_BYTES</code> 按需开启。运行中日志使用磁盘缓冲，返回的 <code>stderr</code> 为最多 64 KiB 尾部预览（<code>stderrTruncated: true</code> 表示省略了更早日志，不影响完整结果）。仅独立 <code>npm test</code> 支持设置 <code>AETHER_PLUGIN_TEST_TIMEOUT_MS</code>（非负整数毫秒）限定运行时间，省略或 <code>0</code> 不附加时限。</li>
 </ul>

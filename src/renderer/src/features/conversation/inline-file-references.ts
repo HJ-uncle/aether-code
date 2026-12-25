@@ -2,6 +2,7 @@ import type { ChatMessage, ToolActivity } from '../../core/engine/useChat'
 import { getMessageFinalResult } from '../../core/engine/final-result'
 import { mergeFileChanges } from '../../core/engine/tool-file-changes'
 import { sessionChangePathKey } from '../artifacts/file-changes'
+import type { ChatFileContext } from './shared/chat-link'
 
 export type SessionInlineFileResolver = (text: string) => string | undefined
 
@@ -158,4 +159,69 @@ export function buildSessionInlineFileResolver(messages: readonly ChatMessage[],
   }
   resolverStates.set(resolve, { scope, signature, evidence })
   return resolve
+}
+
+export interface InlineFileTurnGroup {
+  readonly id: string
+  readonly messages: readonly ChatMessage[]
+}
+
+interface TurnContextState {
+  scope: string
+  baseContext: ChatFileContext
+  group: InlineFileTurnGroup
+  prevResolver?: SessionInlineFileResolver
+  resolver: SessionInlineFileResolver
+}
+
+const turnContextStates = new WeakMap<ChatFileContext, TurnContextState>()
+
+/** Build per-turn file contexts using cumulative prefix evidence up to each turn.
+ * Later turns can still link files read/attached earlier, while settled turns keep
+ * stable resolver and ChatFileContext references and never reflow on future reads. */
+export function buildTurnInlineFileContexts(
+  groups: readonly InlineFileTurnGroup[],
+  baseContext: ChatFileContext,
+  previous?: Map<string, ChatFileContext>
+): Map<string, ChatFileContext> {
+  const scope = JSON.stringify([baseContext.sessionId, baseContext.workspaceRoot ? sessionChangePathKey(baseContext.workspaceRoot) : ''])
+  const next = new Map<string, ChatFileContext>()
+  const prefixMessages: ChatMessage[] = []
+  let prevResolver: SessionInlineFileResolver | undefined
+  let unchanged = previous !== undefined && previous.size === groups.length
+
+  for (const group of groups) {
+    for (const message of group.messages) prefixMessages.push(message)
+    const prevContext = previous?.get(group.id)
+    const prevState = prevContext ? turnContextStates.get(prevContext) : undefined
+    if (
+      prevContext &&
+      prevState &&
+      prevState.scope === scope &&
+      prevState.baseContext === baseContext &&
+      prevState.group === group &&
+      prevState.prevResolver === prevResolver
+    ) {
+      next.set(group.id, prevContext)
+      prevResolver = prevState.resolver
+      continue
+    }
+    const resolver = buildSessionInlineFileResolver(
+      prefixMessages,
+      baseContext.sessionId,
+      baseContext.workspaceRoot,
+      prevState?.resolver
+    )
+    if (prevContext && prevState && prevState.scope === scope && prevState.baseContext === baseContext && prevState.resolver === resolver) {
+      turnContextStates.set(prevContext, { scope, baseContext, group, prevResolver, resolver })
+      next.set(group.id, prevContext)
+    } else {
+      const context: ChatFileContext = { ...baseContext, resolveInlineFile: resolver }
+      turnContextStates.set(context, { scope, baseContext, group, prevResolver, resolver })
+      next.set(group.id, context)
+      unchanged = false
+    }
+    prevResolver = resolver
+  }
+  return unchanged && previous ? previous : next
 }

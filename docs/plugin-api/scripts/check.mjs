@@ -649,9 +649,10 @@ try {
     declaredMethods(ts, declaration, 'AetherPluginSDK'),
     'Node SDK runtime vs generated types'
   )
+  const NODE_ONLY_METHODS = new Set(['defineTools'])
   same(
     pageMethods,
-    [...nodeMethods, ...declaredMethods(ts, declaration, 'AetherPluginPageSDK')],
+    [...nodeMethods.filter((method) => !NODE_ONLY_METHODS.has(method)), ...declaredMethods(ts, declaration, 'AetherPluginPageSDK')],
     'Page runtime vs generated types'
   )
   same(
@@ -661,7 +662,8 @@ try {
   )
   frontendDeclarations(ts, contract.inventory)
   const docCode = (id) => documents.get(id).codes.join('\n')
-  for (const method of pageMethods) {
+  const allSdkMethods = [...new Set([...pageMethods, ...nodeMethods])]
+  for (const method of allSdkMethods) {
     const source = nodeMethods.includes(method)
       ? docCode('platform')
       : docCode('page') + '\n' + docCode('events')
@@ -676,7 +678,7 @@ try {
       .join('\n')
       .matchAll(/\$AE\.([a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)*)\s*\(/g)) {
       assert.ok(
-        pageMethods.includes(match[1]),
+        allSdkMethods.includes(match[1]),
         `${document.relative}: documented SDK method does not exist: ${match[1]}`
       )
     }
@@ -734,9 +736,15 @@ try {
   const nativeNode = nativeSource.statements.find(
     (item) => ts.isInterfaceDeclaration(item) && item.name.text === 'NativeNode'
   )
-  const nativeType = nativeNode?.members.find(
+  let nativeType = nativeNode?.members.find(
     (member) => member.name?.getText(nativeSource) === 'type'
   )?.type
+  if (nativeType && ts.isTypeReferenceNode(nativeType) && ts.isIdentifier(nativeType.typeName)) {
+    const alias = nativeSource.statements.find(
+      (item) => ts.isTypeAliasDeclaration(item) && item.name.text === nativeType.typeName.text
+    )
+    if (alias) nativeType = alias.type
+  }
   assert.ok(
     nativeType && ts.isUnionTypeNode(nativeType),
     'Missing frontend native component vocabulary'

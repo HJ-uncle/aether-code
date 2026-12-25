@@ -4,7 +4,7 @@ import { Marked } from 'marked'
 import type { ChatMessage, ToolActivity } from '../../renderer/src/core/engine/useChat'
 import type { EngineFileChange } from '../ipc'
 import type { FinalResult } from '../final-result'
-import { buildSessionInlineFileResolver } from '../../renderer/src/features/conversation/inline-file-references'
+import { buildSessionInlineFileResolver, buildTurnInlineFileContexts } from '../../renderer/src/features/conversation/inline-file-references'
 
 const sessionId = 'work-office'
 const root = 'D:/tasks/office'
@@ -204,4 +204,45 @@ test('text-only streaming updates compare message evidence without touching old 
   expect(second).toBe(first)
   expect(reads).toBe(before)
   expect(second('stable.docx')).toBe('stable.docx')
+})
+
+test('per-turn file contexts isolate settled turns from later reads while retaining earlier evidence', () => {
+  const base = { sessionId, workspaceRoot: root }
+  const firstRead = `${root}/first.tsx`
+  const secondRead = `${root}/second.tsx`
+  const turn1 = { id: 'turn-1', messages: [message({ id: 'a1', tools: [tool(firstRead)] })] }
+  const firstContexts = buildTurnInlineFileContexts([turn1], base)
+  const turn1Context = firstContexts.get('turn-1')!
+  expect(turn1Context.resolveInlineFile?.('first.tsx')).toBe(firstRead)
+  expect(turn1Context.resolveInlineFile?.('second.tsx')).toBeUndefined()
+
+  const turn2Streaming = { id: 'turn-2', messages: [message({ id: 'a2', content: 'thinking', status: 'streaming' })] }
+  const withStreaming = buildTurnInlineFileContexts([turn1, turn2Streaming], base, firstContexts)
+  expect(withStreaming.get('turn-1')).toBe(turn1Context)
+  expect(withStreaming.get('turn-2')?.resolveInlineFile?.('first.tsx')).toBe(firstRead)
+  expect(withStreaming.get('turn-2')?.resolveInlineFile?.('second.tsx')).toBeUndefined()
+
+  const turn2Delta = { id: 'turn-2', messages: [message({ id: 'a2', content: 'thinking more', status: 'streaming' })] }
+  const withDelta = buildTurnInlineFileContexts([turn1, turn2Delta], base, withStreaming)
+  expect(withDelta).toBe(withStreaming)
+  expect(withDelta.get('turn-1')).toBe(turn1Context)
+
+  const turn2Read = { id: 'turn-2', messages: [message({ id: 'a2', tools: [tool(secondRead)] })] }
+  const withNewRead = buildTurnInlineFileContexts([turn1, turn2Read], base, withDelta)
+  expect(withNewRead.get('turn-1')).toBe(turn1Context)
+  expect(withNewRead.get('turn-1')?.resolveInlineFile?.('second.tsx')).toBeUndefined()
+  expect(withNewRead.get('turn-2')).not.toBe(withDelta.get('turn-2'))
+  expect(withNewRead.get('turn-2')?.resolveInlineFile?.('first.tsx')).toBe(firstRead)
+  expect(withNewRead.get('turn-2')?.resolveInlineFile?.('second.tsx')).toBe(secondRead)
+
+  // Fresh full load produces the same per-turn visibility as incremental streaming.
+  const reloaded = buildTurnInlineFileContexts([turn1, turn2Read], base)
+  expect(reloaded.get('turn-1')?.resolveInlineFile?.('second.tsx')).toBeUndefined()
+  expect(reloaded.get('turn-2')?.resolveInlineFile?.('second.tsx')).toBe(secondRead)
+
+  // Changing session or workspace scope rebuilds every context without leaking old evidence.
+  const otherBase = { sessionId: 'other-session', workspaceRoot: root }
+  const switched = buildTurnInlineFileContexts([turn1, turn2Read], otherBase, withNewRead)
+  expect(switched.get('turn-1')).not.toBe(turn1Context)
+  expect(switched.get('turn-2')).not.toBe(withNewRead.get('turn-2'))
 })

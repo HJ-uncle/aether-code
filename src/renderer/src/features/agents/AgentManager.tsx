@@ -10,6 +10,7 @@ import { useModels } from '@renderer/core/engine/model-store'
 import { listKnowledgeBases, type KnowledgeBase } from '@renderer/core/engine/knowledge'
 import { sessionWorkspaceQuery } from '@renderer/core/workspace/fs-client'
 import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
+import { toast } from '@renderer/core/toast'
 import { Dialog } from '@renderer/ui/Dialog'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
@@ -23,7 +24,6 @@ import {
   subscribeAgentCatalogueChanges,
   visibleAgentToolCatalogue
 } from '@renderer/core/engine/agent-catalogue'
-import { TaskMenu } from '../sessions/TaskMenu'
 import { groupAgentTools, selectAgentToolGroup } from './agent-tool-groups'
 import {
   SESSION_AGENT_TEMPLATES,
@@ -512,8 +512,8 @@ export function AgentManager({
   const [resourceReload, setResourceReload] = useState(0)
   const [resources, setResources] = useState(resourceState)
   const [tab, setTab] = useState<EditorTab>('basics')
-  const [binding, setBinding] = useState<ResourceKey>('skills')
   const [templateId, setTemplateId] = useState('blank')
+  const loadedOnce = useRef(false)
   const templateBaseline = useRef<AgentTemplateContent>(SESSION_AGENT_TEMPLATES[0])
   const templateChanging = useRef(false)
   const editorGeneration = useRef(0)
@@ -561,7 +561,6 @@ export function AgentManager({
     initialDraft.current = next
     setDraft(next)
     setTab('basics')
-    setBinding('skills')
     setError(null)
   }
   useEffect(() => { if (newRequest > 0 && !busy && !draft) beginDraft() }, [newRequest])
@@ -612,15 +611,17 @@ export function AgentManager({
   useEffect(() => subscribeResourceCatalogueChanges(['skill', 'knowledge', 'mcp'], () => setResourceReload(value => value + 1)), [])
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
+    if (!loadedOnce.current) setLoading(true)
     setError(null)
     void requestOrThrow<AgentDefinition[] | { list?: AgentDefinition[] }>({
       method: 'GET',
       path: '/agents'
     })
       .then((result) => {
-        if (!cancelled && current())
+        if (!cancelled && current()) {
+          loadedOnce.current = true
           setAgents(listResult(result).filter((item) => item.id && item.name))
+        }
       })
       .catch((cause) => {
         if (!cancelled && current())
@@ -864,6 +865,7 @@ export function AgentManager({
       setDraft(null)
       initialDraft.current = null
       notifySessionAgentsChanged()
+      toast.success(`已保存 Agent「${result.name}」`)
     } catch (cause) {
       if (current()) setError(cause instanceof Error ? cause.message : '保存失败，请重试')
     } finally {
@@ -891,6 +893,7 @@ export function AgentManager({
       setAgents((previous) => previous.filter((item) => item.id !== agent.id))
       if (agent.id === selectedId) onSelect(null)
       notifySessionAgentsChanged()
+      toast.success(`已删除 Agent「${agent.name}」`)
     } catch (cause) {
       if (current()) setError(cause instanceof Error ? cause.message : '删除失败，请重试')
     } finally {
@@ -1119,37 +1122,24 @@ export function AgentManager({
             </section>
           </div>
         ) : tab === 'resources' ? (
-          <>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             <div className="work-agent-manager__section-title">
               <h2>工作资源</h2>
               <p>为 Agent 绑定技能、服务和知识。</p>
             </div>
-            <div className="work-agent-manager__resource-nav" aria-label="资源类型">
-              {(['skills', 'mcpServers', 'knowledgeBases'] as const).map((key) => (
-                <button
-                  type="button"
-                  key={key}
-                  aria-pressed={binding === key}
-                  className={binding === key ? 'is-selected' : ''}
-                  onClick={() => setBinding(key)}
-                >
-                  {resourceLabels[key]}
-                  <small>{draft[key].length}</small>
-                  {resources[key].error ? <span title="加载失败">!</span> : null}
-                </button>
-              ))}
-            </div>
-            <BindingGroup
-              key={binding}
-              title={resourceLabels[binding]}
-              options={resources[binding].options}
-              selected={draft[binding]}
-              onToggle={(id) => updateDraft({ [binding]: toggle(draft[binding], id) })}
-              state={resources[binding]}
-              onRetry={() => setResourceReload((value) => value + 1)}
-              disabled={busy}
-            />
-          </>
+            {(['skills', 'mcpServers', 'knowledgeBases'] as const).map((key) => (
+              <BindingGroup
+                key={key}
+                title={resourceLabels[key]}
+                options={resources[key].options}
+                selected={draft[key]}
+                onToggle={(id) => updateDraft({ [key]: toggle(draft[key], id) })}
+                state={resources[key]}
+                onRetry={() => setResourceReload((value) => value + 1)}
+                disabled={busy}
+              />
+            ))}
+          </div>
         ) : (
           <BindingGroup
             title="工具权限"
@@ -1327,32 +1317,27 @@ export function AgentManager({
                         >
                           使用
                         </button>
-                      ) : !locked ? (
-                        <button
-                          type="button"
-                          className="btn btn--sm"
-                          aria-label={`编辑 Agent ${agent.name}`}
-                          disabled={busy}
-                          onClick={() => void edit(agent)}
-                        >
-                          编辑
-                        </button>
                       ) : null}
-                      <TaskMenu
-                        label={`${agent.name}的操作`}
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        aria-label={`编辑 Agent ${agent.name}`}
+                        title="编辑 Agent"
                         disabled={busy}
-                        items={[
-                          { id: 'edit', label: '编辑 Agent', onSelect: () => void edit(agent) },
-                          {
-                            id: 'delete',
-                            label: '删除 Agent',
-                            danger: true,
-                            separatorBefore: true,
-                            disabled: locked && selectedId === agent.id,
-                            onSelect: () => void remove(agent)
-                          }
-                        ]}
-                      />
+                        onClick={() => void edit(agent)}
+                      >
+                        <Icon name="pencil" size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        aria-label={`删除 Agent ${agent.name}`}
+                        title="删除 Agent"
+                        disabled={busy || (locked && selectedId === agent.id)}
+                        onClick={() => void remove(agent)}
+                      >
+                        <Icon name="trash" size={14} />
+                      </button>
                     </div>
                   </li>
                 ))}

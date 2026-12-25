@@ -64,6 +64,11 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
   const [streamUrl, setStreamUrl] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const savingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (savingTimerRef.current) { clearTimeout(savingTimerRef.current); savingTimerRef.current = null }
+  }, [])
   const [attempt, setAttempt] = useState(0)
   const [resolvedVideoRatio, setResolvedVideoRatio] = useState<number>()
   const isVideo = asset.kind === 'video'
@@ -172,8 +177,10 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
   }
 
   const handleSave = async (): Promise<void> => {
-    if (saving) return
-    setSaving(true)
+    if (savingRef.current) return
+    savingRef.current = true
+    if (savingTimerRef.current) clearTimeout(savingTimerRef.current)
+    savingTimerRef.current = setTimeout(() => { savingTimerRef.current = null; setSaving(true) }, 150)
     try {
       const res = await saveMediaAssetToFile(sessionId, asset)
       if (res.saved) {
@@ -182,6 +189,8 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
     } catch (err) {
       toast.warning(err instanceof Error ? err.message : '另存失败，请重试')
     } finally {
+      if (savingTimerRef.current) { clearTimeout(savingTimerRef.current); savingTimerRef.current = null }
+      savingRef.current = false
       setSaving(false)
     }
   }

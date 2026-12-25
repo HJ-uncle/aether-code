@@ -140,8 +140,8 @@
   <li><strong>「对话偏好」弹窗</strong>：对话模式下点齿轮图标打开，内含 5 项控件——<strong>「本会话记忆」</strong>（三态下拉：本会话开启 / 本会话关闭 / 恢复默认）、<strong>「思考档位」</strong>（下拉选择或输入自定义档位；也可悬停在输入框下方的模型选择器上，拖动滑条调整。点击选择器仍可切换模型）、<strong>「显示思考」</strong>开关、<strong>「代码索引」</strong>状态与建库按钮与<strong>「安全模式」</strong>下拉框（详见 <a href="config-workbench.html#session-overrides">会话级覆盖偏好</a>）。</li>
   <li><strong>恢复或改绑工作区</strong>：遇到「原工作区不可用」时，可重试原目录，或点<a href="config-workspace.html#workspace-recovery">「打开新工作区」</a>进入独立新会话；若要保留原会话 ID、历史与草稿，可在「项目」中拖会话到另一项目标题，<a href="config-workspace.html#switch-workspace">显式改绑同一会话</a>。</li>
   <li><strong>附件上传与图片预览</strong>：可粘贴、拖入或通过附件按钮添加本地文件与图片。上传中的文件会先以卡片展示在输入区（图片显示本地预览缩略图，文档显示文件卡片），并以中文提示<strong>「等待上传」</strong>、<strong>「等待工作区就绪」</strong>、<strong>「正在上传…」</strong>或<strong>「上传失败」</strong>；处理中或存在失败项时，仍可继续输入正文或追加其他附件，但会暂停发送，直至上传完成或对失败项点击<strong>「重试」</strong> / <strong>「移除」</strong>。上传完成后的图片点击缩略图可看原图，重开会话后仍从原会话读取图片；缩略图加载失败时可点「重试」，此操作不会重新上传；原图若已删除，需要重新添加。</li>
-  <li><strong>输入 <code>/</code> 附加扩展资源</strong>：对话模式下键入 <code>/</code> 按顺序选择<strong>「技能」「MCP 服务」「知识库」</strong>附加到本轮（图像模式下禁用 <code>/</code>）。</li>
-  <li><strong>输入 <code>@</code> 精准引用</strong>：对话模式可选<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」「内置工具包」「插件工具包」</strong>。空关键词时文件默认展示前 3 条，输入关键词实时筛选；可用 <code>@agent</code> / <code>@智能体</code> 仅筛选协作 Agent。图像模式只展示图片候选。进入会话后，两种模式都能在「素材库」分组按名称或别名选图。候选包含跨工作区可用的共享素材，以及当前工作区的旧素材；不会列出其他项目的旧素材。共享库的自定义标签只用于库内多维筛选，不改变这里的名称／别名匹配和候选范围。见<a href="multimedia.html#project-material-library">共享素材库</a>。本地图片与文档仍可通过附件入口上传，图像模式只接受图片。</li>
+  <li><strong>输入 <code>/</code> 添加能力与知识</strong>：对话模式下键入 <code>/</code> 统一按分组选择<strong>「技能」「外部服务（MCP）」「工具包与插件」「知识库」</strong>（支持 <code>/skill</code>、<code>/mcp</code>、<code>/toolkit</code>、<code>/插件</code>、<code>/kb</code> 前缀筛选，空分组自动隐藏；图像模式下禁用 <code>/</code>）。</li>
+  <li><strong>输入 <code>@</code> 引用文件与对象</strong>：对话模式专注引用<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」</strong>（显式键入 <code>@toolkit</code> 仍保留向后兼容）。空关键词时文件默认展示前 3 条，输入关键词实时筛选；可用 <code>@agent</code> / <code>@智能体</code> 仅筛选协作 Agent。图像模式只展示图片候选。进入会话后，两种模式都能在「素材库」分组按名称或别名选图。候选包含跨工作区可用的共享素材，以及当前工作区的旧素材；不会列出其他项目的旧素材。共享库的自定义标签只用于库内多维筛选，不改变这里的名称／别名匹配和候选范围。见<a href="multimedia.html#project-material-library">共享素材库</a>。本地图片与文档仍可通过附件入口上传，图像模式只接受图片。</li>
 </ul>
 
 <h3 id="prompt-polish">内置「AI 润色」</h3>
@@ -245,6 +245,8 @@
   <li><strong>默认关闭，零常驻开销</strong>：未开启前不绑定局域网端口、不发组播包；开启后启用独立的 Ed25519 签名协同服务，桌面端本地主 API 依然只监听 <code>127.0.0.1</code>。</li>
   <li><strong>局域网自动发现与 6 位码安全配对</strong>：同网段已开启协同的设备会自动出现在「局域网附近发现」列表，服务器或跨网段设备也可手动输入地址或粘贴 <code>aether://pair?...</code> 链接。点击「生成配对码」创建 120 秒一次性 6 位码，完成双向公钥交换，并可随时调整对端信任等级（<code>view</code> / <code>sync</code> / <code>dispatch</code>）或解除配对。</li>
   <li><strong>多选会话比对与三档可选工作区同步</strong>：选中设备后自动比对两端会话差异（仅对端 / 对端较新 / 仅本机 / 本机较新 / 已同步 / 分叉）并识别同 Git 仓库亲和度。支持自由切换「拉取到本机」或「推送到对端」，并三选一决定工作区策略：<strong>仅上下文（秒传）</strong>、<strong>增量工作区（仅传变化文件，自动排除 <code>.git</code>、<code>node_modules</code> 与 <code>.env</code>）</strong>或<strong>完整工作区</strong>；单会话覆盖拉取同样支持右下角一键撤回。</li>
-  <li><strong>会话接力、能力调度与跨设备实时审批（Phase 3B）</strong>：切到「接力与远程调度」页签，可一键对所有具备 <code>dispatch</code> 权限的在线节点按标签、算力余量、空闲度、RTT 延迟与同 Git 仓库亲和度打分排序，自动选出最优节点执行整会话接力或远程子代理委派；执行期间通过单写者执行租约（<code>ExecutionLease</code> 与单调递增 fencing epoch）防止多端脑裂，并在本机抽屉内实时观测远端流式输出与待审批卡片，支持一键「允许 / 拒绝」安全透传回远端执行节点。</li>
-  <li><strong>弱网加密中继、分片断点续传、离线队列与设备唤醒（Phase 3C）</strong>：切到「中继、队列与唤醒」页签，可为位于 NAT 后的物联网/边缘节点配置反向 WSS 中继地址（全程采用 X25519 + AES-256-GCM + Ed25519 端到端加密，中继节点无法窥探明文）；弱网大包自动支持 512 KiB 分片断点续传与带宽限速；目标设备离线时任务可自动落盘进入本地离线异步队列并在上线时自动重放，并可为单台设备配置 Wake-on-LAN MAC 地址或唤醒 Webhook 实现一键唤醒。</li>
+  <li><strong>接力会话</strong>：把会话同步给另一台有调度权限的设备，不会自动运行任务。仅需传输内容时也可直接使用同步。</li>
+  <li><strong>远程委派</strong>：打开「高级 → 高级调度与远程委派记录」。只有在线、具备 <code>dispatch</code> 权限且明确支持任务执行的设备才参与自动选择。默认配对不会安装执行器；目标未配置执行器或版本过旧时，不能发起执行。</li>
+  <li><strong>判断进度</strong>：离线排队、同步成功和创建运行任务都不代表任务已完成。请按运行记录核对实际输出、审批请求和最终状态。旧版引擎返回的完成回执可能未经核实。</li>
+  <li><strong>弱网加密中继、分片断点续传、离线队列与设备唤醒（Phase 3C）</strong>：打开「高级」，可为位于 NAT 后的物联网/边缘节点配置反向 WSS 中继地址（全程采用 X25519 + AES-256-GCM + Ed25519 端到端加密，中继节点无法窥探明文）；弱网大包自动支持 512 KiB 分片断点续传与带宽限速；目标设备离线时任务可自动落盘进入本地离线异步队列并在上线时自动重放，并可为单台设备配置 Wake-on-LAN MAC 地址或唤醒 Webhook 实现一键唤醒。</li>
 </ul>

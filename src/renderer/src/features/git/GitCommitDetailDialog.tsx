@@ -12,6 +12,8 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
+import { writeClipboardText } from '@renderer/core/clipboard'
+import { toast } from '@renderer/core/toast'
 import type { GitCommitFileChange, GitCommitInfo, GitCommitRef } from '@shared/git-types'
 import {
   computeCommitDialogFileWindow,
@@ -170,14 +172,14 @@ export function GitCommitDetailDialog({
 
   const copyHash = (): void => {
     if (!info) return
-    void navigator.clipboard.writeText(info.hash)
+    void writeClipboardText(info.hash).catch(() => toast.error('复制失败，请重试'))
   }
 
   /** 复制完整提交说明（subject + body） */
   const copyMessage = (): void => {
     if (!info) return
     const text = info.body ? `${info.subject}\n${info.body}` : info.subject
-    void navigator.clipboard.writeText(text)
+    void writeClipboardText(text).catch(() => toast.error('复制失败，请重试'))
   }
 
   return (

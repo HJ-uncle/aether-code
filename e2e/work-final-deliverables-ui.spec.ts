@@ -13,6 +13,7 @@ import pptxgen from 'pptxgenjs'
 import mdiIcons from '@iconify-json/mdi/icons.json'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import type { RootRun } from '../src/shared/root-run'
+import { selectOption } from './fixtures/select'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import type { MediaJobRecord } from '../src/renderer/src/core/engine/media'
@@ -480,7 +481,10 @@ test.describe.serial('Work 最终交付附件列表', () => {
     await page.evaluate(({ key, sessions, activeTaskId, modelId }) => {
       const tasks = sessions.map(({ sessionId, title, lastAt }) => ({ id: sessionId, title, status: 'done', draft: '', createdAt: lastAt,
         updatedAt: lastAt, workspacePath: null, modelId, attachments: [], sources: [] }))
-      localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId }))
+      const state = { tasks, activeTaskId }
+      // Seed both the synchronous startup read and the later storage hydration.
+      localStorage.setItem(key, JSON.stringify(state))
+      if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
       localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 44 }))
     }, { key: 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin })),
@@ -2151,50 +2155,38 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
     }
     const delivery = deliveries()
-    const rail = delivery.getByRole('group', { name: '批量音视频缩略图', exact: true })
-    const imageRail = delivery.getByRole('group', { name: '批量图片缩略图', exact: true })
+    const filterTabs = delivery.getByRole('tablist', { name: '媒体类型筛选', exact: true })
+    const allItems = [...images, ...media]
+    const rail = delivery.getByRole('group', { name: '融合媒体缩略图', exact: true })
     const main = delivery.locator('figure.work-final-deliverables__media')
-    const thumb = (index: number): Locator => rail.getByRole('button', { name: `查看第 ${index + 1} 项：${media[index].name}`, exact: true })
+    const thumb = (index: number): Locator => rail.getByRole('button', { name: `查看第 ${index + 1} 项：${allItems[index].name}`, exact: true })
     const received = (): string[] => media.filter(item => streamedMedia.get(item.assetId)?.requested).map(item => item.assetId)
     const selected = async (index: number): Promise<void> => {
+      const mediaIndex = index - images.length
       await expect(rail.locator('[aria-pressed="true"]')).toHaveCount(1)
       await expect(thumb(index)).toHaveAttribute('aria-pressed', 'true')
       await expect(thumb(index)).toHaveAttribute('tabindex', '0')
-      await expect(main).toHaveAttribute('data-final-result-item', media[index].id)
-      const player = main.locator(index % 2 ? 'video' : 'audio')
+      await expect(main).toHaveAttribute('data-final-result-item', allItems[index].id)
+      const player = main.locator(mediaIndex % 2 ? 'video' : 'audio')
       await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.readyState)).toBeGreaterThan(0)
       await expect(delivery.locator('video, audio')).toHaveCount(1)
-      expect(streamedMedia.get(media[index].assetId)?.rangeRequested).toBe(true)
+      expect(streamedMedia.get(media[mediaIndex].assetId)?.rangeRequested).toBe(true)
     }
     const expectMatchingLayout = async (wide: boolean, kind: 'video' | 'audio'): Promise<void> => {
       await expect.poll(() => delivery.evaluate((section, kind) => {
         const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1
-        const measure = (label: string) => {
-          const rail = section.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
-          const figure = rail.previousElementSibling!
-          const stage = figure.querySelector<HTMLElement>('.work-delivery-gallery__stage')!
-          const caption = figure.querySelector<HTMLElement>('figcaption')!
-          const selectedThumb = rail.querySelector<HTMLElement>('[aria-pressed="true"]')!
-          const unselectedThumb = rail.querySelector<HTMLElement>('[aria-pressed="false"]')!
-          const preview = stage.getBoundingClientRect(), track = rail.getBoundingClientRect()
-          const styles = getComputedStyle(stage), railStyles = getComputedStyle(rail)
-          const selectedStyle = getComputedStyle(selectedThumb), unselectedStyle = getComputedStyle(unselectedThumb)
-          const gap = parseFloat(getComputedStyle(rail.parentElement!).gap)
-          const captionGap = caption.getBoundingClientRect().top - preview.bottom
-          return {
-            stage, preview, captionGap, gap,
-            radius: styles.borderTopLeftRadius, background: styles.backgroundColor,
-            direction: railStyles.flexDirection,
-            railAligned: railStyles.flexDirection === 'column'
-              ? near(track.left - preview.right, gap) && near(track.top, preview.top) && track.height <= preview.height + 1
-              : near(track.top - figure.getBoundingClientRect().bottom, gap) && near(track.left, preview.left) && near(track.width, preview.width),
-            thumbHeight: selectedThumb.getBoundingClientRect().height,
-            border: selectedStyle.borderTopColor, fill: selectedStyle.backgroundColor,
-            highlighted: selectedStyle.borderTopColor !== unselectedStyle.borderTopColor && selectedStyle.boxShadow !== 'none'
-          }
-        }
-        const image = measure('批量图片缩略图'), media = measure('批量音视频缩略图')
-        const player = media.stage.querySelector<HTMLElement>('.media-asset-player')!
+        const rail = section.querySelector<HTMLElement>('[aria-label="融合媒体缩略图"]')!
+        const figure = rail.previousElementSibling!
+        const stage = figure.querySelector<HTMLElement>('.work-delivery-gallery__stage')!
+        const caption = figure.querySelector<HTMLElement>('figcaption')!
+        const selectedThumb = rail.querySelector<HTMLElement>('[aria-pressed="true"]')!
+        const unselectedThumb = rail.querySelector<HTMLElement>('[aria-pressed="false"]')!
+        const preview = stage.getBoundingClientRect(), track = rail.getBoundingClientRect()
+        const styles = getComputedStyle(stage), railStyles = getComputedStyle(rail)
+        const selectedStyle = getComputedStyle(selectedThumb), unselectedStyle = getComputedStyle(unselectedThumb)
+        const gap = parseFloat(getComputedStyle(rail.parentElement!).gap)
+        const captionGap = caption.getBoundingClientRect().top - preview.bottom
+        const player = stage.querySelector<HTMLElement>('.media-asset-player')!
         const innerStage = player.querySelector<HTMLElement>('.media-asset-player__stage')!
         const playerBounds = player.getBoundingClientRect(), innerBounds = innerStage.getBoundingClientRect()
         const playerStyle = getComputedStyle(player), innerStyle = getComputedStyle(innerStage)
@@ -2204,47 +2196,47 @@ test.describe.serial('Work 最终交付附件列表', () => {
         const options = innerStage.querySelector('.audio-player [aria-label="音频播放选项"]')?.getBoundingClientRect()
         const transparent = 'rgba(0, 0, 0, 0)'
         return {
-          directions: [image.direction, media.direction],
-          stageSize: image.preview.height >= 168 && near(image.preview.left, media.preview.left)
-            && near(image.preview.width, media.preview.width) && near(image.preview.height, media.preview.height),
-          stageSkin: parseFloat(image.radius) > 0 && image.radius === media.radius
-            && image.background !== transparent && image.background === media.background,
-          railAligned: image.railAligned && media.railAligned && image.gap > 0 && near(image.gap, media.gap),
-          selectedStyle: image.highlighted && media.highlighted && image.border === media.border
-            && image.fill === media.fill && near(image.thumbHeight, media.thumbHeight),
-          captionGap: image.captionGap > 0 && near(image.captionGap, media.captionGap),
-          playerFillsStage: near(playerBounds.width, media.preview.width) && near(playerBounds.height, media.preview.height),
-          controlsFit: kind === 'video' ? !!video && near(innerBounds.width, media.preview.width)
-            && near(innerBounds.height, media.preview.height) && getComputedStyle(video).objectFit === 'contain'
+          direction: railStyles.flexDirection,
+          stageSize: preview.height >= 168 && preview.width > 0,
+          stageSkin: parseFloat(styles.borderTopLeftRadius) > 0 && styles.backgroundColor !== transparent,
+          railAligned: gap > 0 && (railStyles.flexDirection === 'column'
+            ? near(track.left - preview.right, gap) && near(track.top, preview.top) && track.height <= preview.height + 1
+            : near(track.top - figure.getBoundingClientRect().bottom, gap) && near(track.left, preview.left) && near(track.width, preview.width)),
+          selectedStyle: selectedStyle.borderTopColor !== unselectedStyle.borderTopColor && selectedStyle.boxShadow !== 'none',
+          captionGap: captionGap > 0,
+          playerFillsStage: near(playerBounds.width, preview.width) && near(playerBounds.height, preview.height),
+          controlsFit: kind === 'video' ? !!video && near(innerBounds.width, preview.width)
+            && near(innerBounds.height, preview.height) && getComputedStyle(video).objectFit === 'contain'
             : !!audio && !audio.controls && !!progress && !!options && progress.width > 20
-              && progress.left >= media.preview.left && options.right <= media.preview.right + 1,
+              && progress.left >= preview.left && options.right <= preview.right + 1,
           singleFrame: playerStyle.borderTopStyle === 'none' && playerStyle.backgroundColor === transparent
             && innerStyle.backgroundColor === transparent && innerStyle.boxShadow === 'none'
             && (!video || getComputedStyle(video.closest('.video-player')!).backgroundColor === transparent)
         }
       }, kind)).toEqual({
-        directions: wide ? ['column', 'column'] : ['row', 'row'],
+        direction: wide ? 'column' : 'row',
         stageSize: true, stageSkin: true, railAligned: true, selectedStyle: true, captionGap: true,
         playerFillsStage: true, controlsFit: true, singleFrame: true
       })
     }
     try {
-      result = { ...result, presentation: 'generated-image', items: [...images, ...media] }
+      result = { ...result, presentation: 'generated-image', items: allItems }
       await resize(1440)
       await page.reload()
       await main.scrollIntoViewIfNeeded()
-      await expect(rail.getByRole('button')).toHaveCount(6)
-      await expect(rail.locator('small')).toHaveText(['1', '2', '3', '4', '5', '6'])
+      await expect(filterTabs.getByRole('tab')).toHaveText(['全部 (8)', '图片 (2)', '视频 (3)', '音频 (3)'])
+      await expect(rail.getByRole('button')).toHaveCount(8)
+      await expect(rail.locator('small')).toHaveText(['1', '2', '3', '4', '5', '6', '7', '8'])
       await expect(rail.locator('video, audio')).toHaveCount(0)
       await expect(delivery.locator('details')).toHaveCount(0)
-      await selected(5)
-      await expect(thumb(0).locator('svg')).toHaveCount(1)
-      for (const index of [1, 3]) {
+      await selected(7)
+      await expect(thumb(2).locator('svg')).toHaveCount(1)
+      for (const index of [3, 5]) {
         await thumb(index).scrollIntoViewIfNeeded()
         await expect(thumb(index).locator('img')).toBeVisible()
       }
       expect(received()).toEqual([media[1].assetId, media[3].assetId, media[5].assetId])
-      const thumbnail = thumb(5).locator('img')
+      const thumbnail = thumb(7).locator('img')
       await expect.poll(() => thumbnail.evaluate((image: HTMLImageElement) => {
         const { width, height } = image.getBoundingClientRect()
         if (!image.complete || !image.naturalWidth || width <= 20 || height <= 20) return 'no thumbnail'
@@ -2270,8 +2262,8 @@ test.describe.serial('Work 最终交付附件列表', () => {
         await expectMatchingLayout(wide, 'video')
         await screenshot(main.locator('..'), `chat-video-gallery-${layout}`)
 
-        await thumb(0).click()
-        await selected(0)
+        await thumb(2).click()
+        await selected(2)
         await expectMatchingLayout(wide, 'audio')
         await expect(thumbnail).toBeAttached()
         expect(received()).toEqual([0, 1, 3, 5].map(i => media[i].assetId))
@@ -2280,7 +2272,6 @@ test.describe.serial('Work 最终交付附件列表', () => {
         const slider = main.getByRole('slider', { name: `调整音频进度：${name}`, exact: true })
         if (wide) {
           await screenshot(main.locator('..'), 'chat-audio-gallery-wide')
-          await screenshot(imageRail.locator('..'), 'chat-image-gallery-wide')
           await main.getByRole('button', { name: `播放音频：${name}`, exact: true }).click()
           await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.paused ? 0 : element.currentTime)).toBeGreaterThan(0.1)
           await main.getByRole('button', { name: `暂停音频：${name}`, exact: true }).click()
@@ -2296,7 +2287,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
           await volume.press('Home')
           await volume.press('ArrowRight')
           await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.volume)).toBeCloseTo(0.01, 2)
-          await options.getByRole('combobox', { name: '播放速度', exact: true }).selectOption('1.25')
+          await selectOption(options.getByRole('button', { name: '播放速度', exact: true }), '1.25', '1.25×')
           await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.playbackRate)).toBe(1.25)
           await page.keyboard.press('Escape')
           await expect(options).toHaveCount(0)
@@ -2320,14 +2311,14 @@ test.describe.serial('Work 最终交付附件列表', () => {
             ? 1 : Math.abs(element.currentTime / element.duration - 0.65))).toBeLessThan(0.08)
           await screenshot(main.locator('..'), 'chat-audio-gallery-narrow')
         }
-        await thumb(0).press('End')
-        await expect(thumb(5)).toBeFocused()
-        await selected(5)
+        await thumb(2).press('End')
+        await expect(thumb(7)).toBeFocused()
+        await selected(7)
       }
 
-      await thumb(5).press('ArrowLeft')
-      await expect(thumb(4)).toBeFocused()
-      await selected(4)
+      await thumb(7).press('ArrowLeft')
+      await expect(thumb(6)).toBeFocused()
+      await selected(6)
       expect(received()).toEqual([0, 1, 3, 4, 5].map(i => media[i].assetId))
       await expect(rail.locator('video, audio')).toHaveCount(0)
 

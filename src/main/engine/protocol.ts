@@ -243,20 +243,31 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   if (pathname.startsWith('/api/v1/plugins/')) {
     if (pathname === '/api/v1/plugins/runtime/changes') return method === 'GET' ? null : '插件目录变更订阅仅支持 GET。'
     if (pathname === '/api/v1/plugins/runtime/events') return method === 'POST' ? null : '插件宿主事件仅支持 POST。'
+    if (pathname === '/api/v1/plugins/runtime/host-events') return method === 'GET' ? null : '插件宿主事件流仅支持 GET。'
     if (pathname === '/api/v1/plugins/runtime/background') return method === 'GET' ? null : '插件后台状态仅支持 GET。'
+    if (pathname === '/api/v1/plugins/runtime/diagnostics') return method === 'GET' ? null : '插件运行诊断仅支持 GET。'
     if (pathname === '/api/v1/plugins/project/capabilities') return method === 'GET' ? null : '插件能力目录仅支持 GET。'
+    if (pathname === '/api/v1/plugins/market/sources') return method === 'GET' || method === 'PUT' ? null : '插件市场源仅支持 GET 或 PUT。'
+    if (pathname === '/api/v1/plugins/market/catalogue') return method === 'GET' ? null : '插件发现目录仅支持 GET。'
+    if (pathname === '/api/v1/plugins/market/preview') return method === 'POST' ? null : '插件市场预览仅支持 POST。'
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/export$/.test(pathname)) return method === 'GET' ? null : '插件导出仅支持 GET。'
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/rollback$/.test(pathname)) return method === 'POST' ? null : '插件回滚仅支持 POST。'
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/diagnostics\/reset$/.test(pathname)) return method === 'POST' ? null : '插件诊断重置仅支持 POST。'
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/connectors\/[a-z][a-z0-9-]{0,47}\/secret$/.test(pathname)) return ['GET', 'PUT', 'DELETE'].includes(method) ? null : '插件连接器凭据仅支持 GET、PUT 或 DELETE。'
     if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/agent-tools$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : '插件 Agent 工具仅支持 GET 或 PUT。'
     if (/^\/api\/v1\/plugins\/(?:[a-z0-9][a-z0-9-]{0,47}|dev\/[a-zA-Z0-9_-]+)\/agents\/[a-zA-Z0-9_-]+\/respond$/.test(pathname)) return method === 'POST' ? null : '插件任务确认仅支持 POST。'
     if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/permissions$/.test(pathname)) return method === 'PUT' ? null : '插件权限仅支持 PUT。'
+    if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/permissions\/session$/.test(pathname)) return method === 'POST' ? null : '插件临时会话权限仅支持 POST。'
     if (/^\/api\/v1\/plugins\/dev(?:\/|$)/.test(pathname)) {
       if (/^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/agent-tools$/.test(pathname)) return method === 'GET' || method === 'PUT' ? null : '开发插件 Agent 工具仅支持 GET 或 PUT。'
       if (/^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/permissions$/.test(pathname)) return method === 'PUT' ? null : '开发插件权限仅支持 PUT。'
+      if (/^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/events$/.test(pathname)) return method === 'GET' ? null : '开发插件热重载订阅仅支持 GET。'
       return method === 'POST' && (pathname === '/api/v1/plugins/dev/open' || /^\/api\/v1\/plugins\/dev\/[a-zA-Z0-9_-]+\/(?:refresh|invoke|close|capabilities\/(?:invoke|stream))$/.test(pathname)) ? null : '此插件开发路径或方法尚未接入远端服务。'
     }
     if (/^\/api\/v1\/plugins\/[a-z0-9][a-z0-9-]{0,47}\/capabilities\/(?:invoke|stream)$/.test(pathname)) return method === 'POST' ? null : '插件能力仅支持 POST。'
     if (pathname === '/api/v1/plugins/imports/preview-batch') return method === 'POST' ? null : '批量导入预览仅支持 POST。'
     if (/^\/api\/v1\/plugins\/runtime\/apps(?:\/|$)/.test(pathname)) {
-      return (method === 'GET' && /^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}$/.test(pathname))
+      return (method === 'GET' && (/^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}$/.test(pathname) || /^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}\/documents\/[a-z][a-z0-9-]{0,47}$/.test(pathname)))
         || (method === 'POST' && /^\/api\/v1\/plugins\/runtime\/apps\/[a-z0-9][a-z0-9-]{0,47}\/invoke$/.test(pathname)) ? null : '此插件运行路径或方法尚未接入远端服务。'
     }
     // Project templates use a separate namespace, preserving existing plugin IDs.

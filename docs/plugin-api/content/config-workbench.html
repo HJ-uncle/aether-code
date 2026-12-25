@@ -175,7 +175,7 @@
       <td>仅限 <code>external-cdp</code> 模式；严格校验为本机回环地址（<code>127.0.0.1</code> / <code>localhost</code> / <code>[::1]</code>，端口 <code>1024..65535</code>，禁用 HTTP 重定向并二次校验 WebSocket 端点），防 SSRF</td>
     </tr>
     <tr>
-      <td>允许接管外部已有标签<span class="cell-sub"><code class="code-wrap">browser.externalAutoAttachExistingTabs</code></span></td>
+      <td>允许接管外部已有标签<span class="cell-sub"><code class="code-wrap">browser.external<wbr>AutoAttach<wbr>ExistingTabs</code></span></td>
       <td>设置 → 功能 → 浏览器<span class="cell-sub">连接模式与外部登录态</span></td>
       <td class="nowrap"><code>false</code></td>
       <td>默认仅操作 Aether 新建的普通 <code>http(s)</code> 外部标签页，保护用户隐私页；外部模式下始终过滤 <code>chrome://</code> / <code>file://</code> / 扩展页，且禁止关闭非 Aether 创建或仅剩的最后一个标签</td>

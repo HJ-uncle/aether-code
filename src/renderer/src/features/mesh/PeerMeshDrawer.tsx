@@ -1,9 +1,12 @@
-import { Component, useCallback, useEffect, useMemo, useState, type ErrorInfo, type JSX, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type JSX, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useApp } from '@renderer/core/app-context'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import { pickFolder } from '@renderer/core/workspace/fs-client'
 import { Icon } from '@renderer/ui/icons'
+import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
+import { OverlayScope, useOverlay } from '@renderer/ui/overlay'
 import { Select, type SelectOption } from '@renderer/ui/Select'
 import type {
   CatalogDiffEntry,
@@ -403,16 +406,36 @@ export function PeerMeshDrawer({
     void refreshState()
   }), [refreshState])
 
-  // Close on Escape
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  const drawerRef = useRef<HTMLDivElement>(null)
+  const switchModalRef = useRef<HTMLDivElement>(null)
+  const drawerMotion = useMotionPresence(open)
+  const drawerOverlay = useOverlay({
+    open,
+    present: drawerMotion.present,
+    modal: true,
+    panelRef: drawerRef,
+    closeOnOutside: true,
+    closeOnEscape: true,
+    onClose: () => setOpen(false)
+  })
+  const switchPeerShown = useMotionValue(switchPeer)
+  const switchMotion = useMotionPresence(Boolean(switchPeer))
+  const switchOverlay = useOverlay({
+    open: Boolean(switchPeer),
+    present: switchMotion.present,
+    modal: true,
+    panelRef: switchModalRef,
+    ownerId: drawerOverlay.id,
+    closeOnOutside: !switchBusy,
+    closeOnEscape: !switchBusy,
+    onClose: () => { if (!switchBusy) setSwitchPeer(null) }
+  })
 
+  const activeRuns = runs.filter(
+    r => r.status === 'running' || r.status === 'waiting-approval' || (r.pendingApprovals ?? []).length > 0
+  )
+  // A fresh list is returned on every poll. Only a change of cadence should restart the timer.
+  const livePollMs = showAdvanced || activeRuns.length > 0 ? 1500 : 4000
   // Poll nearby discovery, live remote dispatch runs, and offline queue while drawer is open
   useEffect(() => {
     if (!open || !status?.running) return
@@ -435,10 +458,9 @@ export function PeerMeshDrawer({
       }).catch(() => undefined)
     }
     refreshLive()
-    const hasActiveRun = runs.some(r => r.status === 'running' || r.status === 'waiting-approval' || (r.pendingApprovals ?? []).length > 0)
-    const timer = window.setInterval(refreshLive, showAdvanced || hasActiveRun ? 1500 : 4000)
+    const timer = window.setInterval(refreshLive, livePollMs)
     return () => window.clearInterval(timer)
-  }, [open, status?.running, showAdvanced, runs])
+  }, [open, status?.running, livePollMs])
 
   // Countdown tick for active 6-digit pairing ticket
   useEffect(() => {
@@ -620,29 +642,39 @@ export function PeerMeshDrawer({
         sessionId: entry.sessionId,
         workspaceMode
       })
-      toast.success(`已交给 ${res.targetDisplayName} 继续执行`)
+      toast.success(`会话已接力至 ${res.targetDisplayName}，尚未启动任务`)
       setRuns(await listMeshDispatchRuns())
     } catch (err) {
-      toast.error(`交办执行失败：${err instanceof Error ? err.message : String(err)}`)
+      toast.error(`会话接力失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setHandoffingId(null)
     }
   }
 
-  if (!open) return null
+  if (!drawerMotion.present) return null
 
   const remainingSec = ticket ? Math.max(0, Math.ceil((ticket.expiresAt - nowTick) / 1000)) : 0
-  const activeRuns = runs.filter(
-    r => r.status === 'running' || r.status === 'waiting-approval' || (r.pendingApprovals ?? []).length > 0
-  )
   const pendingQueueCount = offlineQueue.filter(t => t.status === 'pending' || t.status === 'retrying').length
   const hasAdvancedActivity = pendingQueueCount > 0 || Boolean(relayStatus?.connected)
+  const unsafeReplay = !status?.verifiedDispatch && offlineQueue.some(task =>
+    (task.type === 'dispatch' || task.type === 'handoff') && (task.status === 'pending' || task.status === 'retrying'))
+  const dispatchBlock = !status?.verifiedDispatch ? '当前引擎无法确认远端执行能力，请先升级引擎。'
+    : !dispatchAutoSelect && !selectedPeer ? '请指定一台设备，或开启自动选择。'
+    : !dispatchAutoSelect && selectedPeer?.trustLevel !== 'dispatch' ? '指定设备未获远程委派权限。' : ''
   const canQuickHandoff = Boolean(selectedPeer && selectedPeer.trustLevel === 'dispatch' && diff?.peerOnline)
 
   const drawerContent = (
     <PeerMeshErrorBoundary onClose={() => setOpen(false)}>
-    <div className="peer-mesh-backdrop" onClick={() => setOpen(false)}>
-      <div className="peer-mesh-drawer" role="dialog" aria-label="局域网设备协同" onClick={e => e.stopPropagation()}>
+    <OverlayScope id={drawerOverlay.id}>
+    <div
+      className="peer-mesh-backdrop"
+      {...drawerMotion.motionProps}
+      {...drawerOverlay.layerProps}
+      style={{ zIndex: drawerOverlay.zIndex }}
+      data-motion-axis="y"
+      onClick={() => setOpen(false)}
+    >
+      <div ref={drawerRef} className="peer-mesh-drawer" role="dialog" aria-modal="true" aria-label="局域网设备协同" tabIndex={-1} onClick={e => e.stopPropagation()}>
         <div className="peer-mesh-header">
           <div className="peer-mesh-header__lead">
             <div className="peer-mesh-header__icon" aria-hidden="true">
@@ -718,8 +750,10 @@ export function PeerMeshDrawer({
                 type="button"
                 className="peer-mesh-btn"
                 onClick={() => {
-                  void navigator.clipboard.writeText(ticket.pairUrl)
-                  toast.success('已复制配对链接，可在另一台设备直接粘贴配对')
+                  void writeClipboardText(ticket.pairUrl).then(
+                    () => toast.success('已复制配对链接，可在另一台设备直接粘贴配对'),
+                    () => toast.error('复制失败，请重试')
+                  )
                 }}
               >
                 <Icon name="copy" size={13} />
@@ -1049,13 +1083,14 @@ export function PeerMeshDrawer({
                       <button
                         type="button"
                         className="peer-mesh-btn"
-                        disabled={drainingQueue || offlineQueue.length === 0}
+                        disabled={drainingQueue || offlineQueue.length === 0 || unsafeReplay}
+                        title={unsafeReplay ? '请先升级引擎，确认目标设备具备执行能力后再重试。' : undefined}
                         onClick={async () => {
                           setDrainingQueue(true)
                           try {
                             const stats = await drainMeshOfflineQueue({ forceImmediate: true })
                             setOfflineQueue(await listMeshOfflineQueue())
-                            toast.info(`队列重放完成：成功 ${stats.delivered} / 失败 ${stats.failed}`)
+                            toast.info(`队列重放：已送达 ${stats.delivered} / 失败 ${stats.failed}，送达不代表任务完成`)
                           } finally {
                             setDrainingQueue(false)
                           }
@@ -1161,7 +1196,7 @@ export function PeerMeshDrawer({
                         <button
                           type="button"
                           className="peer-mesh-btn"
-                          disabled={scheduling}
+                          disabled={scheduling || !status?.verifiedDispatch}
                           onClick={async () => {
                             setScheduling(true)
                             try {
@@ -1202,6 +1237,7 @@ export function PeerMeshDrawer({
                         </div>
                       )}
 
+                      <div className="peer-mesh-field__hint">{dispatchBlock || '仅支持已配置任务执行器的设备。离线排队和会话同步不代表已执行。'}</div>
                       <div className="peer-mesh-form-grid peer-mesh-divider-row">
                         <input
                           className="peer-mesh-input"
@@ -1240,7 +1276,7 @@ export function PeerMeshDrawer({
                         <button
                           type="button"
                           className="peer-mesh-btn peer-mesh-btn--primary"
-                          disabled={dispatching || !dispatchSessionId.trim() || !dispatchPrompt.trim()}
+                          disabled={Boolean(dispatchBlock) || dispatching || !dispatchSessionId.trim() || !dispatchPrompt.trim()}
                           onClick={async () => {
                             setDispatching(true)
                             try {
@@ -1259,7 +1295,7 @@ export function PeerMeshDrawer({
                               if (res.queuedTask) {
                                 toast.info(`目标节点离线，任务已进入离线队列`)
                               } else if (res.run) {
-                                toast.success(`已委派至 ${res.run.targetDisplayName}`)
+                                toast.success(`已在 ${res.run.targetDisplayName} 创建运行任务`)
                               }
                               setDispatchPrompt('')
                               setRuns(await listMeshDispatchRuns())
@@ -1281,7 +1317,7 @@ export function PeerMeshDrawer({
                             <div key={run.runId} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                               <div className="peer-mesh-card-head">
                                 <span style={{ fontSize: 12, fontWeight: 500 }}>
-                                  {run.targetDisplayName} · {run.sessionId} ({run.status})
+                                  {run.targetDisplayName} · {run.sessionId} ({run.status === 'completed' && !status?.verifiedDispatch ? '旧版回执，执行结果未核实' : run.status})
                                 </span>
                                 {(run.status === 'running' || run.status === 'waiting-approval') && (
                                   <button
@@ -1442,11 +1478,11 @@ export function PeerMeshDrawer({
                                   type="button"
                                   className="peer-mesh-btn peer-mesh-btn--xs"
                                   disabled={handoffingId === entry.sessionId}
-                                  title={`把这条会话交给 ${selectedPeer.displayName} 继续运行`}
+                                  title={`将会话接力至 ${selectedPeer.displayName}，不自动执行任务`}
                                   onClick={() => void handleQuickHandoff(entry)}
                                 >
                                   <Icon name="sparkles" size={11} />
-                                  <span>{handoffingId === entry.sessionId ? '交办中…' : '让这台设备跑'}</span>
+                                  <span>{handoffingId === entry.sessionId ? '接力中…' : '接力会话'}</span>
                                 </button>
                               )}
                               <span className={`peer-mesh-badge peer-mesh-badge--${entry.status}`}>
@@ -1544,23 +1580,31 @@ export function PeerMeshDrawer({
         )}
       </div>
 
-      {switchPeer && (
+      {switchMotion.present && switchPeerShown && (
+        <OverlayScope id={switchOverlay.id}>
         <div
           className="peer-mesh-modal-backdrop"
+          {...switchMotion.motionProps}
+          {...switchOverlay.layerProps}
+          style={{ zIndex: switchOverlay.zIndex }}
+          data-motion-axis="y"
           onClick={e => {
             e.stopPropagation()
             if (!switchBusy) setSwitchPeer(null)
           }}
         >
           <div
+            ref={switchModalRef}
             className="peer-mesh-modal"
             role="dialog"
-            aria-label={`切换为「${switchPeer.displayName}」的引擎`}
+            aria-modal="true"
+            aria-label={`切换为「${switchPeerShown.displayName}」的引擎`}
+            tabIndex={-1}
             onClick={e => e.stopPropagation()}
           >
             <div className="peer-mesh-modal__title">
               <Icon name="plug" size={16} />
-              <span>切换为「{switchPeer.displayName}」的引擎</span>
+              <span>切换为「{switchPeerShown.displayName}」的引擎</span>
             </div>
             <div className="peer-mesh-modal__desc">
               切换后，本机客户端将直接连接这台设备，使用它的配置、模型、会话和项目目录。随时可在这里或「设置 → 引擎」切回本机引擎。
@@ -1617,8 +1661,10 @@ export function PeerMeshDrawer({
             </div>
           </div>
         </div>
+        </OverlayScope>
       )}
     </div>
+    </OverlayScope>
     </PeerMeshErrorBoundary>
   )
 

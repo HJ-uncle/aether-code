@@ -116,7 +116,11 @@ async function runDraft(scenario: 'removed-model' | 'private-directory', info: T
     // Seed the serialized never-sent draft only. UI selection, deletion, restores and submissions are real.
     await page.evaluate(({ sessionId, prompt, project }) => {
       const now = Date.now()
-      localStorage.setItem('aether.work.state.v1', JSON.stringify({ activeTaskId: sessionId, tasks: [{ id: sessionId, title: '已保存的草稿', draft: prompt, status: 'draft', workspacePath: project, modelId: '', attachments: [], sources: [], mentions: [], createdAt: now, updatedAt: now }] }))
+      const key = 'aether.work.state.v1'
+      const state = { activeTaskId: sessionId, tasks: [{ id: sessionId, title: '已保存的草稿', draft: prompt, status: 'draft', workspacePath: project, modelId: '', attachments: [], sources: [], mentions: [], createdAt: now, updatedAt: now }] }
+      // Seed both the synchronous startup read and the later storage hydration.
+      localStorage.setItem(key, JSON.stringify(state))
+      if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', pane: 'conversation', collapsed: false, workspace: false, tab: 'files', ratio: 50 }))
     }, { sessionId, prompt, project })
     await page.reload(); await expect(editor()).toHaveText(prompt); await expect(picker()).toContainText(defaultName)

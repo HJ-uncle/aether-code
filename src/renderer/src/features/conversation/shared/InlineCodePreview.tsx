@@ -1,6 +1,9 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@renderer/ui/icons'
+import { useMotionPresence } from '@renderer/ui/MotionPresence'
+import { OverlayScope, useOverlay } from '@renderer/ui/overlay'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import {
   buildSandboxedHtmlSrcDoc,
@@ -221,10 +224,12 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const effectiveIframeHeight = declaredHeight ?? iframeHeight
 
   const handleCopy = useCallback((): void => {
-    void navigator.clipboard.writeText(sourceCode).then(() => {
+    void writeClipboardText(sourceCode).then(() => {
       setCopied(true)
       toast.success('已复制源码')
       window.setTimeout(() => setCopied(false), 1500)
+    }, () => {
+      toast.error('复制失败，请重试')
     })
   }, [sourceCode])
 
@@ -281,6 +286,17 @@ const InlineCodePreview = memo(function InlineCodePreview({
 
   const title = kind === 'svg' ? 'SVG 预览' : kind === 'mermaid' ? 'Mermaid 图表' : 'HTML 预览'
   const renderedSvg = kind === 'svg' ? sanitizedSvg : syncMermaidSvg
+  const modalRef = useRef<HTMLDivElement>(null)
+  const modalMotion = useMotionPresence(fullscreen)
+  const modalOverlay = useOverlay({
+    open: fullscreen,
+    present: modalMotion.present,
+    modal: true,
+    panelRef: modalRef,
+    closeOnOutside: false,
+    closeOnEscape: true,
+    onClose: () => setFullscreen(false)
+  })
 
   return (
     <div ref={cardRef} className="inline-preview" data-inline-preview={kind}>
@@ -417,9 +433,21 @@ const InlineCodePreview = memo(function InlineCodePreview({
         )}
       </div>
 
-      {fullscreen && typeof document !== 'undefined'
+      {modalMotion.present && typeof document !== 'undefined'
         ? createPortal(
-            <div className="inline-preview-modal" role="dialog" aria-modal="true" aria-label={title}>
+            <OverlayScope id={modalOverlay.id}>
+            <div
+              ref={modalRef}
+              className="inline-preview-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label={title}
+              tabIndex={-1}
+              {...modalMotion.motionProps}
+              {...modalOverlay.layerProps}
+              style={{ zIndex: modalOverlay.zIndex }}
+              data-motion-axis="y"
+            >
               <div className="inline-preview-modal__bar">
                 <span className="inline-preview__title">
                   {title}{isSvgLike ? ` · ${Math.round(zoom * 100)}%` : ''}
@@ -527,7 +555,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
                   />
                 )}
               </div>
-            </div>,
+            </div>
+            </OverlayScope>,
             document.body
           )
         : null}

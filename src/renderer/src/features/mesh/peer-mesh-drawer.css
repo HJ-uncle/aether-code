@@ -8,12 +8,33 @@
   inset: 0;
   z-index: var(--z-overlay, 200);
   background: var(--overlay-bg);
-  backdrop-filter: blur(8px) saturate(120%);
-  -webkit-backdrop-filter: blur(8px) saturate(120%);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
+}
+
+.peer-mesh-backdrop[data-motion-state],
+.peer-mesh-modal-backdrop[data-motion-state] {
+  translate: none;
+}
+
+.peer-mesh-backdrop[data-motion-state] > .peer-mesh-drawer,
+.peer-mesh-modal-backdrop[data-motion-state] > .peer-mesh-modal {
+  translate: none;
+  scale: 1;
+  transition: translate var(--motion-enter) var(--motion-ease), scale var(--motion-enter) var(--motion-ease);
+}
+
+.peer-mesh-backdrop:is([data-motion-state='entering'], [data-motion-state='closing']) > .peer-mesh-drawer,
+.peer-mesh-modal-backdrop:is([data-motion-state='entering'], [data-motion-state='closing']) > .peer-mesh-modal {
+  translate: 0 6px;
+  scale: 0.985;
+}
+
+.peer-mesh-backdrop[data-motion-state='closing'] > .peer-mesh-drawer,
+.peer-mesh-modal-backdrop[data-motion-state='closing'] > .peer-mesh-modal {
+  transition-duration: var(--motion-exit);
 }
 
 .peer-mesh-drawer {
@@ -935,8 +956,6 @@
   inset: 0;
   z-index: calc(var(--z-overlay, 200) + 10);
   background: var(--overlay-bg);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;

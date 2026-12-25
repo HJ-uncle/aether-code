@@ -150,6 +150,31 @@
   border-color: var(--danger);
 }
 
+.mcp-elicit-field__select,
+.mcp-elicit-field__select .popover__trigger {
+  width: 100%;
+  min-width: 0;
+}
+
+:root .mcp-elicit-field .mcp-elicit-field__select.select .select__trigger {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 13px;
+}
+
+:root .mcp-elicit-field .mcp-elicit-field__select.is-placeholder.select .select__trigger {
+  color: var(--input-placeholder);
+}
+
+:root .mcp-elicit-field.is-invalid .mcp-elicit-field__select.select .select__trigger {
+  border-color: var(--danger);
+}
+
 .mcp-elicit-field__checkbox {
   accent-color: var(--accent);
   width: 15px;

@@ -35,5 +35,18 @@ export default defineConfig(
       'react-refresh/only-export-components': 'off'
     }
   },
+  {
+    files: ['src/renderer/src/**/*.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXOpeningElement[name.name='select']",
+          message:
+            '请使用统一的 @renderer/ui/Select 组件替代原生 <select>；如确需原生控件，请行内禁用并注明原因。'
+        }
+      ]
+    }
+  },
   eslintConfigPrettier
 )

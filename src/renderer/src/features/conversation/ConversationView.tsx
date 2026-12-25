@@ -5,6 +5,7 @@ import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine
 import { resolvePendingCardActionState } from '@renderer/core/engine/pending-response-guard'
 import { useApp } from '@renderer/core/app-context'
 import { useEffectiveTaskMode } from './shared/task-mode-store'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, isEngineReady, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { changeSecurityMode } from '@renderer/core/engine/security-store'
@@ -20,6 +21,7 @@ import { useFileLinkMenu } from './useFileLinkMenu'
 import type { ChatFileContext } from './shared/chat-link'
 import { ConversationComposer as ComposerV2, useSessionRootFollowup } from '../composer/Composer'
 import { NextTurnQueuePanel } from './NextTurnQueue'
+import { DraftStashPanel } from './DraftStashPanel'
 import { activeQueueEntries } from './next-turn-queue'
 import { SelectionCheckbox } from '../../ui/SelectionCheckbox'
 import { getTopOverlayId } from '@renderer/ui/overlay'
@@ -43,12 +45,12 @@ import { summarizeTurnUsage } from './shared/turn-usage'
 import { TodoProgress } from './TodoProgress'
 import { LegacyTodoProgress } from './LegacyTodoProgress'
 import { useExtensionFileChangeEvents } from './useExtensionFileChangeEvents'
-import { MotionPresence } from '@renderer/ui/MotionPresence'
+import { MotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { PermissionCard } from '../interactions/PermissionCard'
 import { QuestionCard } from '../interactions/QuestionCard'
 import { McpElicitationCard, McpEventStatusStrip } from './shared/McpElicitationCard'
 import { sessionMessageRunning } from './tool-presentation'
-import { buildSessionInlineFileResolver } from './inline-file-references'
+import { buildTurnInlineFileContexts } from './inline-file-references'
 import { MessageContent, type MessageReveal } from './MessageContent'
 import { useExtensionMessageEvents } from './useExtensionMessageEvents'
 import { serializeMessages, buildMessageExportDocument } from './shared/message-export'
@@ -449,16 +451,16 @@ export function Conversation({
   controllerRef.current = controller
   const conversationGroupsRef = useRef(conversationGroups)
   conversationGroupsRef.current = conversationGroups
-  const previousFileResolver = useRef<ChatFileContext['resolveInlineFile']>(undefined)
-  const resolveInlineFile = useMemo(() => {
+  const baseFileContext = useMemo<ChatFileContext>(() => ({ sessionId: task.id, workspaceRoot: task.workspacePath }), [task.id, task.workspacePath])
+  const previousTurnFileContexts = useRef<Map<string, ChatFileContext> | undefined>(undefined)
+  const turnFileContexts = useMemo(() => {
     // Background canvas restoration may page in the whole transcript. The hidden
     // conversation cannot open a file link; refresh this index when it returns.
-    if (!active && previousFileResolver.current) return previousFileResolver.current
-    const resolver = buildSessionInlineFileResolver(controller.messages, task.id, task.workspacePath, previousFileResolver.current)
-    previousFileResolver.current = resolver
-    return resolver
-  }, [active, controller.messages, task.id, task.workspacePath])
-  const fileContext = useMemo<ChatFileContext>(() => ({ sessionId: task.id, workspaceRoot: task.workspacePath, resolveInlineFile }), [task.id, task.workspacePath, resolveInlineFile])
+    if (!active && previousTurnFileContexts.current) return previousTurnFileContexts.current
+    const next = buildTurnInlineFileContexts(conversationGroups, baseFileContext, previousTurnFileContexts.current)
+    previousTurnFileContexts.current = next
+    return next
+  }, [active, conversationGroups, baseFileContext])
   const actionsRef = useRef({ openArtifact, openChange, onOpenTask, onOpenArtifacts, onOpenFinalItem })
   actionsRef.current = { openArtifact, openChange, onOpenTask, onOpenArtifacts, onOpenFinalItem }
   const onFileLink = useCallback((event: MouseEvent<HTMLElement>): void =>
@@ -468,7 +470,7 @@ export function Conversation({
   const openMessageArtifacts = useCallback((request: ArtifactNavigation): void => actionsRef.current.onOpenArtifacts(request), [])
   const openBranch = useCallback((id: string, reveal?: MessageRevealTarget): void => actionsRef.current.onOpenTask(id, reveal), [])
   const openFinalItem = useCallback((result: FinalResult, item: FinalResultItem): void => actionsRef.current.onOpenFinalItem(result, item), [])
-  const fileLinkMenu = useFileLinkMenu(fileContext, active && !task.archived, path => {
+  const fileLinkMenu = useFileLinkMenu(baseFileContext, active && !task.archived, path => {
     const current = controllerRef.current
     const artifact = findSessionArtifact(current.artifacts, path, current.activeTask?.workspacePath)
     openArtifact(artifact?.id ?? `path:${path}`)
@@ -606,6 +608,7 @@ export function Conversation({
   const [selectMode, setSelectMode] = useState(false)
   const [selection, setSelection] = useState<{ all: boolean; ids: ReadonlySet<string> }>({ all: false, ids: new Set() })
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null)
+  const selectionNoticeShown = useMotionValue(selectionNotice)
   const displayHistoryErrorNotice = useDismissedValue(controller.displayHistoryError || null, task.id)
   const historyCompactedNotice = useDismissedValue(
     !controller.displayTurns && !controller.displayHistoryLoading && !controller.displayHistoryError && controller.historyCompacted ? true : null,
@@ -640,7 +643,7 @@ export function Conversation({
   // Scroll/follow state changes do not change a turn's timeline. Reusing its
   // segments lets memoized messages skip rendering the entire loaded history.
   const conversationEntries = useMemo(() => new Map(conversationGroups.map(group =>
-    [group.id, sessionConversationEntries(group, fileContext)])), [conversationGroups, fileContext])
+    [group.id, sessionConversationEntries(group, baseFileContext)])), [conversationGroups, baseFileContext])
   const followupReceipts = useRootFollowupReceipts(task.id, controller.messages)
   const followupReceiptsByGroup = useMemo(() => {
     if (!followupReceipts.length) return null
@@ -1180,7 +1183,7 @@ export function Conversation({
   const copySelected = useCallback(() => {
     void prepareExportText('copy').then(result => {
       if (!result) return
-      return navigator.clipboard.writeText(result.text).then(() => {
+      return writeClipboardText(result.text).then(() => {
         setSelectionNotice(`已复制 ${result.count} 轮对话`)
         setSelectMode(false)
         setSelection({ all: false, ids: new Set() })
@@ -1309,7 +1312,7 @@ export function Conversation({
         active={active}
         taskId={task.id}
         readOnly={Boolean(task.archived)}
-        fileContext={fileContext}
+        fileContext={turnFileContexts.get(group.id) ?? baseFileContext}
         onFileLink={onFileLink}
         onFileContextMenu={fileLinkMenu.onContextMenu}
         onFileKeyDown={fileLinkMenu.onKeyDown}
@@ -1489,7 +1492,9 @@ export function Conversation({
       </div>
       <div className="work-conversation__footer">
         <div className="work-conversation__floating">
-          {selectionNotice ? <div className="chat__toast" role="status">{selectionNotice}</div> : null}
+          <MotionPresence show={Boolean(selectionNotice)} asChild>
+            <div className="chat__toast" role="status">{selectionNoticeShown}</div>
+          </MotionPresence>
           <MotionPresence show={showLatest} asChild>
             <button className="work-follow-latest" type="button" disabled={controller.archiveLoading} onClick={latest}>
               <Icon name="chevron-down" size={14} />
@@ -1497,7 +1502,8 @@ export function Conversation({
             </button>
           </MotionPresence>
         </div>
-        {!task.archived && <NextTurnQueuePanel key={`queue:${controller.draftSource}:${task.id}`} scopeKey={`${controller.draftSource}:${task.id}`} queue={controller.nextTurnQueue} rootFollowup={rootFollowup} />}
+        {!task.archived && <NextTurnQueuePanel key={`queue:${controller.draftSource}:${task.id}`} scopeKey={`${controller.draftSource}:${task.id}`} draftSource={controller.draftSource} queue={controller.nextTurnQueue} rootFollowup={rootFollowup} />}
+        {!task.archived && <DraftStashPanel controller={controller} canEnqueue={Boolean(task.id && !task.archived && controller.ready && controller.historyReady)} />}
         {!task.archived ? (
           <>
             <McpEventStatusStrip state={controller.mcpEventState} onDismissNotice={controller.dismissMcpNotice} />

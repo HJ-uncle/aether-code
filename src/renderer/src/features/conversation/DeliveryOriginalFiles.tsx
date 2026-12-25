@@ -5,6 +5,7 @@ import { copyFilePaths, revealFile } from '@renderer/core/editor/file-context-ac
 import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import { toast } from '@renderer/core/toast'
 import { captureSessionFileTarget, saveSessionFile, statSessionDeliveryOriginal, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
+import { Icon } from '@renderer/ui/icons'
 
 interface DeliveryOriginal extends DeliveryFallbackCandidate {
   absolutePath: string
@@ -69,17 +70,39 @@ export function DeliveryOriginalFiles({ sessionId, workspaceRoot, candidates }: 
       .finally(() => { if (action === 'save') saving.current = false })
   }
 
-  return <section className="work-message__body" aria-label="登记超限的原件">
-    <p><strong>交付登记超限</strong> · 以下是工作区原件，未登记为成果卡片。</p>
-    <ul>
-      {originals.map(original => <li key={original.absolutePath}>
-        <span title={original.absolutePath} className="work-message__original-path">{original.path}</span>{' '}
-        {remote ? original.size <= MAX_WORKSPACE_FILE_DOWNLOAD_BYTES
-          ? <button type="button" className="btn btn--sm" onClick={() => operate(original, 'save')}>另存原件…</button>
-          : <span>超过 50 MiB，请在远端工作区取用</span>
-          : <button type="button" className="btn btn--sm" onClick={() => operate(original, 'reveal')}>在资源管理器中显示</button>}{' '}
-        <button type="button" className="btn btn--sm" onClick={() => operate(original, 'copy')}>复制路径</button>
-      </li>)}
+  return <section className="work-message__body work-delivery-originals" aria-label="登记超限的原件">
+    <p className="work-delivery-originals__header">
+      <strong className="work-delivery-originals__title">交付登记超限</strong>
+      <span className="work-delivery-originals__hint">以下是工作区原件，未登记为成果卡片。</span>
+    </p>
+    <ul className="work-delivery-originals__list">
+      {originals.map(original => {
+        const oversizeRemote = remote && original.size > MAX_WORKSPACE_FILE_DOWNLOAD_BYTES
+        return <li key={original.absolutePath} className="work-delivery-originals__item">
+          <Icon name="file" size={14} className="work-delivery-originals__icon" />
+          <div className="work-delivery-originals__meta">
+            <span title={original.absolutePath} className="work-message__original-path">{original.path}</span>
+            {oversizeRemote ? <span className="work-delivery-originals__note">超过 50 MiB，请在远端工作区取用</span> : null}
+          </div>
+          <div className="work-delivery-originals__actions">
+            {remote
+              ? !oversizeRemote
+                ? <button type="button" className="work-delivery-originals__action work-delivery-originals__action--primary" onClick={() => operate(original, 'save')}>
+                    <Icon name="download" size={13} />
+                    <span>另存原件…</span>
+                  </button>
+                : null
+              : <button type="button" className="work-delivery-originals__action work-delivery-originals__action--primary" onClick={() => operate(original, 'reveal')}>
+                  <Icon name="folder-outline" size={13} />
+                  <span>在资源管理器中显示</span>
+                </button>}
+            <button type="button" className="work-delivery-originals__action" onClick={() => operate(original, 'copy')}>
+              <Icon name="copy" size={13} />
+              <span>复制路径</span>
+            </button>
+          </div>
+        </li>
+      })}
     </ul>
   </section>
 }

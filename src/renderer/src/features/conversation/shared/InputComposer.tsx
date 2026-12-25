@@ -43,19 +43,25 @@ export function ComposerPolish({
   busy,
   disabled,
   onClick,
-  title = 'AI 润色：让指令更清晰具体'
+  title = 'AI 润色：让指令更清晰具体',
+  className,
+  hidden = false
 }: {
   busy: boolean
   disabled: boolean
   onClick: () => void
   title?: string
+  className?: string
+  hidden?: boolean
 }): JSX.Element {
   return (
     <button
       type="button"
-      className="chat__icon-btn chat__polish-btn"
+      className={`chat__icon-btn chat__polish-btn${className ? ` ${className}` : ''}`}
       disabled={disabled || busy}
       aria-busy={busy}
+      aria-hidden={hidden || undefined}
+      tabIndex={hidden ? -1 : undefined}
       title={title}
       aria-label="AI 润色输入"
       onClick={onClick}
@@ -87,6 +93,7 @@ export function ComposerSend({
   disabled,
   onClick,
   label = '发送',
+  draftMode = false,
   className = ''
 }: {
   loading?: boolean
@@ -94,6 +101,7 @@ export function ComposerSend({
   disabled: boolean
   onClick: () => void
   label?: string
+  draftMode?: boolean
   className?: string
 }): JSX.Element {
   const action = loading ? loadingLabel : label
@@ -101,14 +109,14 @@ export function ComposerSend({
     <button
       type="button"
       data-composer-submit
-      className={`chat__send${className ? ` ${className}` : ''}`}
+      className={`chat__send${draftMode ? ' chat__send--draft' : ''}${className ? ` ${className}` : ''}`}
       disabled={disabled || loading}
       aria-label={action}
       aria-busy={loading}
       title={loading ? action : `${action}（Enter）`}
       onClick={() => { if (!disabled && !loading) onClick() }}
     >
-      {loading ? <Spinner size={14} /> : <Icon name="send" size={16} />}
+      {loading ? <Spinner size={14} /> : <Icon name={draftMode ? 'archive' : 'send'} size={draftMode ? 15 : 16} />}
     </button>
   )
 }

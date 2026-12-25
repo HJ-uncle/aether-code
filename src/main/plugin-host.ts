@@ -36,7 +36,10 @@ async function authorize(event: IpcMainInvokeEvent, input: unknown, capability: 
       ...(plugin.devSessionId ? { hash: plugin.hash } : {}), ...(plugin.sessionId ? { sessionId: plugin.sessionId } : {}) }) })
   const body: unknown = await response.json()
   current()
-  if (!response.ok || !object(body) || body.code !== 200 || !object(body.data) || !object(body.data.result) || body.data.result.authorized !== true) throw new Error('插件尚未获得此系统能力的授权，或当前版本已经失效。')
+  if (!response.ok || !object(body) || body.code !== 200 || !object(body.data) || !object(body.data.result) || body.data.result.authorized !== true) {
+    const engineMessage = object(body) && typeof body.message === 'string' && body.message.trim() ? body.message.trim() : ''
+    throw new Error(engineMessage || '插件尚未获得此系统能力的授权，或当前版本已经失效。')
+  }
   return { plugin, current }
 }
 

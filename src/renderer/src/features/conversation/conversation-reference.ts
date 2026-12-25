@@ -6,6 +6,7 @@ import { restoreChatSnapshot, type ChatRecoverySnapshot } from '@renderer/core/e
 import { finalAnswerForMessage } from '@renderer/core/engine/final-result'
 import { applyRootRuns } from '@renderer/core/engine/root-run-state'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import type { ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { sessionConversationGroups } from './conversation-turns'
@@ -131,7 +132,7 @@ export function sessionTaskCopyMenu(task: SessionTask): ContextMenuItem {
       conversationLinkTask(link)
       const text = await getText()
       conversationLinkTask(link)
-      await navigator.clipboard.writeText(text)
+      await writeClipboardText(text)
       toast.success(success)
     })().catch(error => toast.error(error instanceof Error ? error.message : '复制失败，请重试。'))
   }

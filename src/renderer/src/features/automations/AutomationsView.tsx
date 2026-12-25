@@ -9,6 +9,7 @@ import { ActionMenu } from '@renderer/ui/ActionMenu'
 import { Icon } from '@renderer/ui/icons'
 import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { Toggle } from '../settings/SettingsGroup'
 import { automationCapabilities, deleteAutomation, getAutomation, getAutomationNotifications, listAutomations, setAutomationEnabled,
   type AutomationJob, type AutomationSession } from './automation-client'
 import { automationTimeoutLabel, scheduleLabel } from './automation-draft'
@@ -37,13 +38,16 @@ export function AutomationsView(props: {
   const [loadedSource, setLoadedSource] = useState<number | null>(null)
   const handledRequest = useRef<number | null>(null)
   const generation = useRef(0), owned = useRef(true), mutationPending = useRef<{ source: number } | null>(null), editorKey = useRef(0)
-  const refresh = useCallback(async (): Promise<void> => {
+  const loadedOnce = useRef(false)
+  const togglingIds = useRef(new Set<string>())
+  const refresh = useCallback(async (silent = false): Promise<void> => {
     const id = ++generation.current, stamp = getEngineSource()
     if (!ready) { setLoading(false); return }
-    setLoading(true)
+    if (!silent && !loadedOnce.current) setLoading(true)
     try {
       const [caps, list] = await Promise.all([automationCapabilities(), listAutomations()])
       if (!owned.current || id !== generation.current || stamp !== getEngineSource()) return
+      loadedOnce.current = true
       setCapabilities(caps); setJobs(list); setLoadedSource(stamp); setError('')
       if (caps?.persistentNotifications) {
         const feed = await getAutomationNotifications()
@@ -52,10 +56,10 @@ export function AutomationsView(props: {
     } catch (cause) { if (owned.current && id === generation.current && stamp === getEngineSource()) setError(cause instanceof Error ? cause.message : '无法读取自动化') }
     finally { if (owned.current && id === generation.current && stamp === getEngineSource()) setLoading(false) }
   }, [ready])
-  useEffect(() => subscribeResourceCatalogueChanges(['automation'], () => { void refresh() }), [refresh, source])
+  useEffect(() => subscribeResourceCatalogueChanges(['automation'], () => { void refresh(true) }), [refresh, source])
   useEffect(() => { setBusy(null) }, [source])
   useEffect(() => {
-    owned.current = true; setJobs([]); setCapabilities(null); setLoadedSource(null); setEditor(null); setRemoving(null); setInbox(false); setUnreadCount(0); setError(''); handledRequest.current = null
+    owned.current = true; loadedOnce.current = false; setJobs([]); setCapabilities(null); setLoadedSource(null); setEditor(null); setRemoving(null); setInbox(false); setUnreadCount(0); setError(''); handledRequest.current = null
     void refresh()
     return () => { owned.current = false; generation.current += 1 }
   }, [source, refresh])
@@ -74,6 +78,22 @@ export function AutomationsView(props: {
     // Requests are explicit navigation events; list refreshes must not reopen a closed draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest?.revision, ready, loading])
+  const toggleJob = (job: AutomationJob, nextEnabled: boolean): void => {
+    const stamp = getEngineSource()
+    if (togglingIds.current.has(job.id)) return
+    togglingIds.current.add(job.id)
+    setError('')
+    updateJob({ ...job, enabled: nextEnabled })
+    void setAutomationEnabled(job.id, nextEnabled)
+      .then(updated => { if (owned.current && stamp === getEngineSource()) updateJob(updated) })
+      .catch(cause => {
+        if (owned.current && stamp === getEngineSource()) {
+          updateJob(job)
+          setError(cause instanceof Error ? cause.message : '切换状态失败')
+        }
+      })
+      .finally(() => { togglingIds.current.delete(job.id) })
+  }
   const mutate = async (job: AutomationJob, remove = false): Promise<void> => {
     const stamp = getEngineSource()
     if (mutationPending.current?.source === stamp) return
@@ -107,22 +127,30 @@ export function AutomationsView(props: {
     {error ? <div className="automation-error" role="alert"><span><ErrorText message={error} /></span><button className="btn btn--sm" type="button" disabled={loading} onClick={() => void refresh()}>重试</button><DismissButton onDismiss={() => setError('')} /></div> : null}
     {!ready ? <div className="automation-empty"><Icon name="engine" size={26} /><h3>引擎尚未就绪</h3><p>连接引擎后即可创建、查看与管理计划。</p></div> : inbox && capabilities?.persistentNotifications ? <AutomationInbox key={source} onUnreadCount={setUnreadCount} onOpenRun={onOpenRun} /> : loading && !jobs.length ? <p className="automation-loading" role="status"><Spinner size={18} />正在读取自动化…</p> : <>
       {jobs.length ? <label className="automations-search ui-input-shell ui-input-shell--compact"><Icon name="search" size={15} /><input className="ui-input-field" aria-label="搜索自动化" value={query} placeholder="搜索名称或任务内容" onChange={event => setQuery(event.target.value)} /></label> : null}
-      {visibleJobs.length ? <div className="automation-list">{visibleJobs.map(job => <article className="automation-list-row" data-job-id={job.id} key={job.id}>
-        <span className="automation-list-row__icon"><Icon name="clock-outline" size={20} /></span>
-        <button className="automation-list-row__main" type="button" onClick={() => open(job)} aria-label={`编辑自动化 ${job.name}`}>
-          <span className="automation-list-row__name"><strong>{job.name}</strong><span className="automation-state" data-enabled={job.enabled}>{job.enabled ? '已启用' : '已暂停'}</span></span>
-          <span className="automation-list-row__description">{job.description || job.message}</span>
-          <span className="automation-list-row__schedule">{scheduleLabel(job)}<span>单次最长 {automationTimeoutLabel(job.timeoutSeconds)}</span></span>
-          <span className="automation-list-row__next">{job.enabled ? job.nextRunAt ? `下一次 ${new Date(job.nextRunAt).toLocaleString()}` : '下一次执行时间待确认' : '已暂停未来触发'}</span>
-          {job.lastRunAt ? <span className="automation-list-row__next">最近运行 {new Date(job.lastRunAt).toLocaleString()}</span> : null}
-        </button>
-        <ActionMenu label={`自动化 ${job.name} 更多操作`} disabled={Boolean(busy)} items={[
-          { id: 'edit', label: '编辑计划', icon: 'pencil', onSelect: () => open(job) },
-          ...(capabilities?.runHistory ? [{ id: 'runs', label: '运行记录', icon: 'output' as const, onSelect: () => open(job, 'runs') }] : []),
-          { id: 'enabled', label: job.enabled ? '暂停未来触发' : '恢复计划', icon: job.enabled ? 'stop' : 'play', separatorBefore: true, disabled: !job.enabled && capabilities?.executionSupported === false, onSelect: () => mutate(job) },
-          { id: 'delete', label: '删除计划', icon: 'trash', danger: true, separatorBefore: true, onSelect: () => setRemoving(job) }
-        ]} />
-      </article>)}</div> : <div className="automation-empty"><Icon name="clock-outline" size={28} /><h3>{jobs.length ? '没有匹配的自动化' : '还没有自动化'}</h3><p>{jobs.length ? '换一个名称或关键词试试。' : capabilities?.targets.includes('standalone') ? '写下重复任务，选择时间即可开始，无需先打开项目。' : '从已有聊天创建定时计划。'}</p></div>}
+      {visibleJobs.length ? <div className="automation-list">{visibleJobs.map(job => {
+        const needsToolConfirm = job.configuration?.toolProfile === 'code'
+        const nextLabel = needsToolConfirm
+          ? '请编辑计划并确认执行 Agent'
+          : job.enabled
+            ? job.nextRunAt ? `下次 ${new Date(job.nextRunAt).toLocaleString()}` : '下次时间待确认'
+            : '已暂停'
+        const lastLabel = job.lastRunAt ? ` · 最近 ${new Date(job.lastRunAt).toLocaleString()}` : ''
+        const toggleDisabled = !job.enabled && (needsToolConfirm || capabilities?.executionSupported === false)
+        return <article className="automation-list-row" data-job-id={job.id} key={job.id}>
+          <span className="automation-list-row__icon"><Icon name="clock-outline" size={20} /></span>
+          <button className="automation-list-row__main" type="button" onClick={() => open(job)} aria-label={`编辑自动化 ${job.name}`}>
+            <span className="automation-list-row__name"><strong>{job.name}</strong><span className="automation-state" data-enabled={job.enabled}>{needsToolConfirm ? '待确认' : job.enabled ? '已启用' : '已暂停'}</span></span>
+            <span className="automation-list-row__description">{job.description || job.message}</span>
+            <span className="automation-list-row__schedule">{scheduleLabel(job)} · 最长 {automationTimeoutLabel(job.timeoutSeconds)} · {nextLabel}{lastLabel}</span>
+          </button>
+          <Toggle label={`${job.name} 启用`} checked={job.enabled} disabled={toggleDisabled} onChange={enabled => toggleJob(job, enabled)} />
+          <ActionMenu label={`自动化 ${job.name} 更多操作`} disabled={busy === job.id} items={[
+            { id: 'edit', label: '编辑计划', icon: 'pencil', onSelect: () => open(job) },
+            ...(capabilities?.runHistory ? [{ id: 'runs', label: '运行记录', icon: 'output' as const, onSelect: () => open(job, 'runs') }] : []),
+            { id: 'delete', label: '删除计划', icon: 'trash', danger: true, separatorBefore: true, onSelect: () => setRemoving(job) }
+          ]} />
+        </article>
+      })}</div> : <div className="automation-empty"><Icon name="clock-outline" size={28} /><h3>{jobs.length ? '没有匹配的自动化' : '还没有自动化'}</h3><p>{jobs.length ? '换一个名称或关键词试试。' : capabilities?.targets.includes('standalone') ? '写下重复任务，选择时间即可开始，无需先打开项目。' : '从已有聊天创建定时计划。'}</p></div>}
     </>}
     {editor && currentScope ? <AutomationEditor key={`${source}:${editor.key}`} job={editor.job} capabilities={capabilities} sessions={sessions} currentSessionId={currentSessionId} currentAgentId={currentAgentId} thinkingMode={thinkingMode} initialTab={editor.tab} onClose={() => setEditor(null)} onSaved={updateJob} onOpenRun={onOpenRun} onManageAgent={() => { setEditor(null); onManageAgent() }} /> : null}
     {currentScope ? <AutomationRemovalDialog key={source} job={removing} busy={Boolean(busy)} onClose={() => setRemoving(null)} onRemove={job => mutate(job, true)} /> : null}

@@ -4,6 +4,7 @@ import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import { openArtifactFromChat, openFileFromChat } from './open-file'
 import { useApp } from '@renderer/core/app-context'
+import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
 import { classifyChatLink, type ChatFileContext } from './chat-link'
 import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
@@ -58,9 +59,11 @@ function copyCode(event: React.MouseEvent<HTMLButtonElement>): void {
   const pre = button.closest('.md-code')?.querySelector('pre')
   const text = pre?.textContent ?? ''
   if (!text) return
-  void navigator.clipboard.writeText(text).then(() => {
+  void writeClipboardText(text).then(() => {
     button.classList.add('md-code__copy--ok')
     window.setTimeout(() => button.classList.remove('md-code__copy--ok'), 1600)
+  }, () => {
+    toast.error('复制失败，请重试')
   })
 }
 

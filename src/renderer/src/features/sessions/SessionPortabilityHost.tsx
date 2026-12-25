@@ -3,6 +3,7 @@ import type { SessionImportPickResult } from '@shared/session-portability'
 import { isEngineReady } from '@renderer/core/engine/source'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
+import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { SessionExportDialog } from './SessionExportDialog'
 import { SessionImportDialog } from './SessionImportDialog'
 import {
@@ -48,6 +49,7 @@ export function SessionPortabilityHost({
 }): JSX.Element | null {
   const [active, setActive] = useState<SessionPortabilityDialogRequest | null>(null)
   const [dragActive, setDragActive] = useState(false)
+  const dropMotion = useMotionPresence(dragActive)
   const dragDepth = useRef(0)
 
   useEffect(() => subscribeSessionPortabilityRequests(req => {
@@ -109,12 +111,12 @@ export function SessionPortabilityHost({
     }
   }, [dragActive])
 
-  if (!active && !dragActive) return null
+  if (!active && !dropMotion.present) return null
 
   return (
     <>
-      {dragActive ? (
-        <div className="session-portability-drop" aria-hidden="true">
+      {dropMotion.present ? (
+        <div className="session-portability-drop" {...dropMotion.motionProps} data-motion-axis="y" aria-hidden="true">
           <div className="session-portability-drop__card">
             <Icon name="download" size={28} />
             <div className="session-portability-drop__title">松开以导入 Aether 会话包</div>

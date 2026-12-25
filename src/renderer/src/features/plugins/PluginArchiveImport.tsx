@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
-import type { PluginImport, PluginRecord } from '@renderer/core/engine/plugins'
+import { installPluginImport, type PluginImport, type PluginRecord } from '@renderer/core/engine/plugins'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { ErrorText } from '@renderer/ui/ErrorText'
+import { defaultImportPermissions, permissionLabelOf } from './plugin-permission-groups'
 import './plugin-archive-import.css'
 
-type ImportRow = { key: number; fileName: string; job?: PluginImport; selected: boolean; error?: string }
+type ImportRow = { key: number; fileName: string; job?: PluginImport; selected: boolean; error?: string; confirmOriginChange?: boolean }
 type PreviewItem = { fileName: string; import?: PluginImport; error?: string }
 const MAX_PLUGINS = 20
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error)
@@ -20,8 +21,15 @@ function conflicts(rows: ImportRow[], plugins: PluginRecord[]): Map<number, stri
     const id = row.job?.manifest?.id
     if (!id) continue
     if (row.job?.status === 'installed') { seen.add(id); continue }
-    if (existing.has(id)) result.set(row.key, '已存在同名标识的插件，不会覆盖。')
-    else if (seen.has(id)) result.set(row.key, '与本批另一插件的标识重复。')
+    if (seen.has(id)) {
+      result.set(row.key, '与本批另一插件的标识重复。')
+    } else if (existing.has(id)) {
+      // Allow same-origin upgrade; only block foreign-origin replacement until explicitly confirmed.
+      const upgrade = row.job?.upgradeInfo
+      if (upgrade && !upgrade.sameOrigin && !row.confirmOriginChange) {
+        result.set(row.key, '与已安装插件同名但来源不同，请展开确认「确认替换异源插件」后再安装。')
+      }
+    }
     if (installable(row.job)) seen.add(id)
   }
   return result
@@ -112,15 +120,16 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
       return
     }
     setFiles(next)
+    if (next.length > 0) await previewFiles(next)
   }
-  const preview = async (): Promise<void> => {
+  const previewFiles = async (targetFiles: File[]): Promise<void> => {
     await discardPreviews()
     if (!current()) return
     setRows([]); setExpanded(new Set())
     let count = 0
-    for (let index = 0; index < files.length && current(); index++) {
-      const file = files[index]
-      setProgress(`正在读取 ${index + 1}/${files.length}：${file.name}`)
+    for (let index = 0; index < targetFiles.length && current(); index++) {
+      const file = targetFiles[index]
+      setProgress(`正在读取 ${index + 1}/${targetFiles.length}：${file.name}`)
       try {
         if (count >= MAX_PLUGINS) throw new Error('本批最多预览 20 个插件，请分批导入。')
         if (!file.name.toLowerCase().endsWith('.zip')) throw new Error('请选择 ZIP 文件。')
@@ -150,6 +159,7 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
     }
     if (current()) setProgress('预览完成')
   }
+  const preview = async (): Promise<void> => previewFiles(files)
   const refreshRow = async (row: ImportRow): Promise<PluginImport | undefined> => {
     if (!row.job || !current()) return
     const { import: job } = await requestOrThrow<{ import: PluginImport }>({ method: 'GET', path: `/plugins/imports/${encodeURIComponent(row.job.jobId)}`, expectedEngine: connection.expectedEngine })
@@ -158,15 +168,27 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
     update(row.key, { job, error: job.error, selected: installable(job) })
     return job
   }
-  const install = async (): Promise<void> => {
+  const install = async (mode: 'enable' | 'draft' = 'enable'): Promise<void> => {
     let completed = 0, errors = 0
     for (const [index, row] of selected.entries()) {
       if (!current() || !row.job?.manifest) return
-      setProgress(`正在导入 ${index + 1}/${selected.length}：${row.job.manifest.name}`)
+      const isUpgrade = Boolean(row.job.upgradeInfo)
+      setProgress(`正在${isUpgrade ? '升级' : '安装'} ${index + 1}/${selected.length}：${row.job.manifest.name}`)
       update(row.key, { job: { ...row.job, status: 'installing' }, error: undefined })
       installingJobs.current.add(row.job.jobId)
       try {
-        const { plugin } = await requestOrThrow<{ plugin: PluginRecord }>({ method: 'POST', path: `/plugins/imports/${encodeURIComponent(row.job.jobId)}/install`, expectedEngine: connection.expectedEngine })
+        const requested = row.job.manifest.permissions?.requested ?? []
+        const grantedPermissions = mode === 'enable'
+          ? (row.job.upgradeInfo?.sameOrigin
+            ? [...new Set([...row.job.upgradeInfo.diff.retained, ...defaultImportPermissions(row.job.upgradeInfo.diff.added)])]
+            : defaultImportPermissions(requested))
+          : undefined
+        const plugin = await installPluginImport(row.job.jobId, {
+          mode,
+          ...(grantedPermissions ? { grantedPermissions } : {}),
+          ...(isUpgrade ? { allowUpgrade: true } : {}),
+          ...(row.confirmOriginChange ? { confirmOriginChange: true } : {}),
+        })
         ownedJobs.current.delete(row.job.jobId)
         reportInstalled(plugin)
         if (!current()) return
@@ -231,11 +253,11 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
             {detail ? <div className={`plugin-archive-import__detail${conflict ? '' : ' is-error'}`}>
               {conflict || <ErrorText message={detail} fallback="插件导入失败，请检查插件包后重试。" />}
             </div> : null}
-            {job?.manifest && expanded.has(row.key) ? <div id={`plugin-import-detail-${row.key}`} className="plugin-archive-import__expanded"><p>{job.manifest.description}</p><p>标识：{job.manifest.id} · 工具：{job.manifest.tools.map(tool => tool.name).join('、')}</p><p>{row.fileName}</p>{job.requirements ? <pre>{JSON.stringify(job.requirements, null, 2)}</pre> : null}</div> : null}
+            {job?.manifest && expanded.has(row.key) ? <div id={`plugin-import-detail-${row.key}`} className="plugin-archive-import__expanded"><p>{job.manifest.description}</p><p>标识：{job.manifest.id} · 工具：{job.manifest.tools.map(tool => tool.name).join('、')}</p><p>{row.fileName}</p>{job.upgradeInfo ? <div className="work-plugins__upgrade-badge"><strong>{job.upgradeInfo.sameOrigin ? `同源升级：v${job.upgradeInfo.existingVersion} → v${job.manifest.version}` : `异源覆盖警示：当前已安装 v${job.upgradeInfo.existingVersion}`}</strong>{job.upgradeInfo.diff.added.length ? <p>新增权限：{job.upgradeInfo.diff.added.map(id => permissionLabelOf(id).title).join('、')}</p> : <p>无新增权限，保留已有授权。</p>}{!job.upgradeInfo.sameOrigin ? <label className="work-plugins__confirm-origin"><input type="checkbox" checked={Boolean(row.confirmOriginChange)} onChange={event => update(row.key, { confirmOriginChange: event.target.checked, selected: event.target.checked })} /><span>确认替换异源插件（将重置旧版授权）</span></label> : null}</div> : null}{job.requirements ? <pre>{JSON.stringify(job.requirements, null, 2)}</pre> : null}</div> : null}
           </li>
         })}
       </ul>
-      <footer className="plugin-archive-import__footer"><span>导入为草稿，发布后即可使用。</span><div>{installed > 0 ? <button type="button" className="btn" disabled={busy} onClick={onDone}>完成</button> : null}<button type="button" className="btn btn--primary" disabled={busy || !selected.length} onClick={() => { void operate(install) }}>{busy ? '处理中…' : rows.length === 1 ? '安装插件' : `${retryOnly ? '重试导入' : '导入所选'}（${selected.length}）`}</button></div></footer>
+      <footer className="plugin-archive-import__footer"><span>低风险读取权限默认开启，高风险权限使用时按需弹窗确认。</span><div className="work-plugins__actions">{installed > 0 ? <button type="button" className="btn" disabled={busy} onClick={onDone}>完成</button> : null}<button type="button" className="btn btn--ghost" disabled={busy || !selected.length} onClick={() => { void operate(() => install('draft')) }}>仅保存为草稿</button><button type="button" className="btn btn--primary" disabled={busy || !selected.length} onClick={() => { void operate(() => install('enable')) }}>{busy ? '处理中…' : rows.length === 1 ? (rows[0].job?.upgradeInfo ? '升级并启用' : '安装并启用') : `${retryOnly ? '重试安装' : '安装并启用'}（${selected.length}）`}</button></div></footer>
     </> : null}
   </div>
 }

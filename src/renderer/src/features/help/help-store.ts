@@ -1,4 +1,5 @@
 import { formatApplicationDiagnostics, type ApplicationDiagnostics } from '@shared/application-diagnostics'
+import { writeClipboardText } from '@renderer/core/clipboard'
 
 export type HelpDialogState = {
   kind: 'about'
@@ -39,5 +40,5 @@ export async function copyVisibleDiagnostics(): Promise<void> {
   const visible = current
   const diagnostics = visible?.kind === 'about' ? visible.diagnostics : null
   if (!diagnostics) throw new Error(visible?.kind === 'about' && visible.error ? visible.error : '诊断信息尚未就绪。')
-  await navigator.clipboard.writeText(formatApplicationDiagnostics(diagnostics))
+  await writeClipboardText(formatApplicationDiagnostics(diagnostics))
 }

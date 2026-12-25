@@ -141,8 +141,8 @@
       <td>在「设置 → 基础 → 外观」支持 4 档视觉效果（自动 / 完整 / 精简 / <strong>实色</strong>，对应 <code>solid</code>）与 3 档 GPU 模式（Windows 默认 <code>software</code>，macOS / Linux 默认 <code>auto</code>，重启应用生效）；仅 <code>auto</code> 模式下，若启动前 <strong>5 秒</strong>异常中断或运行期 GPU 进程崩溃，将记录故障并于<strong>下次启动</strong>自动回退软件渲染；修复驱动后可在同页点击<strong>「清除回退记录」</strong>重置，下次启动生效</td>
     </tr>
     <tr>
-      <td class="nowrap">活动与消息历史</td>
-      <td>底部状态栏右侧「进行中 / 消息」「消息历史」仅在有活跃项或通知时显示（空闲自动隐藏）；经顶部菜单「查看 → 活动与消息 / 消息历史」打开时，有内容则弹出面板查看活跃子代理、后台命令作业、Git 耗时操作、插件后台服务及最近 <strong>100 条</strong>通知，空闲时提示「暂无活动或消息 / 暂无消息历史」</td>
+      <td class="nowrap">活动与通知</td>
+      <td>底部状态栏右侧合并为统一的「活动与通知」按钮（按运行中数量优先、其次未读/异常角标、空闲保持低调）；点开后以「进行中 / 通知历史」分段页签查看活跃子代理、后台命令、插件服务及最近 <strong>100 条</strong>通知。经顶部菜单或命令面板触发 <code>aether.services.activity</code> / <code>aether.services.history</code> 时会自动定位到对应页签</td>
     </tr>
     <tr>
       <td class="nowrap">诊断摘要与日志目录</td>

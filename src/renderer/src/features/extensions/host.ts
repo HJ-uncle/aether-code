@@ -1,4 +1,4 @@
-import { getPluginApplication, invokePluginApplication, listPlugins, type PluginApplication, type PluginInvocation, type PluginRecord } from '@renderer/core/engine/plugins'
+import { clearPluginUiDocumentCache, getPluginApplication, invokePluginApplication, listPlugins, type PluginApplication, type PluginInvocation, type PluginRecord } from '@renderer/core/engine/plugins'
 import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import { subscribeResourceCatalogueChanges, type ResourceCatalogueChange } from '@renderer/core/engine/resource-catalogue'
 import { startPluginCatalogueSync } from '@renderer/core/engine/plugin-catalogue-sync'
@@ -64,13 +64,14 @@ function retryRefresh(): void {
 function catalogueChanged(change: ResourceCatalogueChange): void {
   // An enable can race a delayed failure from the disabled incarnation of the same revision.
   for (const [key, read] of applicationReads) if (change.id === '*' || read.pluginId === change.id) applicationReads.delete(key)
+  clearPluginUiDocumentCache(change.id === '*' ? undefined : change.id)
   scheduleHostRefresh()
 }
 function readApplication(record: PluginRecord, source: number): Promise<PluginApplication> {
   const key = JSON.stringify([source, record.id, record.publishedRevision, publishedHash(record)])
   const pending = applicationReads.get(key)
   if (pending) return pending.promise
-  const operation = getPluginApplication(record.id, record.publishedRevision!).finally(() => {
+  const operation = getPluginApplication(record.id, record.publishedRevision!, { includeDocuments: false }).finally(() => {
     if (applicationReads.get(key)?.promise === operation) applicationReads.delete(key)
   })
   applicationReads.set(key, { pluginId: record.id, promise: operation })
@@ -98,10 +99,12 @@ async function reconcileExtensionHost(): Promise<void> {
       return Boolean(contributions && Object.values(contributions).some(entries => entries?.length))
     })
     const keep = new Set(enabled.map(record => record.id))
-    for (const current of extensionRegistry.getRegistrations()) {
-      const record = enabled.find(record => record.id === current.identity.pluginId)
-      if (!keep.has(current.identity.pluginId) || !record || !hasCurrentApplication(record, source)) unloadExtension(current.identity.pluginId)
-    }
+    extensionRegistry.batch(() => {
+      for (const current of extensionRegistry.getRegistrations()) {
+        const record = enabled.find(record => record.id === current.identity.pluginId)
+        if (!keep.has(current.identity.pluginId) || !record || !hasCurrentApplication(record, source)) unloadExtension(current.identity.pluginId)
+      }
+    })
     const errors: { pluginId: string; message: string }[] = []
     const retained = new Set<string>()
     await Promise.all(enabled.map(async record => {
@@ -145,10 +148,10 @@ export function startExtensionHost(): () => void {
       if (event.source === getEngineSource()) publishExtensionEvent('file.changed', { sessionId: event.sessionId, workspacePath: event.workspacePath, filePath: event.path, engineReady: true }, { operation: event.operation, previousPath: event.previousPath })
     })
     let catalogueOff = subscribeResourceCatalogueChanges(['plugin'], catalogueChanged)
-    const sourceOff = subscribeEngineSource(() => { catalogueOff(); catalogueOff = subscribeResourceCatalogueChanges(['plugin'], catalogueChanged); applicationReads.clear(); setExtensionContext({}); extensionRegistry.clear(); extensionServices.clear(); scheduleHostRefresh() })
+    const sourceOff = subscribeEngineSource(() => { catalogueOff(); catalogueOff = subscribeResourceCatalogueChanges(['plugin'], catalogueChanged); applicationReads.clear(); clearPluginUiDocumentCache(); setExtensionContext({}); extensionRegistry.clear(); extensionServices.clear(); scheduleHostRefresh() })
     const readyOff = subscribeEngineReadiness(scheduleHostRefresh)
     const syncOff = startPluginCatalogueSync()
-    disposeHost = () => { syncOff(); fileOff(); catalogueOff(); sourceOff(); readyOff(); clearRetry(); loadGeneration++; applicationReads.clear(); setExtensionContext({}); extensionRegistry.clear(); extensionServices.clear(); publish(false, []) }
+    disposeHost = () => { syncOff(); fileOff(); catalogueOff(); sourceOff(); readyOff(); clearRetry(); loadGeneration++; applicationReads.clear(); clearPluginUiDocumentCache(); setExtensionContext({}); extensionRegistry.clear(); extensionServices.clear(); publish(false, []) }
     void refreshExtensionHost()
   }
   let disposed = false

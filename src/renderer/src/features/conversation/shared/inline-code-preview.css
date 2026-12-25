@@ -219,10 +219,25 @@
 .inline-preview-modal {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-fullscreen);
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
+}
+
+.inline-preview-modal[data-motion-state] {
+  translate: none;
+  scale: 1;
+  transition: opacity var(--motion-enter) var(--motion-ease), scale var(--motion-enter) var(--motion-ease);
+}
+
+.inline-preview-modal:is([data-motion-state='entering'], [data-motion-state='closing']) {
+  opacity: 0;
+  scale: 0.99;
+}
+
+.inline-preview-modal[data-motion-state='closing'] {
+  transition-duration: var(--motion-exit);
 }
 
 .inline-preview-modal__bar {

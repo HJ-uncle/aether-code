@@ -25,7 +25,9 @@ const titles = {
   skill_delete: '删除技能',
   cron_create: '创建定时任务',
   cron_update: '更新定时任务',
-  cron_delete: '删除定时任务'
+  cron_delete: '删除定时任务',
+  plugin_deliver: '生成并交付插件',
+  plugin_scaffold: '创建并验证插件'
 } as const
 type ToolName = keyof typeof titles
 const descriptions: Record<ToolName, string> = {
@@ -41,7 +43,9 @@ const descriptions: Record<ToolName, string> = {
   skill_delete: '删除此技能目录及其中的脚本和附件。',
   cron_create: '保存定时任务，按照执行设置运行任务指令。',
   cron_update: '更新此定时任务的执行设置或任务指令。',
-  cron_delete: '删除此定时任务并保留运行历史，不会停止已经开始的运行。'
+  cron_delete: '删除此定时任务并保留运行历史，不会停止已经开始的运行。',
+  plugin_deliver: '先在临时快照运行全部测试用例；全部通过后原子安装或升级插件并输出对话交付卡片。',
+  plugin_scaffold: '从官方模板生成完整插件工程并运行内置测试案例。'
 }
 
 function record(value: unknown): Data | undefined {
@@ -71,6 +75,9 @@ function prepared(question: string, tool: ToolName): Data | undefined {
     const value = record(JSON.parse(match[1]))
     if (!value) return undefined
     if (tool.startsWith('cron_')) return validCronPreview(value, tool)
+    if (tool === 'plugin_deliver' || tool === 'plugin_scaffold') {
+      return value.action === tool && text(value.id) ? value : undefined
+    }
     if (value.action !== tool.replace(/^(knowledge|skill)_/, '')) return undefined
     return tool.startsWith('knowledge_')
       ? validKnowledgePreview(value, tool)
@@ -455,7 +462,7 @@ function cronSettings(value: unknown): Record<string, string> {
           ? `项目工作区 · 来源会话 ${target.sourceSessionId}`
           : '每次创建独立会话',
     运行通知: value.notificationPolicy === 'silent' ? '静默' : value.notificationPolicy === 'on_alert' ? '仅异常时提醒（Heartbeat）' : '每次运行',
-    工具范围: value.toolProfile === 'code' ? '代码' : '通用'
+    ...(value.toolProfile === 'code' ? { 工具范围: '旧版 · 待确认' } : {})
   }
 }
 function thinkingLabel(value: unknown): string | undefined {
@@ -535,19 +542,47 @@ function cron(
   )
 }
 
+function pluginDeliver(
+  presentation: PermissionPresentation,
+  preview: Data | undefined,
+  args: Data | undefined
+): void {
+  const source = preview ?? args ?? {}
+  if (preview?.isUpgrade === true) {
+    presentation.title = presentation.confirmLabel = '升级并交付插件'
+  }
+  field(presentation, '插件名称', text(source.name) ? `${source.name} (${String(source.id ?? '')})` : source.id)
+  field(presentation, '版本号', source.version)
+  field(presentation, '交付模式', source.mode === 'draft' ? '仅保存为草稿' : '验收通过后发布并启用')
+  if (Array.isArray(source.tools) && source.tools.length) {
+    field(presentation, '包含工具', source.tools.map(String).join('、'))
+  }
+  if (Array.isArray(source.pages) && source.pages.length) {
+    field(presentation, '界面页面', source.pages.map(p => record(p)?.title ?? record(p)?.id ?? '').filter(Boolean).join('、'))
+  }
+  if (Array.isArray(source.requestedPermissions) && source.requestedPermissions.length) {
+    field(presentation, '声明权限', source.requestedPermissions.map(String).join('、'))
+  }
+  if (Array.isArray(source.tests) && source.tests.length) {
+    field(presentation, '自动验收', `${source.tests.length} 个测试用例`)
+  }
+}
+
 function finishDetails(presentation: PermissionPresentation, tool: ToolName): void {
   // Keep the overview small; identifiers and exact changes belong in the inspector.
   const facts = presentation.fields.filter(
     (item) => item.label !== '用途' || item.previous !== undefined
   )
   presentation.fields = presentation.fields.filter((item) => !facts.includes(item))
-  const label = tool.startsWith('cron_')
-    ? '执行设置'
-    : tool.startsWith('skill_')
-      ? '技能信息'
-      : tool === 'knowledge_import' || tool.includes('document_')
-        ? '文档信息'
-        : '知识库信息'
+  const label = tool.startsWith('plugin_')
+    ? '插件交付信息'
+    : tool.startsWith('cron_')
+      ? '执行设置'
+      : tool.startsWith('skill_')
+        ? '技能信息'
+        : tool === 'knowledge_import' || tool.includes('document_')
+          ? '文档信息'
+          : '知识库信息'
   presentation.sections.push({
     id: 'management-operation',
     label,
@@ -569,8 +604,9 @@ export function appendManagementPresentation(
   presentation.destructive = tool.endsWith('_delete')
   presentation.reason = descriptions[tool]
   const preview = prepared(pending.question, tool)
-  const args = validArguments(record(pending.args), tool)
-  if (tool.startsWith('knowledge_')) knowledge(presentation, tool, preview, args)
+  const args = tool.startsWith('plugin_') ? record(pending.args) : validArguments(record(pending.args), tool)
+  if (tool.startsWith('plugin_')) pluginDeliver(presentation, preview, args)
+  else if (tool.startsWith('knowledge_')) knowledge(presentation, tool, preview, args)
   else if (tool.startsWith('skill_')) skill(presentation, tool, preview, args)
   else cron(presentation, tool, preview, args)
   if (!preview && !args) presentation.reason += ' 请展开完整参数核对具体内容。'

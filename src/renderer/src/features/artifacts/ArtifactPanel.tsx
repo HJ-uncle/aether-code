@@ -182,6 +182,8 @@ function ArtifactContent({
   const degradeNoticeText = value && value.coverage !== 'current' && value.coverage !== 'unavailable' ? value.notice ?? null : null
   const degradeNotice = useDismissedValue(degradeNoticeText, artifact ? `${artifact.id}:${artifact.path}` : null)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const savingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [running, setRunning] = useState(false)
   const runningRef = useRef(false)
   const mounted = useRef(true)
@@ -214,6 +216,7 @@ function ArtifactContent({
     mounted.current = true
     return () => {
       mounted.current = false
+      if (savingTimerRef.current) { clearTimeout(savingTimerRef.current); savingTimerRef.current = null }
       const token = fallbackPickedTokenRef.current
       fallbackPickedTokenRef.current = null
       if (token) void window.aether.fs.releasePickedFile(token).catch(() => {})
@@ -329,15 +332,22 @@ function ArtifactContent({
     }
   }
   const download = async (): Promise<void> => {
-    if (saving || epoch !== getEngineSource()) return
+    if (savingRef.current || epoch !== getEngineSource()) return
     if (value?.isBinary && sessionId && !localResource) {
-      setSaving(true)
+      savingRef.current = true
+      if (savingTimerRef.current) clearTimeout(savingTimerRef.current)
+      savingTimerRef.current = setTimeout(() => {
+        savingTimerRef.current = null
+        if (mounted.current) setSaving(true)
+      }, 150)
       try {
         const saved = await saveSessionFile(sessionId, artifact.path, workspaceRoot, fileTarget)
         if (mounted.current && epoch === getEngineSource() && saved.saved) toast.success('原文件已保存')
       } catch (reason: unknown) {
         if (mounted.current && epoch === getEngineSource()) toast.error(reason instanceof Error ? reason.message : String(reason))
       } finally {
+        if (savingTimerRef.current) { clearTimeout(savingTimerRef.current); savingTimerRef.current = null }
+        savingRef.current = false
         if (mounted.current) setSaving(false)
       }
       return

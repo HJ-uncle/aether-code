@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type JSX } from 'react'
 import { Dialog } from '@renderer/ui/Dialog'
 import { useMotionDismiss } from '@renderer/ui/MotionPresence'
+import { Select } from '@renderer/ui/Select'
 import { validSessionWorkspacePath } from './workspace-history'
 
 export function WorkspacePathDialog({ action, history, onConfirm, onClose }: {
@@ -15,6 +16,7 @@ export function WorkspacePathDialog({ action, history, onConfirm, onClose }: {
   const [busy, setBusy] = useState(false)
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const matchedHistory = history.some(item => item.path === value) ? value : ''
   const changePath = (path: string): void => {
     setValue(path)
     setError(null)
@@ -51,14 +53,20 @@ export function WorkspacePathDialog({ action, history, onConfirm, onClose }: {
         <input className="field__input" type="text" dir="ltr" value={value} placeholder="远端绝对路径"
           disabled={busy} onChange={event => changePath(event.target.value)} />
       </label>
-      {history.length > 0 && <label className="field">
+      {history.length > 0 && <div className="field">
         <span className="field__label">最近使用的工作区</span>
-        <select className="field__input" dir="ltr" value={history.some(item => item.path === value) ? value : ''}
-          disabled={busy} onChange={event => changePath(event.target.value)}>
-          <option value="" disabled>选择最近使用的目录</option>
-          {history.map(({ path }) => <option key={path} value={path}>{path}</option>)}
-        </select>
-      </label>}
+        <Select
+          className="field__select field__select--ltr"
+          ariaLabel="最近使用的工作区"
+          title={matchedHistory || '选择最近使用的目录'}
+          value={matchedHistory}
+          triggerLabel={matchedHistory ? undefined : '选择最近使用的目录'}
+          disabled={busy}
+          width={360}
+          options={history.map(({ path }) => ({ value: path, label: path }))}
+          onChange={changePath}
+        />
+      </div>}
       <p className="field__hint">{action === '添加工作区'
         ? '只保存目录，不创建会话。新建会话时会检查远端是否允许访问。'
         : '选中的目录将用于一个新会话，原会话不变。'}</p>

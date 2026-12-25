@@ -1,5 +1,5 @@
 /** Exact continuation admission and UI ownership, using isolated local journals only. */
-import { test, expect } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
@@ -44,6 +44,11 @@ test('retired Code journal ownership is rejected instead of becoming a Work admi
   expect(() => queueTransport(retired.owner)).toThrow('不会自动投递')
   expect(() => parseAdmissionContext({ protocolVersion: 1, sessionId: scope.taskId,
     transport: { toolProfile: 'code', runLifetime: 'durable', subagentProtocol: 2 } }, scope.taskId, retired.owner)).toThrow('不会自动投递')
+  const context = { protocolVersion: 1, tenantId: scope.tenantId, sessionId: scope.taskId, namespace: scope.namespace,
+    root: null, predecessor: null, transport: queueTransport('work') }
+  expect(() => parseAdmissionContext(context, scope.taskId, retired.owner)).toThrow('不会自动投递')
+  expect(parseAdmissionContext(context, scope.taskId, 'work').transport).toEqual(queueTransport('work'))
+  expect(() => parseAdmissionContext({ ...context, root: undefined }, scope.taskId, 'work')).toThrow('not an object')
   expect(() => freezeQueueRequest(retired, { sessionId: scope.taskId, message: '旧队列原文' }, 1, null)).toThrow()
   expect(JSON.stringify(retired)).toBe(before)
   expect(queueTransport(scope.owner)).toEqual({ toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 })
@@ -343,11 +348,11 @@ test('cancelled pending still requires its real decision and cannot use ordinary
   expect(messages.at(-1)?.pending).toMatchObject({ requestId: 'permission', status: 'pending' })
 })
 
-test('durable continue persists submission time across restart and refreshes it on an exact absent retry', async () => {
-  const parent = resolve(__dirname, '../.e2e-tmp/continuation-journal')
+test('an existing Work recovery journal persists submission time across restart and refreshes it on an exact absent retry', async () => {
+  const parent = resolve(__dirname, '../../../.e2e-tmp/continuation-journal')
   await mkdir(parent, { recursive: true }); const directory = await mkdtemp(join(parent, 'case-'))
   let current = initial(), posts = 0, loseAck = true
-  const submissionTimes: { before: number; after: number }[] = []
+  const submissionTimes: number[] = []
   const accepted = new Map<string, ExactAdmission>()
   const gateway: QueueDispatchGateway = {
     capture: async () => ({ scope, generation: 'one' }), assertCurrent: () => {},
@@ -355,39 +360,45 @@ test('durable continue persists submission time across restart and refreshes it 
       predecessor: { runId: current.runId, attemptId: current.attemptId!, version: current.version }, root: { ...current, attemptId: current.attemptId!, workspacePaths: ['D:/isolated'] }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 } }),
     envelope: async () => { const normal = envelope(); delete normal.recovery; normal.draft.text = 'Later user task'; return normal }, editDraft: original => original,
     recoveryEnvelope: async (_scope, source) => envelope(source),
-    prepare: async (_scope, source) => {
-      await new Promise(resolve => setTimeout(resolve, 2))
-      return body(source.recovery as QueueContinuationTarget)
-    },
+    prepare: async (_scope, source) => body(source.recovery as QueueContinuationTarget),
     submit: async (_scope, wire) => {
-      const before = Date.now()
+      // The dispatcher stamps the attempt immediately before calling submit, not after the receipt.
+      submissionTimes.push(Date.now())
+      clock.mockReturnValue(Date.now() + 10)
       const request = JSON.parse(wire).continuation; posts++
       current = { ...resumed(), attemptId: `attempt-${posts + 1}`, version: current.version + 1 }
       accepted.set(request.requestKey, { status: 'accepted', root: { ...current, workspacePaths: ['D:/isolated'] },
         receipt: { runId: current.runId, attemptId: current.attemptId, turnId: current.turnId, userMessageId: current.userMessageId, assistantMessageId: current.assistantMessageId } })
-      submissionTimes.push({ before, after: Date.now() })
       if (loseAck) { loseAck = false; throw new Error('Lost response after durable acceptance') }
     }, receipt: async (_scope, entry) => accepted.get(entry.frozen.requestKey) ?? { status: 'absent' }
   }
   const create = () => new NextTurnDispatcher(new NextTurnQueueMutationService(new NextTurnQueueStore(directory), gateway), gateway)
   let dispatcher = create()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
   try {
-    const lost = await dispatcher.restart('task', target)
+    // New Continue actions submit directly. Reconcile a journal created by an older client instead.
+    const journal = new NextTurnQueueStore(directory)
+    const seedRecovery = async (source: QueueContinuationTarget) => {
+      const id = 'recovery-' + source.attemptId
+      await journal.mutate(scope, (await journal.read(scope)).state.revision, 'seed-' + id,
+        { kind: 'enqueue-recovery', id, envelope: envelope(source), at: Date.now() }, () => {})
+    }
+    await seedRecovery(target)
+    clock.mockReturnValue(Date.now() + 10)
+    const lost = await dispatcher.reconcile('task')
     expect(lost.dispatchError).toBe('Lost response after durable acceptance')
     expect(lost.state.entries[0].phase).toBe('admission-unknown'); expect(posts).toBe(1)
-    expect(lost.state.entries[0].submittedAt).toBeGreaterThanOrEqual(submissionTimes[0].before)
-    expect(lost.state.entries[0].submittedAt).toBeLessThanOrEqual(submissionTimes[0].after)
+    expect(lost.state.entries[0].submittedAt).toBe(submissionTimes[0])
     expect(lost.state.entries[0].submittedAt).not.toBe(lost.state.entries[0].createdAt)
     await dispatcher.close(); dispatcher = create()
     const restored = await dispatcher.read('task')
     expect(restored.state.entries[0].phase).toBe('admission-unknown')
     expect(restored.state.entries[0].submittedAt).toBe(lost.state.entries[0].submittedAt)
     accepted.clear()
-    await new Promise(resolve => setTimeout(resolve, 2))
-    const observed = await dispatcher.restart('task', target)
+    clock.mockReturnValue(Date.now() + 10)
+    const observed = await dispatcher.reconcile('task', true)
     expect(posts).toBe(2); expect(observed.state.entries[0].phase).toBe('accepted')
-    expect(observed.state.entries[0].submittedAt).toBeGreaterThanOrEqual(submissionTimes[1].before)
-    expect(observed.state.entries[0].submittedAt).toBeLessThanOrEqual(submissionTimes[1].after)
+    expect(observed.state.entries[0].submittedAt).toBe(submissionTimes[1])
     expect(observed.state.entries[0].submittedAt).not.toBe(lost.state.entries[0].submittedAt)
     expect(observed.state.entries[0].submittedAt).not.toBe(observed.state.entries[0].createdAt)
     expect(observed.state.entries[0].submittedAt).not.toBe(observed.state.entries[0].startedAt)
@@ -400,14 +411,16 @@ test('durable continue persists submission time across restart and refreshes it 
     current = { ...current, status: 'cancelled', version: current.version + 1 }
     receipt.root = { ...current, workspacePaths: ['D:/isolated'] }
     await dispatcher.reconcile('task')
-    await dispatcher.restart('task', target); expect(posts).toBe(2)
-    const nextTarget = continuationTarget(current)!
-    const next = await dispatcher.restart('task', nextTarget)
+    await expect(dispatcher.restart('task', target)).rejects.toThrow('待恢复的任务状态已更新')
+    expect(posts).toBe(2)
+    await seedRecovery(continuationTarget(current)!)
+    const next = await dispatcher.reconcile('task')
     expect(posts).toBe(3); expect(next.state.entries).toHaveLength(3)
     expect(next.state.recoveryBarrier).toBeDefined()
     expect(next.state.entries.find(entry => entry.id === 'queued-next')?.phase).toBe('pending')
     expect(sessionTaskRestart('task', current, next, []).status).toBe('unavailable')
   } finally {
+    clock.mockRestore()
     await dispatcher.close()
     if (dirname(resolve(directory)) !== parent) throw new Error('Unsafe test cleanup')
     await rm(directory, { recursive: true, force: true })
@@ -415,7 +428,7 @@ test('durable continue persists submission time across restart and refreshes it 
 })
 
 test('direct continue does not enqueue recovery or deadlock after a failed attempt', async () => {
-  const parent = resolve(__dirname, '../.e2e-tmp/continuation-journal')
+  const parent = resolve(__dirname, '../../../.e2e-tmp/continuation-journal')
   await mkdir(parent, { recursive: true }); const directory = await mkdtemp(join(parent, 'direct-continue-'))
   let current = initial(), posts = 0, failFirst = true
   const accepted = new Map<string, ExactAdmission>()

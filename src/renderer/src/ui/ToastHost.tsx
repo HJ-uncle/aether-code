@@ -20,7 +20,14 @@ export function ToastHost(): JSX.Element | null {
   const toasts = useToasts()
   const [retained, setRetained] = useState(toasts)
   useLayoutEffect(() => {
-    setRetained(previous => [...toasts, ...previous.filter(item => !toasts.some(current => current.id === item.id))])
+    setRetained(previous => {
+      const nextById = new Map(toasts.map(item => [item.id, item]))
+      // Preserve existing slot order while exiting items fade out so surviving
+      // toasts never swap positions or jump abruptly.
+      const kept = previous.map(item => nextById.get(item.id) ?? item)
+      const added = toasts.filter(item => !previous.some(existing => existing.id === item.id))
+      return [...kept, ...added]
+    })
   }, [toasts])
   if (retained.length === 0) return null
   return (
@@ -32,8 +39,9 @@ export function ToastHost(): JSX.Element | null {
 }
 
 function ToastRow({ item, show, onExited }: { item: ToastItem; show: boolean; onExited: () => void }): JSX.Element | null {
-  const motion = useMotionPresence(show, { onExited })
+  const motion = useMotionPresence(show, { exitMs: 160, onExited })
   if (!motion.present) return null
+  const pulseAttr = item.pulse ? (item.pulse % 2 === 1 ? 'a' : 'b') : undefined
   const translated = (item.kind === 'error' || item.kind === 'warning') && localizedError(item.message).diagnostic
   if (item.action || translated) {
     const action = item.action
@@ -41,6 +49,7 @@ function ToastRow({ item, show, onExited }: { item: ToastItem; show: boolean; on
       <div
         {...motion.motionProps}
         data-motion-axis="x"
+        data-toast-pulse={pulseAttr}
         className={`toast-host__item toast-host__item--${item.kind}`}
         onClick={() => dismissToast(item.id)}
       >
@@ -64,6 +73,7 @@ function ToastRow({ item, show, onExited }: { item: ToastItem; show: boolean; on
   return <button
           {...motion.motionProps}
           data-motion-axis="x"
+          data-toast-pulse={pulseAttr}
           type="button"
           className={`toast-host__item toast-host__item--${item.kind}`}
           onClick={() => dismissToast(item.id)}

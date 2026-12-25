@@ -43,16 +43,17 @@
   </tbody>
 </table>
 
-<p><strong>Aether Work / Aether Code 切换与权限</strong>：可在任务顶栏直接切换「Aether Work / Aether Code」，也可从输入框「管理与选择 Agent」或左侧「Agent → 系统」选择。新会话默认使用 Aether Work；已开始的会话在空闲时也可随时切换 Agent，并于下一轮请求生效（当前轮正在运行时暂不可切换）。</p>
+<p><strong>Aether Work / Aether Code 切换与权限</strong>：Aether Code 是内置开发 Agent，不是独立的界面模式。新会话默认使用 Aether Work。空闲时可在任务顶栏、输入框「管理与选择 Agent」或「Agent → 系统」切换，下一轮生效。</p>
+<p>新会话默认使用 Aether Work；已开始的会话在空闲时也可随时切换 Agent，并于下一轮请求生效（当前轮正在运行时暂不可切换）。</p>
 <ul>
   <li><strong>开发角色</strong>：选择 Aether Code 后使用 Aether 开发角色，不套用 Aether Work 的身份。只问原因、方案或要求审查时按分析请求处理；明确要求实施后，才在授权范围内修改。</li>
   <li><strong>限定修改范围</strong>：例如“只分析保存失败的原因”不会要求改文件；改为“修复保存失败并验证”后，若自动保存与手动保存共用出错逻辑，证据充分、风险可控且授权允许时，可一起修复并验证。无关改动不在范围内，超出授权或未确认的不可逆操作仍需先确认。</li>
   <li><strong>按影响范围排查</strong>：局部改动定点核查；跨模块改动核对调用方和失败路径；涉及权限、数据或恢复时也检查限制与回退方式。交付时区分验证通过、失败和未运行。</li>
-  <li>沿用当前任务模型、工具档位、工作区及安全模式；能否写入或运行命令取决于当前工具和权限。不自动关联技能、MCP 或知识库。</li>
-  <li><strong>管理工具包按需选择</strong>：在 <code>general</code> 档位可与 Aether Work 一样通过 <code>@</code> 选择获准使用的内置管理工具包；只加载本轮选中的包，省略选择时沿用本会话已有选择，清空后不再加载。<code>code</code> 档位不提供这些管理工具包。</li>
+  <li>沿用当前任务模型、工作区及安全模式；能否写入或运行命令取决于当前工具和权限。不自动关联技能、MCP 或知识库。</li>
+  <li><strong>管理工具包按需选择</strong>：与 Aether Work 一样，可以通过 <code>/</code>（或显式键入 <code>@toolkit</code>）选择获准使用的内置管理工具包；只加载本轮选中的包，省略选择时沿用本会话已有选择，清空后不再加载。</li>
   <li>显式请求工具白名单、各管理操作所需权限、Aether Code 绑定的资源范围及现有操作审批仍分别生效。例如未绑定知识库时，选中知识库管理包也不会扩大其管理范围。</li>
   <li>「只读」指 Agent 配置不可编辑或删除。「先分析，不改文件」是任务要求，不会切换工具权限；风险操作仍按现有权限规则审批。</li>
-  <li>可在新建独立聊天或新建项目聊天的自动化中使用；复用已有聊天时仍沿用该会话的固定绑定。</li>
+  <li>自动化新建独立会话或项目会话时可选 Aether Code；在已有会话中运行时，沿用会话绑定。</li>
 </ul>
 
 <p><strong>界面创建与维护步骤</strong>：进入左侧主导航<strong>「Agent」</strong>（或点击对话输入框中的<strong>「Aether Work」</strong>/Agent 按钮）→ 点击<strong>「新建 Agent」</strong>（可直接选择<strong>「从模板开始」</strong>预设，工具权限还提供「Aether Work」「全选工具」「仅对话」快捷预设），按三个页签配置后点击<strong>「保存 Agent」</strong>立即生效：</p>
@@ -206,7 +207,7 @@
 <p>自动化用于按计划周期性执行任务（如每日巡检、定时汇总变更）。定时调度受运行档案与环境变量 <code>AETHER_CRON_ENABLED</code> 控制：默认 <code>cli-lite</code> 档案下未开启，需切换至 <code>full</code> 运行档案或显式设置 <code>AETHER_CRON_ENABLED=true</code> 并<strong>重启引擎</strong>后生效。</p>
 <p>进入左侧主导航<strong>「自动化」</strong>，点击顶部<strong>「新建自动化」</strong>创建任务，或点<strong>「通知」</strong>查看运行提醒；对已有计划可执行<strong>「编辑计划」「运行记录」「暂停未来触发」「恢复计划」「删除计划」</strong>。</p>
 
-<h3 id="schedule-modes">三种执行计划</h3>
+<h3 id="schedule-modes">四种执行计划</h3>
 <table>
   <thead>
     <tr>
@@ -245,13 +246,14 @@
   <li><strong>基础信息与计划</strong>：填写<strong>「名称」</strong>、<strong>「每次运行的目标」</strong>（触发时发给 AI 的执行指令）以及<strong>「执行计划」</strong>（运行一次 / 间隔 / 日历 / 传统 Cron）。</li>
   <li><strong>「运行目标」</strong>（三选一）：
     <ul>
-      <li><strong>「复用已有聊天」</strong>（<code>session</code>）：在指定的既有会话中续跑，沿用其历史上下文；</li>
-      <li><strong>「每次新建独立聊天」</strong>（<code>standalone</code>）：每次触发创建独立的新会话，互不污染上下文；</li>
-      <li><strong>「每次新建项目聊天」</strong>（<code>workspace</code>）：通过<strong>「项目来源」</strong>下拉框选择<strong>一个已绑定工作区的既有会话</strong>，每次触发复用该会话绑定的工作区新建聊天（界面不支持直接挑选本地文件夹）。</li>
+      <li><strong>「在已有会话中运行」</strong>（<code>session</code>）：在指定的既有会话中续跑，沿用其历史上下文；</li>
+      <li><strong>「新建独立会话」</strong>（<code>standalone</code>）：每次触发创建独立的新会话，互不污染上下文；</li>
+      <li><strong>「新建项目会话」</strong>（<code>workspace</code>）：通过<strong>「沿用目录的会话」</strong>下拉框选择<strong>一个已绑定工作区的既有会话</strong>，每次触发复用该会话绑定的工作区新建聊天（界面不支持直接挑选本地文件夹）。</li>
     </ul>
   </li>
-  <li><strong>「Agent」</strong>：选择「引擎默认 Agent」或界面自定义 Agent（仅当运行目标为新建独立聊天或新建项目聊天时显示，选择「复用已有聊天」时自动隐藏；不含 3 类内置子代理角色）。表单<strong>无独立模型选择字段</strong>，执行模型由所选 Agent 或引擎默认模型决定。</li>
-  <li><strong>「高级选项」</strong>（展开后可见）：配置<strong>「通知」</strong>（每次运行通知 <code>all_runs</code>、仅异常或有更新时提醒 <code>on_alert</code>（Heartbeat 模式：无异常时模型回复 <code>HEARTBEAT_OK</code> 自动静默，有告警、执行失败或待回复时推送提醒）或静默 <code>silent</code>）、<strong>「思考档位」</strong>（自动、关闭、极简、低、中、高、超高，或选择「自定义档位…」输入模型支持的标识；详见 <a href="models-runtime.html">思考模式、上下文压缩与排障</a>）、<strong>「单次最长运行时间」</strong>、<strong>「工作工具」</strong>（<code>general</code> 或 <code>code</code>）与<strong>「说明」</strong>。</li>
+  <li><strong>「Agent」</strong>：新建会话可选「引擎默认 Agent」、内置 <strong>Aether Code</strong> 或自定义 Agent。例如要每天检查项目测试，选择「新建项目会话」，指定已绑定项目的会话，再选择 Aether Code。复用会话则沿用其绑定，不另选 Agent。模型由 Agent 或引擎默认配置决定。</li>
+  <li><strong>待确认工具范围</strong>：旧版使用 <code>code</code> 工具范围的计划保留原配置，不再自动运行。新范围可能包含更多工具，请打开「编辑计划」，核对运行目标和 Agent，勾选确认后保存。保存后仍为暂停，需另点「恢复计划」。对话里的定时任务工具不能代为确认。不接受变更可保持暂停或删除计划。</li>
+  <li><strong>「高级执行选项」</strong>（展开后可见）：配置<strong>「通知」</strong>（每次运行通知 <code>all_runs</code>、仅异常或有更新时提醒 <code>on_alert</code>（Heartbeat 模式：无异常时模型回复 <code>HEARTBEAT_OK</code> 自动静默，有告警、执行失败或待回复时推送提醒）或静默 <code>silent</code>）、<strong>「思考档位」</strong>（自动、关闭、极简、低、中、高、超高，或选择「自定义档位…」输入模型支持的标识；详见 <a href="models-runtime.html">思考模式、上下文压缩与排障</a>）、<strong>「单次最长运行时间」</strong>与<strong>「说明（可选）」</strong>。</li>
 </ul>
 
 <div class="callout callout--pitfall">

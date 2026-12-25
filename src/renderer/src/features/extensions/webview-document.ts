@@ -1,10 +1,32 @@
 import { PLUGIN_UI_THEME_TOKENS } from '@shared/plugin-ui'
 
+export interface ExtensionWebviewTheme {
+  appearance: 'light' | 'dark'
+  tokens: Record<string, string>
+}
+
+function safeCssDeclarationValue(value: string): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 256 || /[;{}<>\\]|\/\*|\*\//.test(trimmed)) return null
+  return trimmed
+}
+
+function initialThemeStyle(theme?: ExtensionWebviewTheme): string {
+  if (!theme || !['light', 'dark'].includes(theme.appearance)) return ''
+  const vars: string[] = [`color-scheme:${theme.appearance}`]
+  for (const name of PLUGIN_UI_THEME_TOKENS) {
+    const val = safeCssDeclarationValue(theme.tokens[name] ?? '')
+    if (val) vars.push(`${name}:${val}`)
+  }
+  return `<style id="aether-host-theme">:root{${vars.join(';')}}</style>`
+}
+
 /** An opaque-origin frame receives only this message bridge, never Electron's preload or origin privileges. */
-export function extensionWebviewDocument(html: string, channel: string): string {
+export function extensionWebviewDocument(html: string, channel: string, initialTheme?: ExtensionWebviewTheme): string {
   const token = JSON.stringify(channel).replace(/</g, '\\u003c')
   const bridge = `(() => {
-    const channel = ${token}, pending = new Map(), listeners = new Set(), eventListeners = new Map(); let sequence = 0;
+    const channel = ${token}, pending = new Map(), listeners = new Set(), eventListeners = new Map(), visibilityListeners = new Set(), contextListeners = new Set(); let sequence = 0;
     // DOM load precedes the opaque frame's first compositor surface. Keep the host's
     // loading cover until a frame has had an opportunity to paint before accepting input.
     addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -32,10 +54,12 @@ export function extensionWebviewDocument(html: string, channel: string): string 
         root.style.colorScheme = value.appearance; root.dataset.appearance = value.appearance;
         for (const name of ${JSON.stringify(PLUGIN_UI_THEME_TOKENS)}) {
           const color = value.tokens[name];
-          if (typeof color === 'string' && color.length <= 256 && CSS.supports('color', color)) root.style.setProperty(name, color);
+          if (typeof color === 'string' && color.length <= 256 && !/[;{}<>]/.test(color)) root.style.setProperty(name, color);
         }
         return;
       }
+      if (event.data.event === 'visibility') { for (const listener of visibilityListeners) listener(Boolean(event.data.visible)); return; }
+      if (event.data.event === 'context') { for (const listener of contextListeners) listener(event.data.value); return; }
       if (event.data.event === 'services') { for (const listener of listeners) listener(event.data.value); return; }
       if (event.data.event === 'host-event') { eventListeners.get(event.data.subscription)?.(event.data.value); return; }
       const entry = pending.get(event.data.id); if (!entry) return;
@@ -71,6 +95,8 @@ export function extensionWebviewDocument(html: string, channel: string): string 
     Object.defineProperty(window, '$AE', { value: Object.freeze({
       call: capability,
       context: () => call('context'),
+      onVisibilityChange: listener => { if (typeof listener !== 'function') throw new Error('需要回调函数'); visibilityListeners.add(listener); return () => visibilityListeners.delete(listener); },
+      onContextChange: listener => { if (typeof listener !== 'function') throw new Error('需要回调函数'); contextListeners.add(listener); return () => contextListeners.delete(listener); },
       invoke: (tool, args = {}) => call('invoke', { tool, args }),
       navigate: page => call('navigate', { page }),
       download: input => call('download', input),
@@ -92,6 +118,8 @@ export function extensionWebviewDocument(html: string, channel: string): string 
       settings: Object.freeze({ get: method('settings.read', 'get'), set: method('settings.write', 'set') })
     }), writable: false, configurable: false });
   })();`
+  const appearance = initialTheme?.appearance === 'dark' ? 'dark' : 'light'
+  const themeStyle = initialThemeStyle(initialTheme)
   const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><script>${bridge}</script><style>html{color-scheme:light}body{margin:0;background:var(--bg-surface,Canvas);color:var(--fg,CanvasText);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select,textarea{font:inherit}button{cursor:pointer}:focus-visible{outline:2px solid var(--accent,Highlight);outline-offset:2px}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}</style></head><body>${html}</body></html>`
+  return `<!doctype html><html data-appearance="${appearance}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">${themeStyle}<script>${bridge}</script><style>html{color-scheme:${appearance}}body{margin:0;background:var(--bg-surface,Canvas);color:var(--fg,CanvasText);font:13px/1.5 var(--font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif)}button,input,select,textarea{font:inherit}button{cursor:pointer}:focus-visible{outline:2px solid var(--accent,Highlight);outline-offset:2px}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}</style></head><body>${html}</body></html>`
 }

@@ -201,14 +201,19 @@ function createWindow(): void {
     confirmGraphicsStartup()
   })
 
-  // Allow audio-only microphone requests exclusively from the trusted workbench window
-  // (used by optional voice dictation). Reject camera and untrusted origins.
+  // Allow audio-only microphone requests and sanitized clipboard writes exclusively
+  // from the trusted workbench window (async copy actions such as verifying a
+  // file before copying its path may run after transient user activation expires).
   mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const url = webContents.getURL()
+    if (permission === 'clipboard-sanitized-write') {
+      callback(isTrustedWorkbenchUrl(url, workbenchEntryUrl()))
+      return
+    }
     if (permission !== 'media') {
       callback(false)
       return
     }
-    const url = webContents.getURL()
     const mediaTypes = Array.isArray((details as { mediaTypes?: unknown }).mediaTypes)
       ? ((details as { mediaTypes?: string[] }).mediaTypes ?? [])
       : []
@@ -460,6 +465,9 @@ if (!gotTheLock) {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
       else { const win = BrowserWindow.getAllWindows()[0]; win.show(); win.focus() }
     })
+  }).catch((err) => {
+    console.error('[aether-ide] Fatal startup error:', err)
+    app.exit(1)
   })
 
   const beforeQuit = createShutdownHandler({

@@ -1,9 +1,10 @@
 import { useEffect, useId, useSyncExternalStore, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
+import { toast } from '@renderer/core/toast'
 import type { PluginMenuLocation, PluginViewLocation } from '@shared/plugin-contributions'
 import { extensionRegistry, extensionVisible } from './registry'
 import { extensionId, type ExtensionContext } from './types'
-import { executeExtensionCommand, runExtensionAction } from './interactions'
+import { executeExtensionCommand } from './interactions'
 import { ExtensionPage } from './ExtensionPage'
 
 export interface ExtensionMenuItem { id: string; label: string; icon?: string; disabled?: boolean; onSelect: () => void; onSelectWithContext?: (context: ExtensionContext) => void }
@@ -11,15 +12,34 @@ let expandedSlots: readonly string[] = []
 const expansionListeners = new Set<() => void>()
 const subscribeExpansion = (listener: () => void): (() => void) => { expansionListeners.add(listener); return () => expansionListeners.delete(listener) }
 function changeExpansion(id: string, open: boolean): void { expandedSlots = [...expandedSlots.filter(value => value !== id), ...(open ? [id] : [])]; for (const listener of expansionListeners) listener() }
+let runningMenus: readonly string[] = []
+const runningMenuListeners = new Set<() => void>()
+const subscribeRunningMenus = (listener: () => void): (() => void) => { runningMenuListeners.add(listener); return () => runningMenuListeners.delete(listener) }
+function setMenuRunning(id: string, active: boolean): void {
+  runningMenus = active ? [...runningMenus, id] : runningMenus.filter(value => value !== id)
+  for (const listener of runningMenuListeners) listener()
+}
 export function useExtensionMenuItems(location: PluginMenuLocation, context: ExtensionContext): ExtensionMenuItem[] {
   const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
+  const activeMenus = useSyncExternalStore(subscribeRunningMenus, () => runningMenus)
   return snapshot.menus.filter(item => item.location === location && extensionVisible(item.scope ?? 'global', item.when, context)).flatMap(item => {
     const registration = extensionRegistry.getRegistration(item.identity.pluginId)
     const command = registration?.contributes.commands?.find(command => command.id === item.command)
     if (!registration || !command || !extensionVisible(command.scope ?? 'global', command.when, context)) return []
     const captured = { ...context }
-    const onSelectWithContext = (target: ExtensionContext): void => runExtensionAction(() => executeExtensionCommand(registration, item.command, { ...target }))
-    return [{ id: item.id, label: item.title, onSelect: () => onSelectWithContext(captured), onSelectWithContext }]
+    const busy = activeMenus.includes(item.id)
+    const onSelectWithContext = (target: ExtensionContext): void => {
+      if (runningMenus.includes(item.id)) return
+      setMenuRunning(item.id, true)
+      void executeExtensionCommand(registration, item.command, { ...target }).then(() => {
+        if (command.tool) toast.success(`已执行「${item.title}」`)
+      }).catch(error => {
+        toast.error(error instanceof Error ? error.message : String(error))
+      }).finally(() => {
+        setMenuRunning(item.id, false)
+      })
+    }
+    return [{ id: item.id, label: item.title, icon: item.icon, disabled: busy, onSelect: () => onSelectWithContext(captured), onSelectWithContext }]
   })
 }
 export function ExtensionSlot({ location, context }: { location: PluginViewLocation; context: ExtensionContext }): JSX.Element | null {

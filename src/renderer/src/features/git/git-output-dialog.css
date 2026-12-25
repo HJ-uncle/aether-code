@@ -1,23 +1,21 @@
-.git-output-dialog__backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
+.modal.git-output-dialog-modal {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.modal.git-output-dialog-modal .modal__body {
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
 }
 
 .git-output-dialog {
-  width: min(760px, 92vw);
+  width: 100%;
   height: min(560px, 78vh);
   max-height: 78vh;
   display: flex;
   flex-direction: column;
-  background: var(--bg-elevated, var(--bg-panel));
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
   overflow: hidden;
 }
 

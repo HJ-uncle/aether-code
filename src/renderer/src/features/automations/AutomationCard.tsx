@@ -33,7 +33,7 @@ export function AutomationCard({ receipt }: { receipt: AutomationReceipt }): JSX
     <span className="automation-card__icon">{currentLoading ? <Spinner size={20} /> : <Icon name="clock-outline" size={22} />}</span>
     <div className="automation-card__body"><strong>{currentJob?.name || '自动化计划'}</strong>
       <span>{currentLoading ? '正在读取计划…' : currentError ? <ErrorText message={currentError} /> : (!ready ? '连接引擎后可查看计划' : currentJob ? scheduleLabel(currentJob) : '计划不可用')}</span>
-      {currentJob ? <small>{currentJob.enabled ? currentJob.nextRunAt ? `下一次 ${new Date(currentJob.nextRunAt).toLocaleString()}` : '已启用 · 下一次时间待确认' : '已暂停未来触发'}</small> : null}
+      {currentJob ? <small>{currentJob.configuration?.toolProfile === 'code' ? '待确认工具范围 · 请编辑计划' : currentJob.enabled ? currentJob.nextRunAt ? `下一次 ${new Date(currentJob.nextRunAt).toLocaleString()}` : '已启用 · 下一次时间待确认' : '已暂停未来触发'}</small> : null}
     </div>
     {currentError ? <button className="btn btn--sm" type="button" onClick={() => setRetry(value => value + 1)}>重试</button> : <button className="btn btn--sm" type="button" disabled={!currentJob} onClick={() => openAutomationEditor(receipt.jobId)}>打开</button>}
   </div>

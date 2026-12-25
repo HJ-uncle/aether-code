@@ -21,7 +21,7 @@ export function parsePluginCatalogueChange(payload: unknown): ResourceCatalogueC
 /** App lifetime subscription: mutations from any session/window reach every surface. */
 export function startPluginCatalogueSync(): () => void {
   let disposed = false, streamId: string | undefined, reconnectTimer: ReturnType<typeof setTimeout> | undefined
-  let reconnectAttempt = 0, source = getEngineSource()
+  let reconnectAttempt = 0, source = getEngineSource(), connectedOnce = false
   const clearTimer = (): void => { if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined }
   const disconnect = (): void => {
     clearTimer()
@@ -34,13 +34,18 @@ export function startPluginCatalogueSync(): () => void {
     if (unsupported || !isEngineReady()) return
     // Reconnect the notification channel only; no catalogue reads while idle.
     const delay = Math.min(30_000, 1_000 * 2 ** Math.min(reconnectAttempt++, 5))
-    reconnectTimer = setTimeout(() => { reconnectTimer = undefined; connect() }, delay)
+    reconnectTimer = setTimeout(() => { reconnectTimer = undefined; connect(true) }, delay)
   }
-  const connect = (): void => {
+  const connect = (isReconnect = false): void => {
     if (disposed || streamId || !isEngineReady()) return
     source = getEngineSource()
     const id = `plugin-catalogue-${crypto.randomUUID()}`; streamId = id
-    void startStream({ streamId: id, method: 'GET', path: '/plugins/runtime/changes', body: null }).then(result => {
+    // Initial boot already triggers a single catalogue reconciliation in host.ts;
+    // only reconnects request an initial refresh frame to catch missed mutations.
+    const skipInitial = !isReconnect && !connectedOnce
+    connectedOnce = true
+    const path = skipInitial ? '/plugins/runtime/changes?initial=0' : '/plugins/runtime/changes'
+    void startStream({ streamId: id, method: 'GET', path, body: null }).then(result => {
       if (!result.ok) retry(id, terminalResponse(result.rejection))
     }).catch(() => retry(id))
   }
@@ -54,7 +59,7 @@ export function startPluginCatalogueSync(): () => void {
       retry(event.streamId, terminalResponse(event))
     } else retry(event.streamId)
   })
-  const reconnect = (): void => { disconnect(); reconnectAttempt = 0; connect() }
+  const reconnect = (): void => { disconnect(); reconnectAttempt = 0; connectedOnce = false; connect(false) }
   const sourceOff = subscribeEngineSource(reconnect), readyOff = subscribeEngineReadiness(() => { if (!isEngineReady()) disconnect(); else connect() })
   // React effect cleanup is not guaranteed when Chromium replaces the document.
   const stop = (): void => { disposed = true; disconnect(); eventsOff(); sourceOff(); readyOff(); window.removeEventListener('pagehide', stop) }

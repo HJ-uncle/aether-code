@@ -11,6 +11,7 @@ import { extensionRegistry, extensionVisible } from './registry'
 import { extensionServices, getExtensionContext, invokeExtensionTool } from './host'
 import { requestExtensionPage } from './navigation'
 import { extensionId, type ExtensionContext, type ExtensionRegistration } from './types'
+import { withPluginJitConsent } from './jit-consent'
 
 export function extensionHostContext(context: ExtensionContext): Record<string, string> {
   return Object.fromEntries(['messageId', 'messageRole', 'filePath', 'selectionText', 'targetId'].flatMap(key => {
@@ -31,7 +32,18 @@ export async function executeExtensionCommand(registration: ExtensionRegistratio
     navigate(extensionId(registration.identity.pluginId, command.page)); return null
   }
   const input = { ...command.args, ...args }
-  return development ? invokePluginDevelopment(development, command.tool!, input, context.sessionId, extensionHostContext(context)) : invokeExtensionTool(registration, command.tool!, input, context)
+  return development
+    ? invokePluginDevelopment(development, command.tool!, input, context.sessionId, extensionHostContext(context))
+    : withPluginJitConsent(
+      () => invokeExtensionTool(registration, command.tool!, input, context),
+      {
+        pluginId: registration.identity.pluginId,
+        pluginName: registration.application?.name ?? registration.identity.pluginId,
+        revision: registration.identity.revision,
+        sessionId: context.sessionId,
+        reexecutesTool: true,
+      },
+    )
 }
 export function runExtensionAction(action: () => Promise<unknown>): void { void action().catch(error => toast.error(error instanceof Error ? error.message : String(error))) }
 
@@ -68,16 +80,36 @@ export async function invokeExtensionHostAction(registration: ExtensionRegistrat
   const kind = method.split('.')[0], capability = ({ dialog: 'ui.dialogs', notify: 'ui.notifications', clipboard: 'ui.clipboard', editor: 'ui.editor', composer: 'ui.composer' } as Record<string, string>)[kind]
   if (!capability) throw new Error('此宿主操作不受支持。')
   const captured = { ...context }
-  await authorizeExtensionHost(registration, captured, capability, development)
   const identity = { pluginId: registration.identity.pluginId, revision: registration.identity.revision, hash: registration.identity.hash, devSessionId: development?.devSessionId, sessionId: captured.sessionId }
-  if (kind === 'dialog') return window.aether.pluginHost.dialog(identity, input as unknown as PluginDialogInput)
-  if (kind === 'clipboard') return window.aether.pluginHost.clipboard(identity, input as unknown as PluginClipboardInput)
-  if (kind === 'notify') {
+  // Main process performs the authoritative host.authorize check for native IPC actions;
+  // avoid a duplicate renderer HTTP roundtrip while keeping local lifecycle assertions intact.
+  if (kind === 'dialog' || kind === 'clipboard' || kind === 'notify') {
+    assertExtensionActive(registration, development)
+    if (kind === 'dialog') {
+      const result = await window.aether.pluginHost.dialog(identity, input as unknown as PluginDialogInput)
+      assertExtensionActive(registration, development)
+      return result
+    }
+    if (kind === 'clipboard') {
+      const result = await window.aether.pluginHost.clipboard(identity, input as unknown as PluginClipboardInput)
+      assertExtensionActive(registration, development)
+      return result
+    }
     const result = await window.aether.pluginHost.notify(identity, input as unknown as PluginNotificationInput)
     assertExtensionActive(registration, development)
     extensionServices.notify(registration, captured, String(input.title ?? ''), String(input.body ?? ''))
     return result
   }
+  await withPluginJitConsent(
+    () => authorizeExtensionHost(registration, captured, capability, development),
+    {
+      pluginId: registration.identity.pluginId,
+      pluginName: registration.application?.name ?? registration.identity.pluginId,
+      revision: registration.identity.revision,
+      sessionId: captured.sessionId,
+      disabled: Boolean(development),
+    },
+  )
   const action = method.split('.')[1]
   const allowed = kind === 'editor' ? ['get', 'replaceSelection', 'reveal'] : ['get', 'set', 'insert', 'submit']
   if (!allowed.includes(action)) throw new Error('此编辑操作不受支持。')

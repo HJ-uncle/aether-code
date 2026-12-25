@@ -4,6 +4,8 @@ import { Dialog } from '@renderer/ui/Dialog'
 import { getTopOverlayId } from '@renderer/ui/overlay'
 import { Icon } from '@renderer/ui/icons'
 import { OUTLINE_ICON_PATHS, OUTLINE_ICON_STROKE } from '@renderer/ui/outline-icons'
+import { writeClipboardImage } from '@renderer/core/clipboard'
+import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { toast } from '@renderer/core/toast'
 import { cssColor } from '@renderer/core/theme/palette'
 import { useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
@@ -81,6 +83,7 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   textEditRef.current = textEdit
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
+  const busyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
   const [dragging, setDragging] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
@@ -172,6 +175,7 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
 
   useEffect(() => () => {
     cancelPendingMove()
+    if (busyTimerRef.current) { clearTimeout(busyTimerRef.current); busyTimerRef.current = null }
     const element = canvas.current
     if (element && (element.width || element.height)) { element.width = 0; element.height = 0 }
     canvasDrawn.current = false
@@ -342,14 +346,18 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   const uneditedOriginal = !edit.annotations.length && edit.rotation === 0 ? originalReference : undefined
   const exportImage = async (action: 'copy' | 'save' | 'reference' | 'apply'): Promise<void> => {
     if (busyRef.current || !natural) return
-    busyRef.current = true; setBusy(true)
+    busyRef.current = true
+    // Delay the full-dock disabled state so instant actions like copying an image
+    // do not flash every toolbar button to 35% opacity and jump the footer text.
+    if (busyTimerRef.current) clearTimeout(busyTimerRef.current)
+    busyTimerRef.current = setTimeout(() => { busyTimerRef.current = null; setBusy(true) }, 150)
     try {
       const original = action === 'reference' || action === 'save'
         ? uneditedOriginal
         : action === 'copy' && uneditedOriginal?.mimeType === 'image/png' ? uneditedOriginal : undefined
       const file = original ? new File([original.bytes], title, { type: original.mimeType })
         : new File([await exportPng()], pngName(title), { type: 'image/png' })
-      if (action === 'copy') { await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]); toast.success('已复制图片') }
+      if (action === 'copy') { await writeClipboardImage(file); toast.success('已复制图片') }
       else if (action === 'save') {
         const url = URL.createObjectURL(file), link = document.createElement('a')
         link.href = url; link.download = file.name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60_000)
@@ -362,8 +370,20 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
         if ([...histories].some(([key, value]) => key !== identity && hasUnexportedEdits(value))) setConfirmClose(true)
         else onClose()
       }
-    } catch (error) { toast.error(error instanceof Error ? error.message : '图片导出失败，请重试') }
-    finally { busyRef.current = false; setBusy(false) }
+    } catch (error) {
+      const detail = ipcErrorMessage(error).trim()
+      if (action === 'copy') {
+        const friendly = detail && /\p{Script=Han}/u.test(detail) ? detail : '复制图片失败，请重试或改用“保存图片”。'
+        toast.error(friendly)
+      } else {
+        toast.error(detail || '图片导出失败，请重试')
+      }
+    }
+    finally {
+      if (busyTimerRef.current) { clearTimeout(busyTimerRef.current); busyTimerRef.current = null }
+      busyRef.current = false
+      setBusy(false)
+    }
   }
   const close = (): void => { if (busyRef.current) return; if ([...histories.values()].some(hasUnexportedEdits) || textEdit?.text.trim()) setConfirmClose(true); else onClose() }
   const blankPointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
@@ -414,7 +434,7 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
       (event.target === document.body || event.target === document.documentElement)
     if (!unclaimedArrow && !(event.target instanceof Node && panel.contains(event.target))) return
     if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (event.defaultPrevented || busy || gesture.current || confirmClose) return
+    if (event.defaultPrevented || busyRef.current || gesture.current || confirmClose) return
     const command = event.ctrlKey || event.metaKey, lower = event.key.toLowerCase()
     if (command && lower === 'z') { event.preventDefault(); event.stopPropagation(); if (event.shiftKey) redo(); else undo() }
     else if (command && lower === 'y') { event.preventDefault(); event.stopPropagation(); redo() }

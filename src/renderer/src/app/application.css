@@ -8,9 +8,14 @@
   min-width: 0;
   overflow: visible;
   color: var(--fg);
-  background: var(--bg-sidebar);
+  /* 侧栏右侧做圆角，这里透出右侧工作台底色以承接弧度。 */
+  background: var(--bg-surface);
   font-size: 13px;
   container: work / inline-size;
+}
+/* 压过 shell.css 中同优先级的 .mode-deck > * 兜底底色。 */
+.mode-deck > .work-view {
+  background: var(--bg-surface);
 }
 /* 公共控件和 Markdown 也属于这个工作台的动态效果偏好。 */
 @media (prefers-reduced-motion: reduce) {
@@ -95,7 +100,9 @@
   display: flex;
   flex-direction: column;
   padding: 0 var(--work-sidebar-inset) var(--space-3);
-  background: transparent;
+  background: var(--bg-sidebar);
+  border-top-right-radius: var(--radius-panel);
+  border-bottom-right-radius: var(--radius-panel);
   border-right: 0;
 }
 .work-sidebar__resizer {
@@ -377,8 +384,6 @@
   min-height: 0;
   overflow: hidden;
   background: var(--bg-surface);
-  border-top-left-radius: var(--radius-panel);
-  border-bottom-left-radius: var(--radius-panel);
 }
 .work-page {
   flex: 1;
@@ -2383,33 +2388,18 @@
   border-radius: 0;
   background: transparent;
 }
-:is(.work-divider, .work-panel-divider)::before,
+/* 侧栏、会话/工作台与面板内拖拽接缝统一保留常驻 1px 细线；上下端远离面板圆角并拉长渐隐，悬停高亮保持等长。 */
+:is(.work-sidebar__resizer, .work-divider, .work-panel-divider)::before,
 :is(.work-sidebar__resizer, .work-divider, .work-panel-divider)::after {
   content: '';
   position: absolute;
-  inset: 0 5px 0 6px;
+  inset: calc(var(--radius-panel) + 16px) 5px calc(var(--radius-panel) + 16px) 6px;
   pointer-events: none;
 }
-:is(.work-divider, .work-panel-divider)::before {
-  inset: 0 5px 0 6px;
+:is(.work-sidebar__resizer, .work-divider, .work-panel-divider)::before {
   background-color: var(--panel-seam);
   box-shadow: 0 0 1px var(--panel-seam-glow);
-}
-:is(.work-divider, .work-panel-divider)::after {
-  inset: 0 5px 0 6px;
-}
-.work-sidebar__resizer::after {
-  inset: 0 5px 0 6px;
-}
-/* 侧边栏拖拽接缝保留常驻 1px 细线；上下端内缩一个圆角半径，不超出内容区弧度。 */
-.work-sidebar__resizer::before {
-  content: '';
-  position: absolute;
-  inset: var(--radius-panel) 5px var(--radius-panel) 6px;
-  pointer-events: none;
-  background-color: var(--panel-seam);
-  box-shadow: 0 0 1px var(--panel-seam-glow);
-  mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 82%, transparent);
 }
 /* Overlay the hover gradient without fading the underlying seam. */
 :is(.work-sidebar__resizer, .work-divider, .work-panel-divider):hover::after {

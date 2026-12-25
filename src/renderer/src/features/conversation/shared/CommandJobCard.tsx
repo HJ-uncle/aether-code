@@ -7,7 +7,8 @@ import { sanitizeDiagnostic } from '@renderer/core/errors/issue-diagnostics'
 import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
-import type { CommandJobSnapshot, CommandSandboxStatus } from '@shared/command-job'
+import type { CommandJobSnapshot } from '@shared/command-job'
+import { sandboxBadgeInfo } from '@renderer/core/engine/command-sandbox'
 import { commandJobActive, commandJobDisplayLabel, commandJobInvocation, commandJobStopMessage, commandToolState, mergeCommandJob } from '@renderer/core/engine/command-job-state'
 import {
   guardianReviewToDecisionMeta,
@@ -26,6 +27,7 @@ import { exportToolDiagnostics } from '@renderer/core/engine/tool-feedback'
 import { toast } from '@renderer/core/toast'
 import { ToolOutcome } from '../ToolOutcome'
 import { sessionToolFeedback } from '../tool-feedback'
+import './command-receipt.css'
 
 const GUARDIAN_RISK_TEXT: Record<GuardianDecisionMeta['riskLevel'], string> = {
   low: '低风险',
@@ -58,28 +60,6 @@ function guardianApprovalTitle(approval: GuardianDecisionMeta): string {
     : `Guardian 自动放行 · ${risk}${duration}`
 }
 
-const SANDBOX_MECHANISM_LABEL: Record<CommandSandboxStatus['mechanism'], string> = {
-  none: '未隔离',
-  'windows-restricted-token-low-il-job': 'Windows Low IL',
-  'windows-appcontainer': 'Windows AppContainer',
-  'macos-seatbelt': 'macOS Seatbelt',
-  'linux-bwrap': 'Linux bwrap',
-  'linux-landlock-seccomp': 'Linux Landlock',
-}
-
-function sandboxBadgeInfo(sandbox?: CommandSandboxStatus): { label: string; title: string } | undefined {
-  if (!sandbox || !sandbox.enforced || sandbox.mechanism === 'none') return undefined
-  const fsLabel = sandbox.fsMode === 'workspace-write' || sandbox.effectiveMode === 'workspace-write'
-    ? '工作区可写'
-    : '只读沙箱'
-  const netLabel = sandbox.networkIsolated ? ' · 断网' : ''
-  const mechanism = SANDBOX_MECHANISM_LABEL[sandbox.mechanism] ?? sandbox.mechanism
-  return {
-    label: `${fsLabel}${netLabel}`,
-    title: `OS 沙箱已生效（${mechanism}${sandbox.integritySid ? ` · ${sandbox.integritySid}` : ''}${sandbox.networkIsolated ? ' · 内核网络隔离' : ' · 网络未隔离'}）`,
-  }
-}
-
 function resolveJobGuardianApproval(job: CommandJobSnapshot, explicit?: GuardianDecisionMeta): GuardianDecisionMeta | undefined {
   const candidate = explicit ?? normalizeGuardianDecisionMeta(
     (job as unknown as { guardianApproval?: unknown; guardian_approval?: unknown; metadata?: Record<string, unknown> }).guardianApproval ??
@@ -102,6 +82,12 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   const readOutput = surfaceActive && visible && ancestorVisible && ready && open
   const cached = useCommandJob(sessionId, initial.jobId, readOutput)
   const job = cached ? mergeCommandJob(initial, cached.job) : initial
+  const sandbox = sandboxBadgeInfo(job.sandbox)
+  const sandboxBadge = sandbox ? (
+    <span className="command-job-card__sandbox-badge" title={sandbox.title} data-warning={sandbox.warning}>
+      {sandbox.label}
+    </span>
+  ) : null
   const [outputError, setOutputError] = useState<ClientIssue | null>(null)
   const [cancelError, setCancelError] = useState<ClientIssue | null>(null)
   const [checking, setChecking] = useState(false)
@@ -320,14 +306,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
             <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
             <strong>{name}</strong>
             <span className="work-service-card__status" role="status" aria-label="命令状态">{commandJobDisplayLabel(job)}</span>
-            {(() => {
-              const sbx = sandboxBadgeInfo(job.sandbox)
-              return sbx ? (
-                <span className="command-job-card__guardian-badge command-job-card__sandbox-badge" title={sbx.title} style={GUARDIAN_BADGE_STYLE}>
-                  {sbx.label}
-                </span>
-              ) : null
-            })()}
+            {sandboxBadge}
             {guardianReviewing ? (
               <span
                 className="command-job-card__guardian-badge command-job-card__guardian-badge--reviewing"
@@ -364,7 +343,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
               {remoteReadOnly ? <div><dt>位置</dt><dd>远端命令任务</dd></div> : null}
               {job.ownerSessionId !== sessionId ? <div><dt>子代理</dt><dd>{job.ownerRunId ?? job.ownerSessionId}</dd></div> : null}
               {job.exitCode !== null ? <div><dt>退出码</dt><dd>{job.exitCode}</dd></div> : null}
-              {job.sandbox?.enforced ? <div><dt>OS 沙箱</dt><dd>{SANDBOX_MECHANISM_LABEL[job.sandbox.mechanism] ?? job.sandbox.mechanism}{job.sandbox.networkIsolated ? '（已断网）' : '（未断网）'}</dd></div> : null}
+              {sandbox ? <div><dt>OS 沙箱</dt><dd>{sandbox.title}</dd></div> : null}
               {job.signal ? <div><dt>信号</dt><dd>{job.signal}</dd></div> : null}
             </dl>
             {stopMessage ? <p className="work-service-card__note" role="note">{stopMessage}</p> : job.error ? <IssueNotice compact issue={presentClientIssue(job.error.message || job.error.code, {
@@ -387,14 +366,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
         <span className="logline__name">{label}</span>
         <span className="logline__summary">{commandSummary}</span>
         {includeStatus && !feedback?.routine ? <span className={`logline__status command-job-card__status${cancelledByStop ? ' command-job-card__status--stopped' : ''}`} role="status" aria-label="命令状态">{statusLabel}</span> : null}
-        {(() => {
-          const sbx = sandboxBadgeInfo(job.sandbox)
-          return sbx ? (
-            <span className="command-job-card__guardian-badge command-job-card__sandbox-badge" title={sbx.title} style={GUARDIAN_BADGE_STYLE}>
-              {sbx.label}
-            </span>
-          ) : null
-        })()}
+        {sandboxBadge}
         {guardianReviewing ? (
           <span
             className="command-job-card__guardian-badge command-job-card__guardian-badge--reviewing"
@@ -423,7 +395,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
     <MotionPresence show={open} id={detailsId}><div className="logline__detail command-job-card__body">
       <div className="command-job-card__command"><code>{commandText}</code></div>
       {remoteReadOnly ? <div className="command-job-card__meta">远端命令任务</div> : null}
-      <div className="command-job-card__meta" title={job.cwd}>工作目录：{job.cwd}{cancelledByStop || job.exitCode === null ? '' : ` · 退出码 ${job.exitCode}`}{!cancelledByStop && job.signal ? ` · ${job.signal}` : ''}{job.sandbox?.enforced ? ` · OS 沙箱：${SANDBOX_MECHANISM_LABEL[job.sandbox.mechanism] ?? job.sandbox.mechanism}` : ''}</div>
+      <div className="command-job-card__meta">工作目录：{job.cwd}{cancelledByStop || job.exitCode === null ? '' : ` · 退出码 ${job.exitCode}`}{!cancelledByStop && job.signal ? ` · ${job.signal}` : ''}{sandbox ? ` · ${sandbox.title}` : ''}</div>
       {job.ownerSessionId !== sessionId ? <div className="command-job-card__meta">子代理任务：{job.ownerRunId ?? job.ownerSessionId}</div> : null}
       {showChangeTracking && job.changeTracking ? <div className="command-job-card__meta" role="note" title={job.changeTracking.note}>
         {job.changeTracking.status === 'observing' ? '正在记录工作区文件变化' : `已记录 ${job.changeTracking.recordedCount ?? 0} 项文件变化`}

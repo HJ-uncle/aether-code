@@ -384,8 +384,8 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     </tr>
     <tr>
       <td><code>--profile &lt;类型&gt;</code></td>
-      <td><code>code</code>（默认）| <code>general</code></td>
-      <td>选择对话使用的内置工具档位（研发工具 vs 通用工具）</td>
+      <td><code>general</code>（默认）| <code>code</code></td>
+      <td>兼容旧引擎的参数。当前引擎统一使用 <code>general</code>；传入 <code>code</code> 不会选择 Aether Code Agent，也不限制工具权限。</td>
     </tr>
     <tr>
       <td><code>--tenant &lt;租户&gt;</code><span class="cell-sub">别名 <code>--tenant-id</code></span><br><code>--session &lt;ID&gt;</code><span class="cell-sub">别名 <code>--session-id</code></span></td>
@@ -437,8 +437,9 @@ aether peer pair "aether://pair?..."
 aether peer diff Office-PC
 aether peer sync Office-PC &lt;sessionId&gt; --direction pull --workspace delta
 aether peer schedule --tags gpu,docker --class server
-aether peer handoff GPU-Box &lt;sessionId&gt; --workspace delta --prompt "继续验证构建"
-aether peer dispatch &lt;sessionId&gt; --prompt "运行回归测试" --role executor --enqueue-offline --wake-offline
+aether peer handoff GPU-Box &lt;sessionId&gt; --workspace delta
+# 指定的设备需要已配置任务执行器并授予调度权限
+aether peer dispatch &lt;sessionId&gt; --peer GPU-Box --prompt "运行回归测试" --role executor --enqueue-offline --wake-offline
 aether peer queue drain
 aether peer wake Edge-Node --mac AA:BB:CC:DD:EE:FF
 aether peer relay wss://relay.example.com/mesh-relay</code></pre>
@@ -460,6 +461,7 @@ aether peer relay wss://relay.example.com/mesh-relay</code></pre>
   <li><code>aether peer list</code> / <code>diff &lt;设备&gt;</code>：查看已配对与局域网附近发现的设备，或比对两端会话差异状态及本地同 Git 仓库亲和度。</li>
   <li><code>aether peer sync &lt;设备&gt; &lt;sessionId,...&gt;</code>：按需拉取或推送（<code>--direction pull|push</code>）一个或多个会话，工作区支持三档模式 <code>--workspace none|delta|full</code>（仅上下文秒传 / 仅传 SHA-256 差异文件 / 完整工作区），自动排除 <code>.git</code>、<code>node_modules</code> 与 <code>.env</code> 等敏感文件。</li>
   <li><code>aether peer schedule</code> / <code>handoff</code> / <code>dispatch</code>：按标签（<code>--tags</code>）、设备形态（<code>--class</code>）、算力余量、负载与 Git 亲和度评估最优 <code>dispatch</code> 节点；支持基于单写者执行租约的整会话接力（<code>--force</code> 可强制接管）与远程子代理委派（支持 <code>--role</code>、<code>--enqueue-offline</code> 与 <code>--wake-offline</code>）。</li>
+  <li><strong>委派前提</strong>：<code>handoff</code> 不带 <code>--prompt</code> 时仅接力会话；带提示的接力和 <code>dispatch</code> 要求目标明确支持任务执行。未安装执行器或旧版未声明能力的节点不参与自动选择。指定离线节点可按选项排队，重放时仍须通过检查；送达不等于完成。</li>
   <li><code>aether peer queue [drain]</code> / <code>wake &lt;设备&gt;</code> / <code>relay [status|&lt;wss://...&gt;|off]</code>：查看或重放离线存储转发队列、为休眠节点配置并触发 Wake-on-LAN（<code>--mac</code>）或唤醒 Webhook（<code>--webhook</code>），以及管理面向 NAT/弱网的反向 WSS 端到端加密中继通道。</li>
 </ul>
 

@@ -1,3 +1,4 @@
+import { writeClipboardText } from '../clipboard'
 import { fileIdentity } from './file-identity'
 import { ipcErrorMessage } from '../ipc-error'
 import { toast } from '../toast'
@@ -15,8 +16,9 @@ export function relativeFilePath(root: string | null, filePath: string): string 
 
 export async function copyFilePaths(paths: readonly string[], root?: string | null): Promise<void> {
   try {
-    await navigator.clipboard.writeText(paths.map((path) =>
-      root === undefined ? path : relativeFilePath(root, path)).join('\n'))
+    const text = paths.map((path) =>
+      root === undefined ? path : relativeFilePath(root, path)).join('\n')
+    await writeClipboardText(text)
     toast.success(paths.length === 1 ? '路径已复制' : `已复制 ${paths.length} 个路径`)
   } catch (error) {
     toast.error(`复制路径失败：${ipcErrorMessage(error)}`)

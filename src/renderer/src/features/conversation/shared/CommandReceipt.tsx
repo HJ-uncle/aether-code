@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type 
 import { cleanTerminalOutput } from '@shared/ansi'
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { useApp } from '@renderer/core/app-context'
+import { sandboxBadgeInfo } from '@renderer/core/engine/command-sandbox'
 import { commandStatusLabels } from '@renderer/core/engine/command-job-state'
 import { commandInvocation } from '@renderer/core/engine/tool-feedback'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
@@ -65,6 +66,7 @@ function ReceiptPage({ initial, job, context, active, args }: {
     }
     finally { if (current()) { pending.current = false; setLoading(false) } }
   }
+  const sandbox = sandboxBadgeInfo(job?.sandbox)
   const running = page.status === 'running' || page.status === 'cancelling'
   const cleanedEntries = useMemo(
     () => page.entries.map((entry) => ({ seq: entry.seq, stream: entry.stream, text: cleanTerminalOutput(entry.text) })),
@@ -74,6 +76,7 @@ function ReceiptPage({ initial, job, context, active, args }: {
     <div className="command-receipt__status" role="status"><span>{commandStatusLabels[page.status]}</span>
       {page.exitCode !== null ? <span>退出码 {page.exitCode}</span> : null}{page.signal ? <span>信号 {page.signal}</span> : null}
       {position ? <span>后续输出 · 第 {trail.length + 2} 页</span> : null}</div>
+    {sandbox ? <p className="command-receipt__notice">{sandbox.title}</p> : null}
     <Invocation job={job} args={args} />
     {page.notice ? <p className="command-receipt__notice" role="status">{page.notice}</p> : null}
     {page.error && page.status !== 'cancelled' && page.status !== 'interrupted' ? <IssueNotice compact issue={presentClientIssue(page.error.message || page.error.code, {

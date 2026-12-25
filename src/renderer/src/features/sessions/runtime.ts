@@ -1152,6 +1152,99 @@ export function useSessionController(options?: SessionControllerOptions) {
         attachments: draftAttachmentsAfterSubmission(item.attachments, pendingAttachments, clearDraft), updatedAt: Date.now() } : item) }))
   }
 
+  /** Enqueue a stashed draft directly without modifying the active composer draft or attachments. */
+  const enqueueStashedDraft = async (entry: {
+    text: string
+    mentions: readonly Mention[]
+    attachments: readonly ChatAttachment[]
+    imageEditBase?: ImageEditBase | null
+    mediaTurnDraft?: MediaTurnDraft
+  }): Promise<void> => {
+    assertEngineSource(epoch)
+    const task = getSessionState(source).tasks.find(item => item.id === activeId)
+    if (task) assertTaskNotArchived(source, task.id)
+    if (!task || !isCurrentMediaScope() || preparing || restartBlockingRef.current || !isHistoryReady(task.id))
+      throw new Error('任务尚未就绪，暂存草稿已保留')
+    const queuedModel = nextModelForView
+    const base = entry.imageEditBase
+    const mediaTurnOverrides = mediaTurnOverridesFromDraft(entry.mediaTurnDraft)
+    const allSources = mergeSessionAttachments(task.sources, entry.attachments)
+    const { attachments: sentAttachments, mentions: sentMentions } = freezeDraftAttachmentReferences(
+      entry.attachments, allSources, entry.mentions, base
+    )
+    const options = await optionsFor(task, {
+      queueModel: queuedModel?.modelId ?? resolvedModelId,
+      requiredModelKind: queuedModel?.requiredModelKind,
+      requiredImageHostModel: queuedModel?.requiredImageHostModel,
+      mediaTurnOverrides,
+      mediaTurnDraft: entry.mediaTurnDraft
+    })
+    if (base) {
+      requireImageEditBaseRoute(options.requiredModelKind, options.imageGenerationModelRef)
+      await requireImageFeature('imageEditBase', epoch)
+    }
+    assertEngineSource(epoch)
+    if (options.directMedia && (entry.mentions.length || sentAttachments.length))
+      throw new Error('直接媒体不能混用引用或附件。')
+    const resources = (ids: string[] | undefined): SessionQueueDraft['resources']['skills'] => ids === undefined ? { kind: 'inherit' }
+      : ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' }
+    if (sentAttachments.some(file => file.material !== undefined)) {
+      const boundOptions = await optionsWithWorkspaceBinding({ ...task, attachments: sentAttachments }, options)
+      const verifiedRoot = boundOptions.workspaceRoot
+      if (!verifiedRoot || !validSessionWorkspacePath(verifiedRoot)) {
+        throw new ChatRequestRejectedError('未能确认当前会话的有效工作区，草稿未入队。')
+      }
+      const taskIsDefault = task.workspacePath === null || isSessionScratchPath(task.workspacePath)
+      const isDefaultWorkspace = isDefaultMaterialWorkspace(verifiedRoot, boundOptions.workspaceBindingEpoch)
+      if (isDefaultWorkspace !== taskIsDefault || (!isDefaultWorkspace && sessionWorkspacePathKey(verifiedRoot) !== sessionWorkspacePathKey(task.workspacePath!))) {
+        throw new ChatRequestRejectedError('会话工作区已变化，请重新核对素材后再入队。')
+      }
+      const expectedKey = materialScopeKey(source, isDefaultWorkspace ? null : sessionWorkspacePathKey(verifiedRoot))
+      await verifyMaterialAttachmentsBeforeSend(
+        task.id, expectedKey, verifiedRoot, boundOptions.workspaceBindingEpoch, isDefaultWorkspace, sentAttachments, epoch
+      )
+      assertEngineSource(epoch)
+    }
+    const submission: SessionQueueDraft = {
+      draft: queuedDraft(entry.text, sentMentions, Date.now()),
+      model: queueModelSelection(options),
+      resources: {
+        skills: resources(options.skills),
+        mcpServers: resources(options.mcpServers),
+        knowledgeBases: resources(options.knowledgeBases),
+        toolkits: options.toolkits === undefined ? { kind: 'inherit' } : options.toolkits.length ? { kind: 'override', ids: [...options.toolkits] } : { kind: 'none' }
+      },
+      thinking: options.thinkingMode === false ? { kind: 'off' } : options.thinkingMode === true ? { kind: 'on' } : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
+      ...(options.imageGenerationModelRef ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
+      ...(options.videoGenerationModelRef ? { videoGenerationModelRef: options.videoGenerationModelRef } : {}),
+      ...(options.audioTtsModelRef ? { audioTtsModelRef: options.audioTtsModelRef } : {}),
+      ...(options.audioTranscriptionModelRef ? { audioTranscriptionModelRef: options.audioTranscriptionModelRef } : {}),
+      ...(options.audioMusicModelRef ? { audioMusicModelRef: options.audioMusicModelRef } : {}),
+      ...(options.mediaTurnOverrides ? { mediaTurnOverrides: structuredClone(options.mediaTurnOverrides) } : {}),
+      ...(options.directMedia ? { directMedia: structuredClone(options.directMedia) } : {}),
+      ...(base ? { imageEditBase: base } : {}),
+      ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}),
+      ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
+      attachments: sentAttachments.map(file => ({
+        path: file.path, name: file.name, type: file.type, size: file.size,
+        attachmentId: file.attachmentId, referenceLabel: file.referenceLabel,
+        ...(file.material ? { material: cloneMaterialReceipt(file.material) } : {}),
+        ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+        ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {})
+      }))
+    }
+    await nextTurnQueue.enqueue(submission)
+    invalidateNextStepRecommendations(nextStepScopeKey(source, task.id, epoch))
+    observedRunningRecommendationsRef.current.add(nextStepScopeKey(source, task.id, epoch))
+    if (epoch !== getEngineSource()) return
+    updateSessionState(source, previous => ({
+      ...previous,
+      tasks: previous.tasks.map(item => item.id === task.id
+        ? { ...item, materialReceipts: mergeTaskMaterialReceipts(item.materialReceipts, sentAttachments), updatedAt: Date.now() }
+        : item)
+    }))
+  }
+
   const nameAdmittedTask = useCallback((id: string, text: string, mentions: readonly Mention[], admission: ChatSendAdmission, options: SendOptions): void => {
     const current = (): boolean => epoch === getEngineSource() && source === getEngineStorageKey() && !deletingTaskKeysRef.current.has(`${source}\0${id}`)
     if (!current()) return
@@ -3813,6 +3906,50 @@ export function useSessionController(options?: SessionControllerOptions) {
         ? { ...task, attachments: orderAttachments(task.attachments, ids) } : task) }
       : { ...previous, homeAttachments: orderAttachments(previous.homeAttachments, ids) })
   }, [source, activeId, epoch])
+
+  /** Atomically replace composer draft and pending attachment strip while preserving uploaded source records. */
+  const replaceComposerDraft = useCallback((next: {
+    text: string
+    mentions: Mention[]
+    attachments: readonly ChatAttachment[]
+    imageEditBase?: ImageEditBase | null
+    mediaTurnDraft?: MediaTurnDraft
+  }): boolean => {
+    if (epoch !== getEngineSource() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId) return false
+    const currentTask = activeId ? getSessionState(source).tasks.find(task => task.id === activeId) : undefined
+    if (activeId && !currentTask) return false
+    const prevBase = currentTask?.imageEditBase
+    if (prevBase !== next.imageEditBase) invalidateImageBaseSelection()
+    updateSessionState(source, previous => activeId
+      ? {
+          ...previous,
+          tasks: previous.tasks.map(task => {
+            if (task.id !== activeId) return task
+            const sources = mergeSessionAttachments(task.sources, task.attachments, next.attachments)
+            return {
+              ...task,
+              draft: next.text,
+              mentions: [...next.mentions],
+              attachments: [...next.attachments],
+              sources,
+              imageEditBase: next.imageEditBase,
+              mediaTurnDraft: next.mediaTurnDraft,
+              updatedAt: Date.now()
+            }
+          })
+        }
+      : {
+          ...previous,
+          homeDraft: next.text,
+          homeMentions: [...next.mentions],
+          homeAttachments: [...next.attachments],
+          homeSources: mergeSessionAttachments(previous.homeSources, previous.homeAttachments, next.attachments),
+          homeMediaTurnDraft: next.mediaTurnDraft
+        })
+    updateSessionDraft(source, activeId, next.text, [...next.mentions])
+    updateSessionMediaTurnDraft(source, activeId, next.mediaTurnDraft)
+    return true
+  }, [source, activeId, epoch, selectedView, invalidateImageBaseSelection])
   const setAttachmentInline = useCallback((id: string, inlineReference: boolean): void => {
     if (epoch !== getEngineSource() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId) return
     updateSessionState(source, previous => activeId
@@ -4046,6 +4183,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     nextTurnQueue,
     restartPending,
     enqueueNextTurn,
+    enqueueStashedDraft,
     nextQueueModelId: nextModelForView?.modelId ?? resolvedModelId,
     nextQueueImageModelChoice,
     setNextQueueModel,
@@ -4146,6 +4284,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     addConversationReference,
     removeAttachment,
     reorderAttachments,
+    replaceComposerDraft,
     setAttachmentInline,
     moveAttachmentToStrip,
     removeSource,

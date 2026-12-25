@@ -48,6 +48,8 @@ export function parseAdmissionRoot(value: unknown): AdmissionRoot {
   return { ...parseAdmissionOutcomeRoot(value), attemptId: identity(record(value).attemptId) }
 }
 export function parseAdmissionContext(value: unknown, taskId: string, owner: NextTurnQueueScope['owner'] = 'work'): AdmissionContext {
+  // Reject a retired journal by its local owner even when the engine response is incomplete.
+  const expectedTransport = queueTransport(owner)
   const item = record(value), transport = record(item.transport)
   if (item.protocolVersion !== 1 || item.sessionId !== taskId
     || transport.runLifetime !== 'durable' || transport.subagentProtocol !== 2) fail('引擎尚未提供当前会话的下一轮接纳协议，未发送消息')
@@ -58,7 +60,7 @@ export function parseAdmissionContext(value: unknown, taskId: string, owner: Nex
   })()
   if ((root === null) !== (predecessor === null) || root && predecessor &&
     (root.runId !== predecessor.runId || root.attemptId !== predecessor.attemptId || root.version !== predecessor.version)) fail('Root authority and predecessor disagree')
-  return { protocolVersion: 1, tenantId: identity(item.tenantId), sessionId: taskId, namespace: namespace(item.namespace), predecessor, root, transport: queueTransport(owner) }
+  return { protocolVersion: 1, tenantId: identity(item.tenantId), sessionId: taskId, namespace: namespace(item.namespace), predecessor, root, transport: expectedTransport }
 }
 /** This encoder deliberately mirrors admission v1: undefined is not an omitted JSON field. */
 export function canonicalAdmissionJson(value: unknown): string {

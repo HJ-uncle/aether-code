@@ -280,8 +280,12 @@ http.createServer((req, res) => {
     savedClipboard = await app.evaluate(({ clipboard }) => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage().isEmpty() ? null : clipboard.readImage().toDataURL() }))
     await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
     await page.evaluate(({ project, homeId }) => {
-      localStorage.setItem('aether.work.state.v1', JSON.stringify({ tasks: [], activeTaskId: null, homeWorkspacePath: project, homeSessionId: homeId,
-        homeDraft: '首页本地图片验证 ', homeMentions: [], homeAttachments: [], homeSources: [] }))
+      const key = 'aether.work.state.v1'
+      const state = { tasks: [], activeTaskId: null, homeWorkspacePath: project, homeSessionId: homeId,
+        homeDraft: '首页本地图片验证 ', homeMentions: [], homeAttachments: [], homeSources: [] }
+      // Seed both the synchronous startup read and the later storage hydration.
+      localStorage.setItem(key, JSON.stringify(state))
+      if (window.aether?.storage?.set(key, state)) window.aether.storage.flush()
       localStorage.setItem('aether.app.mode', 'work')
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
     }, { project, homeId })
@@ -387,10 +391,14 @@ http.createServer((req, res) => {
   })
 
   test('首页 @ 目录引用显示本地目录列表，可进入子目录、返回上级并打开真实文件', async ({}, info) => {
-    await page.evaluate(({ project, homeId }) => {
-      const state = JSON.parse(localStorage.getItem('aether.work.state.v1') ?? '{}')
-      localStorage.setItem('aether.work.state.v1', JSON.stringify({ ...state, activeTaskId: null, homeWorkspacePath: project, homeSessionId: homeId,
-        homeDraft: '检查图标目录 ', homeMentions: [], homeAttachments: [], homeSources: [] }))
+    await page.evaluate(async ({ project, homeId }) => {
+      const key = 'aether.work.state.v1'
+      const stored = (await window.aether?.storage?.loadAll?.())?.entries?.[key]
+      const state = stored && typeof stored === 'object' ? stored : JSON.parse(localStorage.getItem(key) ?? '{}')
+      const next = { ...state, activeTaskId: null, homeWorkspacePath: project, homeSessionId: homeId,
+        homeDraft: '检查图标目录 ', homeMentions: [], homeAttachments: [], homeSources: [] }
+      localStorage.setItem(key, JSON.stringify(next))
+      if (window.aether?.storage?.set(key, next)) window.aether.storage.flush()
     }, { project, homeId })
     await page.reload(); await expect(composer()).toBeVisible()
     await expect(work().getByRole('button', { name: `当前工作区：${project}`, exact: true })).toHaveAttribute('title', project)

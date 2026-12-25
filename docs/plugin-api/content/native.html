@@ -114,5 +114,12 @@
 <pre><code class="language-json">{ &quot;type&quot;: &quot;button&quot;, &quot;label&quot;: &quot;打开报告&quot;, &quot;action&quot;: { &quot;command&quot;: &quot;open-report&quot; } }
 </code></pre>
 <p>工具必须在页面 <code>tools</code> 白名单中，命令必须在本插件声明。<code>variant</code> 支持 <code>primary</code>、<code>secondary</code>、<code>danger</code>；未提供 <code>action</code> 的按钮会置灰禁用，动作执行期间控件暂时禁用，返回值以格式化 JSON 显示在页面底部只读结果区。</p>
+<h2 id="v2">Native 2.0 动态页面（<code>version: 2</code>）</h2>
+<p><code>version: 2</code> 在保持纯 JSON、零脚本执行边界的同时，补齐动态列表、状态回填与挂载自动取数能力：</p>
+<ul>
+  <li><strong>生命周期与状态</strong>：支持 <code>initialState</code>、<code>onMount</code> 自动加载、动作 <code>resultTarget</code> 回填状态与 <code>visibleWhen</code> 条件显隐。</li>
+  <li><strong>新增 8 类轻量组件</strong>：<code>list</code>（搜索列表与 <code>itemAction</code>）、<code>table</code>、<code>detail</code>、<code>tabs</code>、<code>badge</code>、<code>progress</code>、<code>actionPanel</code> 与 <code>streamMarkdown</code>。</li>
+  <li><strong>安全数据路径</strong>：参数支持 <code>$field</code>、<code>$state</code> 与 <code>$item</code> 安全路径读取（禁止原型链保留字段）；默认官方模板 <code>native-dashboard</code> 展示了完整用法。</li>
+</ul>
 <h2 id="limits">限制</h2>
-<p>不附加固定层数、组件数、文本长度或选项数量限制；大型页面应根据实际渲染成本组织内容。不支持任意 React 模块、JSX、脚本或 HTML 属性注入；目前没有异步数据源、工具结果到组件属性的自动绑定。</p>
+<p><code>version: 1</code> 保持原有静态表单行为完全兼容；<code>version: 2</code> 节点上限 512 个，列表与表格单屏默认展示前 100 条。两者均不支持任意 React 模块、JSX、脚本或 HTML 注入。</p>

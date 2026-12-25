@@ -72,6 +72,7 @@ import { useWorkspaceTabs } from '../features/workspace/useWorkspaceTabs'
 import { lazy, useSyncExternalStore, Suspense } from 'react'
 import { AgentManager, PluginManager, AutomationsView, EngineMonitorView, Projects, SkillsPage, McpPage } from './pages'
 import { ExtensionPage, useExtensionContributions, getExtensionNavigationRequest, subscribeExtensionNavigation, getExtensionHostSnapshot, subscribeExtensionHost, publishExtensionEvent } from '@renderer/features/extensions'
+import { ExtensionsHub, extensionsHubTabToPage, pageToExtensionsHubTab } from '@renderer/features/extensions/ExtensionsHub'
 import { isExtensionDestination, extensionIcon } from './navigation'
 import { usePublishServiceTrayContext } from '@renderer/features/services/tray-context'
 import { usePublishApplicationMenu, type ApplicationMenuState } from './application-menu-state'
@@ -843,7 +844,7 @@ export function ApplicationView({ renderSettings }: {
     else navigate('browser')
     setNavigationOpen(false)
     if (action === 'open') await openBrowser()
-    else await browserAction(() => createBrowserTab())
+    else browserAction(() => createBrowserTab())
   }), [task?.id, navigate, set])
   const menuCommandsRef = useRef<Record<string, () => void | Promise<void>>>({})
   menuCommandsRef.current = {
@@ -1709,40 +1710,49 @@ export function ApplicationView({ renderSettings }: {
             projectOpenRequest={projectOpenRequest} onProjectOpened={acknowledgeProjectOpen} />
         ) : view.page === 'monitor' ? (
           <EngineMonitorView tasks={controller.tasks} />
-        ) : view.page === 'plugins' ? (
-          <div className="work-page work-page--capability"><PluginManager menuRequest={pluginMenuRequest?.kind} requestRevision={pluginMenuRequest?.revision} key={getEngineSource()} ready={controller.ready} onCreateWithAI={() => {
-            controller.preparePluginTask()
-            set({ page: 'home', pane: 'conversation', workspace: false })
-          }} /></div>
-        ) : view.page === 'agents' ? (
-          <div className="work-page work-page--agents"><div className="work-page__inner work-page__inner--agents"><AgentManager
-            key={getEngineSource()}
-            standalone
-            returnToTask={Boolean(task)}
-            onClose={() => set({ page: 'home' })}
-            workspacePath={controller.workspacePath}
-          workspaceSessionId={controller.securitySessionId}
-            newRequest={agentNewRequest}
-            selectedId={controller.agentId}
-            locked={controller.agentLocked}
-            onSelect={agent => {
-              if (controller.setAgent(agent?.id ?? '')) navigate('home')
-            }}
-          /></div></div>
-        ) : view.page === 'skills' ? (
-          <div className="work-page work-page--capability"><SkillsPage returnToTask={Boolean(task)} onClose={() => set({ page: 'home' })} /></div>
-        ) : view.page === 'mcp' ? (
-          <div className="work-page work-page--capability"><McpPage returnToTask={Boolean(task)} onClose={() => set({ page: 'home' })} /></div>
-        ) : (
-          <div className="work-page work-page--capability">
-            <div className="work-page__inner">
-              <SectionHeading title="自动化" description="让重复工作按计划执行。" />
-              <AutomationsView newRequest={automationNewRequest} ready={controller.ready} sessions={controller.tasks} currentSessionId={controller.activeTask?.id}
-                currentAgentId={controller.agentId} thinkingMode={requestedThinkingMode(controller.thinkingMode)}
-                openRequest={automationRequest} onOpenRun={openAutomationRun} onManageAgent={() => navigate('agents')} />
-            </div>
-          </div>
-        )}
+        ) : view.page === 'plugins' || view.page === 'agents' || view.page === 'skills' || view.page === 'mcp' || view.page === 'automations' ? (
+          <ExtensionsHub
+            activeTab={pageToExtensionsHubTab(view.page)}
+            onSelectTab={tab => set({ page: extensionsHubTabToPage(tab) })}
+            subSection={view.page === 'automations' ? 'automations' : 'agents'}
+            onSelectSubSection={next => set({ page: next })}
+          >
+            {view.page === 'plugins' ? (
+              <div className="work-page work-page--capability"><PluginManager menuRequest={pluginMenuRequest?.kind} requestRevision={pluginMenuRequest?.revision} key={getEngineSource()} ready={controller.ready} onCreateWithAI={() => {
+                controller.preparePluginTask()
+                set({ page: 'home', pane: 'conversation', workspace: false })
+              }} /></div>
+            ) : view.page === 'agents' ? (
+              <div className="work-page work-page--agents"><div className="work-page__inner work-page__inner--agents"><AgentManager
+                key={getEngineSource()}
+                standalone
+                returnToTask={Boolean(task)}
+                onClose={() => set({ page: 'home' })}
+                workspacePath={controller.workspacePath}
+                workspaceSessionId={controller.securitySessionId}
+                newRequest={agentNewRequest}
+                selectedId={controller.agentId}
+                locked={controller.agentLocked}
+                onSelect={agent => {
+                  if (controller.setAgent(agent?.id ?? '')) navigate('home')
+                }}
+              /></div></div>
+            ) : view.page === 'skills' ? (
+              <div className="work-page work-page--capability"><SkillsPage returnToTask={Boolean(task)} onClose={() => set({ page: 'home' })} /></div>
+            ) : view.page === 'mcp' ? (
+              <div className="work-page work-page--capability"><McpPage returnToTask={Boolean(task)} onClose={() => set({ page: 'home' })} /></div>
+            ) : (
+              <div className="work-page work-page--capability">
+                <div className="work-page__inner">
+                  <SectionHeading title="自动化" description="让重复工作按计划执行。" />
+                  <AutomationsView newRequest={automationNewRequest} ready={controller.ready} sessions={controller.tasks} currentSessionId={controller.activeTask?.id}
+                    currentAgentId={controller.agentId} thinkingMode={requestedThinkingMode(controller.thinkingMode)}
+                    openRequest={automationRequest} onOpenRun={openAutomationRun} onManageAgent={() => navigate('agents')} />
+                </div>
+              </div>
+            )}
+          </ExtensionsHub>
+        ) : null}
         </Suspense>
       </main>
     </div>

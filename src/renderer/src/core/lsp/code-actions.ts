@@ -209,19 +209,24 @@ export function registerWorkspaceActions(options: BridgeOptions): WorkspaceActio
     monaco.editor.registerCommand(COMMAND_ID, (_accessor, raw: unknown) => {
       const command = asCommand(raw)
       if (!command) return
-      return enqueue(() => execute(command, capture()))
+      void enqueue(() => execute(command, capture())).catch((err) => {
+        console.warn('[lsp-code-actions] Command execution failed:', err)
+      })
     })
   )
   disposables.push(
     monaco.editor.registerCommand(
       ACTION_ID,
-      (_accessor, raw: LspCodeAction, context: ActionContext) =>
-        enqueue(async () => {
+      (_accessor, raw: LspCodeAction, context: ActionContext) => {
+        void enqueue(async () => {
           assertCurrent(context)
           if (raw.disabled) throw new Error(raw.disabled.reason)
           if (raw.edit !== undefined) await applyEdit(raw.edit, context)
           if (raw.command) await execute(raw.command, context)
+        }).catch((err) => {
+          console.warn('[lsp-code-actions] Code action execution failed:', err)
         })
+      }
     )
   )
   disposables.push(
