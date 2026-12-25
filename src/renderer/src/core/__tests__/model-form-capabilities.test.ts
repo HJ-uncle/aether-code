@@ -2,6 +2,8 @@ import { describe, expect, test } from 'vitest'
 import {
   buildChatCapabilityPatch,
   buildGatewayModelUpdate,
+  canDiscoverCatalog,
+  catalogFormDefaults,
   initialModelForm,
   newModelOverrides
 } from '../engine/model-form'
@@ -113,6 +115,30 @@ describe('model form capability switches stay aligned with saved overrides', () 
       thinking: true,
       toolCalling: true
     })
+  })
+})
+
+describe('DeepSeek catalog form', () => {
+  test('does not opt in other families on a shared endpoint, native transports or older saved connections', () => {
+    const draft = { ...initialModelForm(), provider: 'custom', modelId: 'team/deepseek-chat' }
+    expect(canDiscoverCatalog(draft)).toBe(true)
+    expect(canDiscoverCatalog({ ...draft, modelId: 'qwen-max', provider: 'deepseek' })).toBe(false)
+    expect(canDiscoverCatalog({ ...draft, modelId: 'gpt-5', baseUrl: 'https://deepseek.example.invalid/v1' })).toBe(false)
+    expect(canDiscoverCatalog({ ...draft, provider: 'ollama' })).toBe(false)
+    expect(canDiscoverCatalog({ ...draft, apiFormat: 'google' })).toBe(false)
+    expect(canDiscoverCatalog({ ...draft, modelKind: 'image' })).toBe(false)
+    expect(canDiscoverCatalog(draft, stubModel({ modelId: draft.modelId }))).toBe(false)
+  })
+
+  test('copies explicit choices but never turns the source catalog into manual settings', () => {
+    const source = stubModel({ modelId: 'deepseek-flash', supportsCatalogDiscovery: true,
+      capabilityOverrides: { toolCalling: false }, resolvedCapabilities: { vision: true, thinking: false, contextWindow: 64000 } })
+    const form = catalogFormDefaults(initialModelForm(source), source, new Set())
+    expect(newModelOverrides(form)).toEqual({ toolCalling: false })
+    expect(buildChatCapabilityPatch(source, form)).toEqual({})
+    expect(buildChatCapabilityPatch(source, { ...form, vision: true, toolCalling: null })).toEqual({ vision: true, toolCalling: null })
+    const manual = catalogFormDefaults({ ...initialModelForm(), vision: false, contextWindow: '96' }, undefined, new Set(['vision', 'contextWindow']))
+    expect(newModelOverrides(manual)).toEqual({ vision: false, contextWindow: 96000 })
   })
 })
 

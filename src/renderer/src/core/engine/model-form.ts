@@ -227,7 +227,14 @@ export function canDiscoverCatalog(form: ModelFormState, saved?: EngineModel): b
   if (!isChatModel(form) || form.apiFormat === 'google') return false
   // A saved connection follows the paired engine, including older engines without discovery.
   if (saved) return saved.supportsCatalogDiscovery === true
-  return form.provider === 'deepseek' || /deepseek/i.test(form.modelId) || /deepseek/i.test(form.baseUrl)
+  // Mirror the engine's family precedence for unsaved drafts on shared gateways.
+  const provider = form.provider.trim().toLowerCase()
+  if (form.apiFormat === 'auto' && provider === 'ollama' && !/\/anthropic(\/|$)/i.test(form.baseUrl)) return false
+  const id = form.modelId.trim()
+  if (/deepseek/i.test(id)) return true
+  if (/qwen|qwq|claude|gemini|kimi|minimax|glm|llama|mistral|(?:^|[/:])(?:gpt[-_]|o[1-9](?:[-_]|$))/i.test(id)) return false
+  if (provider === 'deepseek') return true
+  return /deepseek/i.test(form.baseUrl) && !['qwen', 'dashscope', 'google', 'gemini', 'minimax', 'glm', 'zhipu', 'moonshot', 'mistral'].includes(provider)
 }
 
 /** Don't turn legacy form defaults or a copied connection's inferred values into manual overrides. */

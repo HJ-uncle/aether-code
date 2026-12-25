@@ -1356,12 +1356,13 @@ function ChatCapabilitiesGroup({
       </SettingsRow>
       <SettingsRow
         label="单次最大输出（tokens）"
-        description="留空时由模型或适配层自行决定（Responses 等协议省略 max_output_tokens）；填写后按此上限发送。"
+        description={catalogRow ? '留空时使用上游声明或协议默认值；填写后也不会超过已声明的上限。'
+          : '留空时由模型或适配层自行决定（Responses 等协议省略 max_output_tokens）；填写后按此上限发送。'}
       >
         <PresetTextInput
           ariaLabel="单次最大输出"
           value={form.maxOutputTokens}
-          placeholder="留空不限，例如 8192 / 32768 / 64000"
+          placeholder={catalogRow ? '留空自动，例如 8192 / 32768' : '留空不限，例如 8192 / 32768 / 64000'}
           disabled={saving}
           presets={[
             { value: '4096', label: '4096' },
