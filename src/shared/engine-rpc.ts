@@ -19,7 +19,9 @@ export const ENGINE_RPC_DEFAULT_SUBSCRIPTIONS = [
   'subagent.lifecycle',
   'mcp.elicitation.request',
   'mcp.server.event',
-  'command.output.delta'
+  'command.output.delta',
+  'cron.run.updated',
+  'cron.notification.created'
 ] as const
 
 export type EngineRpcSubscription = (typeof ENGINE_RPC_DEFAULT_SUBSCRIPTIONS)[number]

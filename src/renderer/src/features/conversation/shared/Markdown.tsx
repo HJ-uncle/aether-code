@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Marked, type Token, type Tokens } from 'marked'
 import { ContextMenu } from '@renderer/ui/ContextMenu'
@@ -19,6 +20,9 @@ import { MathExpression } from './MathExpression'
 import { analyzeTableColumns } from './table-layout'
 import { useStreamSelectionPreserver } from './stream-selection'
 import { observeViewportOnce, scheduleProgressiveWork } from './viewport-gate'
+import { useExtensionMarkdownFences } from '@renderer/features/extensions/slots'
+import { useExtensionContext } from '@renderer/features/extensions'
+import { PluginFenceBlock } from '@renderer/features/extensions/workbench-slots'
 
 const CODE_HIGHLIGHT_ROOT_MARGIN = '600px'
 
@@ -153,7 +157,7 @@ function inlineFileLabel(text: string): string {
 }
 
 function normalizedLinkPath(value: string): string {
-  return value.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+  return normalizeRelativeDotSegments(value.trim()).replace(/\/+$/, '')
 }
 
 function InlineCode({ text, prefix, source, reveal }: { text: string; prefix: string; source?: SourceRange; reveal: StreamReveal }): JSX.Element {
@@ -391,8 +395,11 @@ function InlinePreviewCodeBlock({ kind, token, deferHighlight = false }: { kind:
 
 function CodeBlock({ token, source, reveal, deferHighlight = false }: { token: Tokens.Code; source?: SourceRange; reveal: StreamReveal; deferHighlight?: boolean }): JSX.Element {
   const readOnly = useContext(ReadOnly)
+  const extensionContext = useExtensionContext()
+  const pluginFences = useExtensionMarkdownFences(readOnly ? undefined : token.lang, extensionContext)
   const lang = normalizeHighlightLang(token.lang)
-  const plainText = (deferHighlight && isUnclosedFencedCode(token.raw)) || shouldSkipCodeHighlight(token.text, lang)
+  const streamingFence = deferHighlight && isUnclosedFencedCode(token.raw)
+  const plainText = streamingFence || shouldSkipCodeHighlight(token.text, lang)
   const immediateHighlight = reveal !== IDLE_STREAM_REVEAL
   const [viewportReady, setViewportReady] = useState(() => immediateHighlight || typeof IntersectionObserver === 'undefined')
   const blockRef = useRef<HTMLDivElement>(null)
@@ -428,7 +435,7 @@ function CodeBlock({ token, source, reveal, deferHighlight = false }: { token: T
   const body = source && start >= source.start && start + token.text.length <= source.end
     ? { start, end: start + token.text.length } : undefined
   const highlightState = plainText ? 'plain' : shouldHighlight ? 'highlighted' : 'deferred'
-  return (
+  const renderSourceBlock = (): JSX.Element => (
     <div ref={blockRef} className="md-code" data-highlight-state={highlightState}>
       <div className="md-code__header">
         <span className="md-code__lang">{lang || 'text'}</span>
@@ -450,6 +457,19 @@ function CodeBlock({ token, source, reveal, deferHighlight = false }: { token: T
       </pre>
     </div>
   )
+  if (pluginFences.length > 0 && !readOnly) {
+    return (
+      <PluginFenceBlock
+        fences={pluginFences}
+        lang={token.lang ?? lang}
+        code={token.text}
+        streaming={streamingFence}
+        context={extensionContext}
+        renderSource={renderSourceBlock}
+      />
+    )
+  }
+  return renderSourceBlock()
 }
 
 function ListBlock({ token, prefix, source, reveal }: { token: Tokens.List; prefix: string; source?: SourceRange; reveal: StreamReveal }): JSX.Element {

@@ -80,7 +80,7 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
   )
   const connectionKey = engineConnectionKey(engine.snapshot)
   const targetReady = engine.snapshot.phase === 'ready' && settingsLoaded && selectedSource === getEngineStorageKey() &&
-    (engine.snapshot.mode !== 'remote' || sameRemoteService(settings.remoteBaseUrl, engine.snapshot.baseUrl))
+    (engine.snapshot.mode !== 'remote' || Boolean(engine.snapshot.meshPeer) || sameRemoteService(settings.remoteBaseUrl, engine.snapshot.baseUrl))
   const hideRemoteSelection = engine.snapshot.mode === 'remote' && !targetReady
   const visibleSettings = useMemo<AppSettings>(() => ({ ...settings, ...workspaceSettings,
     ...(hideRemoteSelection ? { remoteWorkspaceRoot: '', lastSessionId: '' } : {})

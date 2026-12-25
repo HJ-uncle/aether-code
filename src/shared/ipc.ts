@@ -60,6 +60,7 @@ export const IPC = {
     engineOpenAdmin: 'engine:open-admin',
     engineStart: 'engine:start',
     engineApplyConnection: 'engine:apply-connection',
+    engineConnectMeshPeer: 'engine:connect-mesh-peer',
     engineStop: 'engine:stop',
     engineRestart: 'engine:restart',
     engineGetLocalRuntimes: 'engine:get-local-runtimes',
@@ -309,6 +310,12 @@ export const IPC = {
 export type DesktopNotificationKind = 'completed' | 'approval' | 'question'
 export type DesktopNotificationMode = 'unfocused' | 'always' | 'off'
 
+export interface DesktopNotificationAutomationRef {
+  jobId: string
+  runId: string
+  notificationId?: string
+}
+
 export interface DesktopNotificationInput {
   kind: DesktopNotificationKind
   sessionId: string
@@ -316,11 +323,15 @@ export interface DesktopNotificationInput {
   body: string
   mode?: DesktopNotificationMode
   silent?: boolean
+  dedupeKey?: string
+  automation?: DesktopNotificationAutomationRef
 }
 
 export interface DesktopNotificationClickPayload {
   sessionId: string
   kind: DesktopNotificationKind
+  automation?: DesktopNotificationAutomationRef
+  openAutomationsInbox?: boolean
 }
 
 export const OPEN_WITH_APP_IDS = [
@@ -521,10 +532,18 @@ export interface EngineSnapshot {
   instanceId?: string | null
   /** Account ID or opaque legacy-credential fingerprint; cache boundary only, never a credential. */
   accountId?: string | null
+  /** 仅当通过 Mesh 桥接接管配对主机引擎时非空，用于稳定缓存键与状态栏展示。 */
+  meshPeer?: { nodeId: string; displayName: string } | null
   /** 数据目录（SQLite 文件路径） */
   dataDir: string | null
   error: string | null
   updatedAt: number
+}
+
+export interface MeshEngineConnectInput {
+  nodeId: string
+  displayName: string
+  endpoints: string[]
 }
 
 export interface EngineLogEntry {
@@ -1025,6 +1044,7 @@ export interface ChatSsePayload {
   /** Independent model backoff frame; 0 clears the live indicator. */
   capacityRetry?: 0 | 1 | 2 | 3
   fileChange?: EngineFileChange
+  commandJob?: import('./command-job').CommandJobSnapshot
   commandOutputDelta?: EngineCommandOutputDelta
   mcpElicitation?: McpElicitationWireEvent
   mcpEvent?: McpServerWireEvent

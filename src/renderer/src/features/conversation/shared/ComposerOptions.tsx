@@ -267,7 +267,7 @@ export function ComposerThinkingSlider({ modelId, thinkingMode, onThinkingChange
 
 /** Keep session preferences together; model selection stays in the composer.
  * Nested choices share the overlay stack so Escape dismisses only the active layer. */
-export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingChange, workspacePath }: { sessionId: string; modelId: string; thinkingMode: ComposerThinkingMode; onThinkingChange: (mode: SessionThinkingMode) => void; workspacePath?: string }): JSX.Element {
+export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingChange, workspacePath, agentId, agentAllowedTools, agentLoading }: { sessionId: string; modelId: string; thinkingMode: ComposerThinkingMode; onThinkingChange: (mode: SessionThinkingMode) => void; workspacePath?: string; agentId?: string; agentAllowedTools?: readonly string[]; agentLoading?: boolean }): JSX.Element {
   const { ready } = useApp()
   const { supportsThinking, thinkingOptions, thinkDescriptor } = useThinkingOptions(modelId, thinkingMode)
   const [thinkingVisible, setThinkingVisible] = useSessionThinkingVisible(sessionId)
@@ -646,7 +646,14 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
         </div>
         {workspacePath?.trim() ? (
           <div className="composer-options__workspace">
-            <ComposerCodegraphRow sessionId={sessionId} path={workspacePath} active={optionsOpen} />
+            <ComposerCodegraphRow
+              sessionId={sessionId}
+              path={workspacePath}
+              active={optionsOpen}
+              agentId={agentId}
+              agentAllowedTools={agentAllowedTools}
+              agentLoading={agentLoading}
+            />
           </div>
         ) : null}
       </div>

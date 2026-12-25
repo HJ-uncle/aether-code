@@ -21,6 +21,7 @@ import { cancelCommandJob, commandJobMissing, deleteCommandJob, ingestCommandJob
 import { MotionPresence, useMotionVisibility } from '@renderer/ui/MotionPresence'
 import { Icon } from '@renderer/ui/icons'
 import { ToolIcon } from './tool-icon'
+import { useCollapseMemory } from './useCollapseMemory'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { exportToolDiagnostics } from '@renderer/core/engine/tool-feedback'
@@ -70,21 +71,28 @@ function resolveJobGuardianApproval(job: CommandJobSnapshot, explicit?: Guardian
   return candidate?.decision === 'approve' ? candidate : undefined
 }
 
-export function CommandJobCard({ job: initial, sessionId, active: surfaceActive = true, preserveHistory = false, presentation = 'card', readOnly = false, guardianApproval: explicitGuardianApproval, guardianReview }: { job: CommandJobSnapshot; sessionId: string; active?: boolean; preserveHistory?: boolean; presentation?: 'card' | 'service'; readOnly?: boolean; guardianApproval?: GuardianDecisionMeta; guardianReview?: ToolGuardianReviewState }): JSX.Element {
+export function CommandJobCard({ job: initial, sessionId, active: surfaceActive = true, preserveHistory = false, presentation = 'card', readOnly = false, guardianApproval: explicitGuardianApproval, guardianReview, memoryKey, liveOutput, liveOutputTruncated, liveOutputDroppedBytes }: { job: CommandJobSnapshot; sessionId: string; active?: boolean; preserveHistory?: boolean; presentation?: 'card' | 'service'; readOnly?: boolean; guardianApproval?: GuardianDecisionMeta; guardianReview?: ToolGuardianReviewState; memoryKey?: string; liveOutput?: string; liveOutputTruncated?: boolean; liveOutputDroppedBytes?: number }): JSX.Element {
   const { engine, ready } = useApp()
   const visible = useWorkbenchVisible()
   const remoteReadOnly = engine.snapshot.mode === 'remote'
   const sourceEpoch = getEngineSource()
   const servicePresentation = presentation === 'service'
   // Running commands keep their status visible; output opens only on request.
-  const [open, setOpen] = useState(false)
+  const [localOpen, setLocalOpen] = useState(false)
+  const [memoryOpen, setMemoryOpen] = useCollapseMemory(memoryKey)
+  const open = memoryKey ? (memoryOpen ?? false) : localOpen
+  const setOpen = (next: boolean | ((value: boolean) => boolean)): void => {
+    const resolved = typeof next === 'function' ? next(open) : next
+    if (memoryKey) setMemoryOpen(resolved)
+    else setLocalOpen(resolved)
+  }
   const ancestorVisible = useMotionVisibility()
   const readOutput = surfaceActive && visible && ancestorVisible && ready && open
   const cached = useCommandJob(sessionId, initial.jobId, readOutput)
   const job = cached ? mergeCommandJob(initial, cached.job) : initial
   const sandbox = sandboxBadgeInfo(job.sandbox)
   const sandboxBadge = sandbox ? (
-    <span className="command-job-card__sandbox-badge" title={sandbox.title} data-warning={sandbox.warning}>
+    <span className="command-job-card__sandbox-badge" title={servicePresentation ? sandbox.title : undefined} data-warning={sandbox.warning}>
       {sandbox.label}
     </span>
   ) : null
@@ -133,8 +141,11 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
     ? undefined
     : (guardianApprovalFromReview ?? resolveJobGuardianApproval(job, explicitGuardianApproval))
   const { triggerProps, tooltip } = useHoverDetail({
-    enabled: !servicePresentation && Boolean(commandPreview), label, preferredSide: 'above',
-    content: <div className="logline-hover__target">{commandText}</div>
+    enabled: !servicePresentation && Boolean(commandPreview || sandbox), label, preferredSide: 'above',
+    content: <>
+      {sandbox ? <div className="logline-hover__heading"><strong>{label}</strong><span>{sandbox.title}</span></div> : null}
+      <div className="logline-hover__target">{commandText}</div>
+    </>
   })
   // Keep the engine receipt intact. Work only removes a confirmed stopped
   // background process from its live card area, including after a reload.
@@ -179,7 +190,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
       ?? cardRef.current.closest('.work-service-tray__panel')?.querySelector<HTMLElement>('.work-service-tray__close')
     target?.focus({ preventScroll: true })
   }, [dismissed])
-  useEffect(() => { if (!active) setOpen(false) }, [active])
+  useEffect(() => { if (!active && !memoryKey) setLocalOpen(false) }, [active, memoryKey])
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => setCopied(false), 1800)
@@ -414,7 +425,15 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
       {!isRedundantExitOutcome ? <ToolOutcome tool={outcomeTool} /> : null}
       {cached?.output.truncated ? <div className="command-job-card__meta">较早输出已截断，仅显示最近保留的内容。</div> : null}
       {hasOmittedEarlierLogs ? <div className="command-job-card__meta">仅显示最近输出，较早日志仍保留在磁盘。</div> : null}
-      <pre className="command-job-card__output" aria-label="命令输出">{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream} className={entry.stream === 'stderr' ? 'command-job-card__stderr' : undefined}>{cleanTerminalOutput(entry.text)}</span>) : '暂无输出'}</pre>
+      {!cached?.output.entries.length && active && liveOutput && (liveOutputTruncated || (liveOutputDroppedBytes && liveOutputDroppedBytes > 0)) ? (
+        <div className="command-job-card__meta">
+          {[
+            liveOutputTruncated ? '仅展示最近 64KB 实时输出' : '',
+            liveOutputDroppedBytes && liveOutputDroppedBytes > 0 ? `已省略 ${Math.max(1, Math.round(liveOutputDroppedBytes / 1024))} KB 高频中间输出，完整日志已落盘` : ''
+          ].filter(Boolean).join(' · ')}
+        </div>
+      ) : null}
+      <pre className="command-job-card__output" aria-label="命令输出">{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream} className={entry.stream === 'stderr' ? 'command-job-card__stderr' : undefined}>{cleanTerminalOutput(entry.text)}</span>) : active && liveOutput ? cleanTerminalOutput(liveOutput) : active ? '命令正在运行，暂未收到输出…' : '暂无输出'}</pre>
     </div></MotionPresence>
   </section>
   return <MotionPresence show={!dismissed} className="command-job-card-presence" data-command-presence={job.jobId}>{card}</MotionPresence>

@@ -13,6 +13,7 @@
   font-size: 18px;
   line-height: 1.4;
   font-weight: 600;
+  user-select: none;
 }
 .git-dialog > .modal__header > span { min-width: 0; overflow-wrap: anywhere; }
 .git-dialog .modal__close { flex: 0 0 auto; width: 28px; height: 28px; justify-content: center; }

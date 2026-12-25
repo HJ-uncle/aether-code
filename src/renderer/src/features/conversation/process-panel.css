@@ -209,6 +209,7 @@
   font-weight: 600;
   color: var(--fg-strong);
 }
+.work-delivery-originals__hint { user-select: none; }
 .work-delivery-originals__hint::before {
   content: '·';
   margin-right: 6px;

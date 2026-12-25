@@ -12,11 +12,12 @@
   padding: 10px 0;
   cursor: pointer;
   list-style: none;
+  user-select: none;
 }
 .work-progress-panel__todos > li > details > summary::-webkit-details-marker { display: none; }
 .work-progress-panel__todos > li > details > summary:hover .work-plan__copy > span { color: var(--fg); }
 .work-progress-panel__todos > li > details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 5px; }
-.work-plan__copy { min-width: 0; font-size: 14px; font-weight: 500; line-height: 22px; color: var(--fg); }
+.work-plan__copy { min-width: 0; font-size: 14px; font-weight: 500; line-height: 22px; color: var(--fg); user-select: text; }
 .work-plan__copy > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .work-plan__copy small { font-weight: 400; margin-top: 1px; line-height: 20px; }
 .work-plan__copy small, .work-plan__state, .work-plan__detail { color: var(--fg-muted); font-size: 12px; line-height: 19px; }

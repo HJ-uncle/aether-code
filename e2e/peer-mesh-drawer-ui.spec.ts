@@ -17,6 +17,7 @@ let app: ElectronApplication | undefined
 let page: Page
 let profile = ''
 let meshEnabled = false
+let meshRole: 'host' | 'client' = 'host'
 let simulateLegacy404 = false
 let emptyPeersMode = false
 
@@ -61,6 +62,8 @@ const server = createServer((request, response) => {
         response.end(envelope({
           enabled: meshEnabled,
           running: meshEnabled,
+          role: meshRole,
+          engineProxyAvailable: meshRole === 'host',
           nodeId: 'node-local-1',
           displayName: 'Test-Desktop',
           deviceClass: 'desktop',
@@ -71,16 +74,19 @@ const server = createServer((request, response) => {
           tags: ['gpu'],
           trustedPeerCount: 0,
           discoveredPeerCount: 0,
-          activePairing: null
+          activePairingTicket: null
         }))
         return
       }
       if (path === '/api/v1/mesh/local/config' && request.method === 'POST') {
-        const body = raw ? JSON.parse(raw) as { enabled?: boolean; displayName?: string } : {}
+        const body = raw ? JSON.parse(raw) as { enabled?: boolean; role?: 'host' | 'client'; displayName?: string } : {}
         meshEnabled = Boolean(body.enabled)
+        if (body.role === 'host' || body.role === 'client') meshRole = body.role
         response.end(envelope({
           enabled: meshEnabled,
           running: meshEnabled,
+          role: meshRole,
+          engineProxyAvailable: meshRole === 'host',
           nodeId: 'node-local-1',
           displayName: body.displayName || 'Test-Desktop',
           deviceClass: 'desktop',
@@ -91,7 +97,21 @@ const server = createServer((request, response) => {
           tags: ['gpu'],
           trustedPeerCount: 0,
           discoveredPeerCount: 0,
-          activePairing: null
+          activePairingTicket: null
+        }))
+        return
+      }
+      if (path === '/api/v1/mesh/local/pairing/open' && request.method === 'POST') {
+        response.end(envelope({
+          code: '123456',
+          nodeId: 'node-local-1',
+          displayName: 'Test-Desktop',
+          deviceClass: 'desktop',
+          publicKeyFingerprint: 'aabbccdd',
+          endpoint: 'http://127.0.0.1:41235',
+          pairUrl: 'aether://pair?endpoint=http%3A%2F%2F127.0.0.1%3A41235&code=123456',
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 120_000
         }))
         return
       }
@@ -229,9 +249,10 @@ test.afterAll(async () => {
   }
 })
 
-test('点击设备协同按钮正常打开抽屉、开启协同并切换三分栏，不黑屏不报错', async () => {
+test('点击设备协同按钮正常打开抽屉、切换主从角色、精简主界面无空壳入口且兼容旧引擎 404', async () => {
   errors.length = 0
   meshEnabled = false
+  meshRole = 'host'
   simulateLegacy404 = false
 
   const moreBtn = page.getByRole('button', { name: '会话更多操作', exact: true })
@@ -245,68 +266,35 @@ test('点击设备协同按钮正常打开抽屉、开启协同并切换三分�
 
   const dialog = page.getByRole('dialog', { name: '局域网设备协同' })
   await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('多设备协同（默认关闭，不占后台资源）')
+  await expect(dialog).toContainText('局域网设备协同（默认关闭，不占后台资源）')
 
-  // Open custom Select dropdown and verify plain-language descriptions
-  const typeSelect = dialog.getByRole('button', { name: /设备类型/ })
-  await typeSelect.click()
-  const typeMenu = page.getByRole('menu', { name: '设备类型' })
-  await expect(typeMenu).toBeVisible()
-  await expect(typeMenu).toContainText('日常办公电脑，适合发起同步或交办任务。')
-  await expect(typeMenu).toContainText('长期开机的云主机或高配机，适合接手耗时任务。')
-  await expect(typeMenu).toContainText('树莓派等低功耗设备，弱网可通过中继连接。')
-  const typePanel = page.locator('.popover__panel').filter({ has: typeMenu })
-  await expect(typePanel).toHaveAttribute('data-motion-state', 'open')
-  await expect.poll(() => typePanel.evaluate(el => getComputedStyle(el).opacity)).toBe('1')
-  await page.screenshot({ path: join(fixtureRoot, 'device-type-dropdown.png') })
-  await typeMenu.getByRole('menuitem', { name: /个人电脑/ }).click()
-  await expect(typeMenu).toBeHidden()
+  // Role chooser replaces confusing device-class dropdown
+  await expect(dialog.getByRole('button', { name: /共享本机（作为主机）/ })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /连接其他主机（作为连接端）/ })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /设备类型/ })).toHaveCount(0)
 
-  // Enable mesh in 0-peer empty state first to verify balanced macOS Sheet layout & crisp input focus ring
+  // Enable as Client in 0-peer empty state first
   emptyPeersMode = true
-  await dialog.getByRole('button', { name: '开启设备协同' }).click()
-  await expect(dialog.getByText('选择一台设备')).toBeVisible()
-  await dialog.getByPlaceholder('地址或配对链接').focus()
-  await page.screenshot({ path: join(fixtureRoot, 'empty-sheet.png') })
+  await dialog.getByRole('button', { name: /连接其他主机（作为连接端）/ }).click()
+  await expect(dialog.getByText('选择或连接一台主机')).toBeVisible()
+  await expect(dialog.getByPlaceholder('主机地址或配对链接')).toBeVisible()
 
-  // Switch to populated state and refresh
+  // Populate trusted host and refresh -> verify streamlined UI (no Advanced bloat, one-click takeover)
   emptyPeersMode = false
   await dialog.getByRole('button', { name: '刷新设备状态' }).click()
   await expect(dialog.getByRole('button', { name: '拉取到本机' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: '推送到对端' })).toBeVisible()
-  await expect(dialog.getByRole('tab', { name: /接力与远程调度/ })).toHaveCount(0)
-  await expect(dialog.getByRole('tab', { name: /中继、队列与唤醒/ })).toHaveCount(0)
-
-  // Verify the two small polish fixes: short pairing placeholder & fingerprint hidden in tooltip
-  await expect(dialog.getByPlaceholder('地址或配对链接')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '高级' })).toHaveCount(0)
   await expect(dialog.locator('.peer-mesh-header')).not.toContainText('指纹')
-  await page.screenshot({ path: join(fixtureRoot, 'simplified-drawer.png') })
 
-  // Verify inline quick-handoff button appears on push for dispatch-capable online peers
-  await dialog.getByRole('button', { name: '推送到对端' }).click()
-  await expect(dialog.getByRole('button', { name: '让这台设备跑' })).toBeVisible()
-
-  // Verify trusted peer card has quick switch-engine button and opens pre-filled modal
   const peerCard = dialog.locator('.peer-mesh-peer-card').filter({ hasText: 'GPU-Workstation' })
   await expect(peerCard).toBeVisible()
-  await peerCard.getByRole('button', { name: '切换为该设备引擎' }).click()
-  const switchDialog = page.getByRole('dialog', { name: '切换为「GPU-Workstation」的引擎' })
-  await expect(switchDialog).toBeVisible()
-  await expect(switchDialog.getByLabel('对方引擎服务地址')).toHaveValue('http://192.168.1.88:12323')
-  await page.screenshot({ path: join(fixtureRoot, 'switch-engine-modal.png') })
-  await switchDialog.getByRole('button', { name: '取消' }).click()
-  await expect(switchDialog).toBeHidden()
+  await expect(peerCard.getByRole('button', { name: '接管主机引擎' })).toBeVisible()
 
-  // Verify Advanced panel retains relay, queue, wakeup and collapsible dispatch history
-  await dialog.getByRole('button', { name: '高级' }).click()
-  await expect(dialog).toContainText('跨外网加密中继（NAT / 弱网）')
-  await expect(dialog).toContainText('离线待发队列')
-  await expect(dialog).toContainText('远程唤醒（GPU-Workstation）')
-  await dialog.locator('summary', { hasText: '高级调度与远程委派记录' }).click()
-  await expect(dialog).toContainText('评估最优节点')
-  await page.screenshot({ path: join(fixtureRoot, 'advanced-panel.png') })
-  await dialog.getByRole('button', { name: '返回会话同步' }).click()
-  await expect(dialog.getByRole('button', { name: '拉取到本机' })).toBeVisible()
+  // Switch to Host role -> verify reverse takeover button disappears
+  await dialog.getByRole('button', { name: '主机共享' }).click()
+  await expect(dialog.getByRole('button', { name: '接管主机引擎' })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: '生成配对码' })).toBeVisible()
 
   // Close drawer cleanly
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()

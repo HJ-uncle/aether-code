@@ -21,11 +21,11 @@
 .work-plugin-app__error.ui-inline-notice { margin-top: 12px; }
 .work-plugin-app__field [aria-invalid='true'] { border-color: var(--danger); }
 .work-plugin-app__advanced { padding-top: 14px; border-top: 1px solid var(--border); }
-.work-plugin-app__advanced > summary { margin-bottom: 14px; color: var(--fg-muted); }
+.work-plugin-app__advanced > summary { margin-bottom: 14px; color: var(--fg-muted); user-select: none; }
 .work-plugin-app__advanced > .work-plugin-app__field + .work-plugin-app__field { margin-top: 14px; }
 .work-plugin-app textarea.work-plugin-app__json { min-height: 110px; font: 12px/1.6 var(--font-mono); }
 .work-plugin-app__submit { display: flex; align-items: center; gap: 12px; margin-top: 24px; }
-.work-plugin-app__submit > span { color: var(--fg-faint); font-size: 11px; }
+.work-plugin-app__submit > span { color: var(--fg-faint); font-size: 11px; user-select: none; }
 .work-plugin-app__json-toggle { margin-left: auto; color: var(--fg-muted); font-size: 11px; }
 .work-plugin-app__result { min-width: 0; padding: 2px 0 0 26px; border-left: 1px solid var(--border); }
 .work-plugin-app__result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
@@ -49,6 +49,6 @@
 .work-plugin-app__artifacts > p { font-size: 11px; color: var(--fg-muted); }
 .work-plugin-app__artifacts pre { max-height: 240px; white-space: pre-wrap; }
 .work-plugin-app__placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 260px; padding: 28px; color: var(--fg-faint); text-align: center; font-size: 12px; }
-.work-plugin-app__loading { color: var(--fg-muted); font-size: 12px; }
+.work-plugin-app__loading { color: var(--fg-muted); font-size: 12px; user-select: none; }
 @media (max-width: 1100px) { .work-plugin-app__canvas { grid-template-columns: minmax(0, 1fr); gap: 24px; max-width: 720px; margin-inline: auto; } .work-plugin-app__result { padding: 22px 0 0; border-left: 0; border-top: 1px solid var(--border); } .work-plugin-app__placeholder { min-height: 120px; } }
 @media (max-width: 620px) { .work-plugin-app__fields { grid-template-columns: minmax(0, 1fr); } .work-plugin-app__submit { flex-wrap: wrap; } }

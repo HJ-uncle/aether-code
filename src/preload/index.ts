@@ -142,6 +142,7 @@ import type {
   EngineLogBatch,
   EngineRequestInput,
   EngineConnectionInput,
+  MeshEngineConnectInput,
   EngineUploadInput,
   EngineFileSaveInput,
   EngineFileSaveResult,
@@ -415,6 +416,12 @@ const api = {
     diagnostics: (input?: EngineDiagnosticsInput): Promise<EngineDiagnostics> => ipcRenderer.invoke(IPC.invoke.engineDiagnostics, input),
     applyConnection: async (input: EngineConnectionInput): Promise<EngineSnapshot> => {
       const result = await ipcRenderer.invoke(IPC.invoke.engineApplyConnection, input) as
+        | { ok: true; snapshot: EngineSnapshot } | { ok: false; message: string }
+      if (!result.ok) throw new Error(result.message)
+      return result.snapshot
+    },
+    connectMeshPeer: async (input: MeshEngineConnectInput): Promise<EngineSnapshot> => {
+      const result = await ipcRenderer.invoke(IPC.invoke.engineConnectMeshPeer, input) as
         | { ok: true; snapshot: EngineSnapshot } | { ok: false; message: string }
       if (!result.ok) throw new Error(result.message)
       return result.snapshot

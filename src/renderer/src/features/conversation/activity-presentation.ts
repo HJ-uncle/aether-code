@@ -1,3 +1,5 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
+
 const readReceiptFields = new Set([
   'path', 'expectedHash', 'encoding', 'lineEnding', 'utf8Bom', 'sha256', 'byteLength', 'trailingLineEnding',
   'startLine', 'endLine', 'totalLines', 'content', 'contentIsComplete', 'numberedContent',
@@ -26,6 +28,7 @@ const READ_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   EPERM: '没有访问权限',
   PERMISSION_DENIED: '没有访问权限',
   ACCESS_DENIED: '没有访问权限',
+  INVALID_READ_RANGE: '读取范围参数无效，请检查行号或列偏移',
   FULL_READ_RANGE_CONFLICT: '读取参数冲突：全文读取不能与行/列范围同时使用',
   INVALID_IMAGE_DETAIL: '图片精度参数无效',
   COLUMN_PAGING_UNSUPPORTED: '该文件不支持按列分页读取',
@@ -138,7 +141,7 @@ function parsedReadRecord(value: unknown): Record<string, unknown> | null {
 }
 
 function matchingReadPath(left: string, right: string): boolean {
-  const normalize = (value: string): string => value.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+  const normalize = (value: string): string => normalizeRelativeDotSegments(value.trim()).replace(/\/+$/, '')
   const a = normalize(left), b = normalize(right)
   const windows = /^[a-z]:\//i.test(a) || /^[a-z]:\//i.test(b) || a.startsWith('//') || b.startsWith('//')
   const first = windows ? a.toLowerCase() : a, second = windows ? b.toLowerCase() : b

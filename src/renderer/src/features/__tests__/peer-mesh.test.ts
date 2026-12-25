@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 const requestOrThrowMock = vi.fn()
+const startStreamMock = vi.fn()
+const abortStreamMock = vi.fn()
+let streamListeners: Array<(ev: Record<string, unknown>) => void> = []
 const toastSuccessMock = vi.fn()
 const toastInfoMock = vi.fn()
 const toastErrorMock = vi.fn()
@@ -10,7 +13,15 @@ const collectClientMetaMock = vi.fn()
 const collectProjectsMock = vi.fn(() => ['/repo/demo'])
 
 vi.mock('@renderer/core/engine/client', () => ({
-  requestOrThrow: (...args: unknown[]) => requestOrThrowMock(...args)
+  requestOrThrow: (...args: unknown[]) => requestOrThrowMock(...args),
+  startStream: (...args: unknown[]) => startStreamMock(...args),
+  abortStream: (...args: unknown[]) => abortStreamMock(...args),
+  onStreamEvent: (listener: (ev: Record<string, unknown>) => void) => {
+    streamListeners.push(listener)
+    return () => {
+      streamListeners = streamListeners.filter(item => item !== listener)
+    }
+  }
 }))
 vi.mock('@renderer/core/engine/source', () => ({
   getEngineStorageKey: () => 'embedded'
@@ -41,6 +52,7 @@ import {
   respondMeshApproval,
   scheduleMeshPeer,
   subscribePeerMeshDrawer,
+  subscribePeerMeshEvents,
   syncSessionsWithPeer,
   wakeMeshPeer
 } from '../mesh/peer-mesh-client'
@@ -48,6 +60,9 @@ import {
 describe('peer-mesh client', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    streamListeners = []
+    startStreamMock.mockResolvedValue({ ok: true })
+    abortStreamMock.mockResolvedValue({ ok: true })
   })
 
   it('dispatches and unsubscribes drawer open events cleanly', () => {
@@ -190,5 +205,35 @@ describe('peer-mesh client', () => {
 
     const wake = await wakeMeshPeer('iot-1', 2000)
     expect(wake.wolSent).toBe(true)
+  })
+
+  it('subscribes to SSE /api/v1/mesh/local/events, delivers payloads, and falls back cleanly on 404', () => {
+    const received: unknown[] = []
+    const states: string[] = []
+    const dispose = subscribePeerMeshEvents(ev => received.push(ev), s => states.push(s))
+
+    expect(startStreamMock).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET',
+      path: '/api/v1/mesh/local/events'
+    }))
+    const streamId = (startStreamMock.mock.calls[0]?.[0] as { streamId: string }).streamId
+    for (const listener of streamListeners) {
+      listener({
+        streamId,
+        type: 'payload',
+        eventName: 'mesh',
+        payload: { kind: 'peer_paired', timestamp: 1234, role: 'responder', peerNodeId: 'peer-2' }
+      })
+    }
+    expect(states).toContain('connected')
+    expect(received).toEqual([
+      { kind: 'peer_paired', timestamp: 1234, role: 'responder', peerNodeId: 'peer-2' }
+    ])
+
+    for (const listener of streamListeners) {
+      listener({ streamId, type: 'error', status: 404, message: 'Not Found' })
+    }
+    expect(states[states.length - 1]).toBe('fallback')
+    dispose()
   })
 })

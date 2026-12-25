@@ -32,10 +32,12 @@ const HUB_TABS: Array<{ id: ExtensionsHubTab; label: string; icon: IconName; hin
 export function ExtensionsHub({
   activeTab,
   onSelectTab,
+  badges,
   children,
 }: {
   activeTab: ExtensionsHubTab
   onSelectTab: (tab: ExtensionsHubTab) => void
+  badges?: Partial<Record<ExtensionsHubTab, number>>
   children: JSX.Element
 }): JSX.Element {
   return (
@@ -43,19 +45,23 @@ export function ExtensionsHub({
       <nav className="extensions-hub__nav" aria-label="扩展中心分域">
         <div className="extensions-hub__nav-inner">
           <div className="extensions-hub__tabs" role="tablist">
-            {HUB_TABS.map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                className={`extensions-hub__tab${activeTab === tab.id ? ' is-active' : ''}`}
-                onClick={() => onSelectTab(tab.id)}
-              >
-                <Icon name={tab.icon} size={15} />
-                <span>{tab.label}</span>
-              </button>
-            ))}
+            {HUB_TABS.map(tab => {
+              const badge = badges?.[tab.id] ?? 0
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id}
+                  className={`extensions-hub__tab${activeTab === tab.id ? ' is-active' : ''}`}
+                  onClick={() => onSelectTab(tab.id)}
+                >
+                  <Icon name={tab.icon} size={15} />
+                  <span>{tab.label}</span>
+                  {badge > 0 ? <span className="extensions-hub__badge">{badge > 99 ? '99+' : badge}</span> : null}
+                </button>
+              )
+            })}
           </div>
         </div>
       </nav>

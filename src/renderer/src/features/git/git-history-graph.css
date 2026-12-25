@@ -13,6 +13,7 @@
   z-index: 2;
   background: var(--bg-panel);
   box-shadow: 0 1px 0 var(--border);
+  user-select: none;
 }
 
 .git-panel__history-header > .git-panel__group-head {
@@ -68,6 +69,7 @@
 .git-panel__history .git-graph,
 .git-panel__history .git-panel__commit-rail {
   overflow: hidden;
+  user-select: none;
 }
 
 .git-panel__history .git-graph[data-clipped='true'],
@@ -78,6 +80,7 @@
 .git-panel__history .git-panel__commit-subject {
   flex: 1 1 0;
   min-width: min(96px, 35%);
+  user-select: text;
 }
 
 .git-panel__history .git-panel__commit-author {
@@ -90,6 +93,7 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: 88px;
+  user-select: none;
 }
 
 .git-panel__history .git-panel__commit-files {

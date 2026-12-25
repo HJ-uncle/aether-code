@@ -1,5 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
 import { highlightFileChangeLine, type FileChangePreviewRow } from './file-change-preview'
+import { useExtensionContext, useExtensionDiffAnnotations } from '@renderer/features/extensions'
+import { DiffLineAnnotationPill, useDiffAnnotationsController, type DiffAnnotationLine } from '@renderer/features/extensions/workbench-slots'
 import './virtual-file-change-diff.css'
 
 const ROW_HEIGHT = 22
@@ -69,6 +71,30 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
   const firstVisible = Math.max(0, Math.min(Math.floor(viewport.top / ROW_HEIGHT), rows.length - visibleCount))
   const start = Math.max(0, firstVisible - OVERSCAN)
   const end = viewport.height > 0 ? Math.min(rows.length, firstVisible + visibleCount + OVERSCAN) : start
+  const extensionContext = useExtensionContext()
+  const diffAnnotationProviders = useExtensionDiffAnnotations(extensionContext)
+  const diffLines = useMemo<DiffAnnotationLine[]>(() => {
+    if (!diffAnnotationProviders.length) return []
+    const items: DiffAnnotationLine[] = []
+    for (const row of rows) {
+      if (row.type === 'gap') continue
+      items.push({
+        kind: row.type === 'add' ? 'add' : row.type === 'del' ? 'remove' : 'context',
+        oldNo: row.oldNo,
+        newNo: row.newNo,
+        text: row.text,
+      })
+    }
+    return items
+  }, [diffAnnotationProviders.length, rows])
+  const { byLine: annotationsByLine } = useDiffAnnotationsController({
+    contributions: diffAnnotationProviders,
+    filePath: displayPath,
+    language,
+    source: 'file-change',
+    lines: diffLines,
+    context: extensionContext,
+  })
   const visibleRows = useMemo(() => rows.slice(start, end).map((row, offset) => ({
     row, index: start + offset,
     html: row.type === 'gap' ? '' : highlightFileChangeLine(row.text || ' ', language)
@@ -102,6 +128,12 @@ export function VirtualFileChangeDiff({ rows, language, displayPath }: {
             <span className="diff-row__text">
               <code dangerouslySetInnerHTML={{ __html: html }} />
               {row.noNewline ? <span className="diff-card__hint">（文件末尾无换行）</span> : null}
+              {annotationsByLine.size > 0 && row.type !== 'context' ? (() => {
+                const side = row.type === 'del' ? 'original' : 'modified'
+                const lineNo = row.type === 'del' ? row.oldNo : row.newNo
+                const lineItems = lineNo ? annotationsByLine.get(`${side}:${lineNo}`) : undefined
+                return lineItems?.length ? <DiffLineAnnotationPill items={lineItems} context={extensionContext} /> : null
+              })() : null}
             </span>
           </div>
         ))}

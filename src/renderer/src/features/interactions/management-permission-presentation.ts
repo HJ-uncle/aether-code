@@ -459,7 +459,7 @@ function cronSettings(value: unknown): Record<string, string> {
       target.kind === 'session'
         ? `已有会话 · ${target.sessionId}`
         : target.kind === 'workspace'
-          ? `项目工作区 · 来源会话 ${target.sourceSessionId}`
+          ? ('workspacePath' in target ? `项目目录 · ${target.workspacePath}` : `项目工作区 · 来源会话 ${target.sourceSessionId}`)
           : '每次创建独立会话',
     运行通知: value.notificationPolicy === 'silent' ? '静默' : value.notificationPolicy === 'on_alert' ? '仅异常时提醒（Heartbeat）' : '每次运行',
     ...(value.toolProfile === 'code' ? { 工具范围: '旧版 · 待确认' } : {})

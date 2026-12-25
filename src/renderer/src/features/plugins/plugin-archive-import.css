@@ -4,11 +4,11 @@
 .plugin-archive-import__picker > .btn { flex: 0 0 auto; }
 .plugin-archive-import__file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
 .plugin-archive-import__picker:focus-within > label { box-shadow: var(--focus-ring); }
-.plugin-archive-import__picker > label { cursor: pointer; }
+.plugin-archive-import__picker > label { cursor: pointer; user-select: none; }
 .plugin-archive-import__picker:has(input:disabled) > label { opacity: .5; cursor: default; pointer-events: none; }
 .plugin-archive-import__progress { margin: 12px 0; color: var(--fg-muted); font-size: 12px; overflow-wrap: anywhere; }
 .plugin-archive-import__list-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; color: var(--fg-muted); font-size: 12px; }
-.plugin-archive-import__list-heading > label { display: flex; align-items: center; gap: 8px; }
+.plugin-archive-import__list-heading > label { display: flex; align-items: center; gap: 8px; user-select: none; }
 .plugin-archive-import__list { list-style: none; padding: 0; margin: 0; border-block: 1px solid var(--border); }
 .plugin-archive-import__list > li { padding: 9px 10px; border-bottom: 1px solid var(--border); transition: background var(--duration-fast) var(--ease-out); }
 .plugin-archive-import__list > li:last-child { border-bottom: 0; }

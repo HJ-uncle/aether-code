@@ -116,7 +116,7 @@
 .notes textarea { flex: 1; resize: none; min-height: 0; padding: 10px 14px; font-size: 14px; line-height: 1.6; caret-color: var(--accent); }
 /* Scope ::first-line to non-empty textareas so Chromium recomputes the title style immediately after pasting into a blank note. */
 .notes textarea:not(:placeholder-shown)::first-line { font-size: 16px; font-weight: 650; color: var(--fg-strong); }
-.notes p { margin: 5px 14px; max-height: 20%; overflow: auto; overflow-wrap: anywhere; }
+.notes p { margin: 5px 14px; max-height: 20%; overflow: auto; overflow-wrap: anywhere; user-select: text; }
 .notes p[role=alert], .notes .notes-danger { color: var(--danger-fg); }
 .notes-preview { margin: 4px 14px 12px; padding: 12px; border-radius: var(--radius); background: var(--bg-sidebar); border: 1px solid var(--border); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 40%; user-select: text; }
 .notes-preview ins, .notes-preview del { border-radius: 3px; padding: 0 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
@@ -150,6 +150,7 @@
   background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
   color: var(--fg-muted);
   cursor: pointer;
+  user-select: none;
   transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 .notes-trigger:hover,

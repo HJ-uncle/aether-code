@@ -72,8 +72,10 @@ import { workspaceSurfaceTabs } from '../features/workspace/workspace-tabs'
 import { useWorkspaceTabs } from '../features/workspace/useWorkspaceTabs'
 import { lazy, useSyncExternalStore, Suspense } from 'react'
 import { AgentManager, PluginManager, AutomationsView, EngineMonitorView, Projects, SkillsPage, McpPage } from './pages'
-import { ExtensionPage, useExtensionContributions, getExtensionNavigationRequest, subscribeExtensionNavigation, getExtensionHostSnapshot, subscribeExtensionHost, publishExtensionEvent } from '@renderer/features/extensions'
+import { ExtensionPage, useExtensionContributions, useExtensionMenuItems, getExtensionNavigationRequest, subscribeExtensionNavigation, getExtensionHostSnapshot, subscribeExtensionHost, publishExtensionEvent } from '@renderer/features/extensions'
+import { ActionMenu } from '../ui/ActionMenu'
 import { ExtensionsHub, extensionsHubTabToPage, pageToExtensionsHubTab } from '@renderer/features/extensions/ExtensionsHub'
+import { getAutomationRun, getAutomationRuntimeStatus, markAutomationNotificationRead } from '@renderer/features/automations/automation-client'
 import { isExtensionDestination, extensionIcon } from './navigation'
 import { usePublishServiceTrayContext } from '@renderer/features/services/tray-context'
 import { usePublishApplicationMenu, type ApplicationMenuState } from './application-menu-state'
@@ -208,11 +210,27 @@ export function ApplicationView({ renderSettings }: {
       lastReadyConversation.current = { taskId: controller.activeTask.id, source: browserSource, controller }
     }
   }, [browserSource, controller])
-  const conversationSwitching = Boolean(
+  const rawConversationSwitching = Boolean(
     task && controller.preserveConversationOnSwitch && controller.ready && !controller.historyReady && !controller.historyError && !controller.error &&
     lastReadyConversation.current && lastReadyConversation.current.source === browserSource &&
     lastReadyConversation.current.taskId !== task.id
   )
+  // Keep the previous conversation only across a brief anti-flicker grace window
+  // (120ms). If a cold session takes longer, switch immediately into the target
+  // session's loading state instead of freezing on the previous transcript.
+  const [switchGraceExpiredTaskId, setSwitchGraceExpiredTaskId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!rawConversationSwitching || !task) {
+      setSwitchGraceExpiredTaskId(null)
+      return
+    }
+    const targetTaskId = task.id
+    const timer = window.setTimeout(() => {
+      setSwitchGraceExpiredTaskId(targetTaskId)
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [rawConversationSwitching, task?.id])
+  const conversationSwitching = rawConversationSwitching && switchGraceExpiredTaskId !== task?.id
   const conversationController = conversationSwitching
     ? lastReadyConversation.current!.controller
     : controller
@@ -309,6 +327,7 @@ export function ApplicationView({ renderSettings }: {
   }
   const extensionContext = useMemo(() => ({ sessionId: task?.id, workspacePath: task?.workspacePath, engineReady: controller.ready }), [task?.id, task?.workspacePath, controller.ready])
   const extensions = useExtensionContributions(extensionContext)
+  const sessionHeaderPluginItems = useExtensionMenuItems('session.header', extensionContext)
   const previousExtensionContext = useRef<typeof extensionContext | null>(null)
   useEffect(() => {
     if (!extensionContext.engineReady) return
@@ -480,11 +499,69 @@ export function ApplicationView({ renderSettings }: {
     prevTaskStatusRef.current = next
   }, [activeTasks])
 
-  // 点击原生通知直接回到对应会话。
+  const [automationBadgeCount, setAutomationBadgeCount] = useState(0)
+  const [automationInboxRequest, setAutomationInboxRequest] = useState(0)
+  const openAutomationRunRef = useRef<((run: CronAutomationRun) => Promise<void>) | null>(null)
+
   useEffect(() => {
-    const unsubscribe = window.aether?.window?.onNotificationClicked?.(({ sessionId }) => {
-      if (!sessionId) return
-      controller.selectTask(sessionId)
+    if (!controller.ready) { setAutomationBadgeCount(0); return }
+    let alive = true
+    const syncStatus = (): void => {
+      void getAutomationRuntimeStatus().then(status => {
+        if (alive && status) setAutomationBadgeCount(status.unreadNotificationCount + status.waitingRunCount)
+      }).catch(() => undefined)
+    }
+    syncStatus()
+    const unsubscribe = window.aether?.engine?.onNotification?.(notification => {
+      if (notification.method === 'cron.notification.created' || notification.method === 'cron.run.updated') {
+        syncStatus()
+      }
+      if (notification.method === 'cron.run.updated') {
+        const params = notification.params as { sessionId?: unknown; archivedAt?: unknown } | undefined
+        const sessionId = typeof params?.sessionId === 'string' ? params.sessionId : ''
+        if (sessionId && (typeof params?.archivedAt === 'number' || params?.archivedAt === null)) {
+          const storageSource = getEngineStorageKey()
+          const targetArchived = typeof params.archivedAt === 'number'
+          const nextArchivedAt = targetArchived ? params.archivedAt as number : undefined
+          const existing = getSessionState(storageSource).tasks.find(item => item.id === sessionId && item.origin?.kind === 'automation')
+          if (existing && Boolean(existing.archived) !== targetArchived) {
+            updateSessionState(storageSource, previous => ({
+              ...previous,
+              tasks: previous.tasks.map(item => item.id === sessionId && item.origin?.kind === 'automation'
+                ? { ...item, archived: targetArchived, archivedAt: nextArchivedAt }
+                : item)
+            }))
+          }
+        }
+      }
+    })
+    return () => { alive = false; unsubscribe?.() }
+  }, [controller.ready, browserSource])
+
+  // 点击原生通知直接回到对应会话（支持挂载自动化新建会话或打开通知箱）。
+  useEffect(() => {
+    const unsubscribe = window.aether?.window?.onNotificationClicked?.((payload) => {
+      if (payload.openAutomationsInbox) {
+        setNavigationOpen(false)
+        set({ page: 'automations' })
+        setAutomationInboxRequest(previous => previous + 1)
+        return
+      }
+      if (payload.automation?.runId) {
+        const { runId, notificationId } = payload.automation
+        if (notificationId) void markAutomationNotificationRead(notificationId).catch(() => undefined)
+        void getAutomationRun(runId)
+          .then(run => openAutomationRunRef.current?.(run))
+          .catch(() => {
+            if (payload.sessionId) {
+              controller.selectTask(payload.sessionId)
+              set({ page: 'home', pane: 'conversation' })
+            }
+          })
+        return
+      }
+      if (!payload.sessionId) return
+      controller.selectTask(payload.sessionId)
       set({ page: 'home', pane: 'conversation' })
     })
     return () => unsubscribe?.()
@@ -755,6 +832,7 @@ export function ApplicationView({ renderSettings }: {
     setNavigationOpen(false)
     set({ page: 'home', pane: 'conversation' })
   }, [set, controller.selectTask])
+  openAutomationRunRef.current = openAutomationRun
   const openWorkspace = useCallback((tab: WorkspaceTab): void =>
     set({ workspace: true, tab, pane: 'workspace' }), [set])
   // The workspace card is a destination switcher. Opening its 成果 entry
@@ -1510,6 +1588,32 @@ export function ApplicationView({ renderSettings }: {
                     ) : null}
                   </div>
                   <div className="work-task-heading__actions">
+                    {sessionHeaderPluginItems.length > 0 && sessionHeaderPluginItems.length <= 2
+                      ? sessionHeaderPluginItems.map(item => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className="work-quiet-button"
+                          disabled={item.disabled}
+                          title={item.label}
+                          onClick={item.onSelect}
+                        >
+                          <Icon name="puzzle" size={13} />
+                          <span>{item.label}</span>
+                        </button>
+                      ))
+                      : sessionHeaderPluginItems.length >= 3
+                        ? <ActionMenu
+                            label="会话插件操作"
+                            items={sessionHeaderPluginItems.map(item => ({
+                              id: item.id,
+                              label: item.label,
+                              icon: 'puzzle' as const,
+                              disabled: item.disabled,
+                              onSelect: item.onSelect,
+                            }))}
+                          />
+                        : null}
                     {controller.sessionUsage && (controller.sessionUsage.total > 0 || controller.sessionUsage.unknownSubagents > 0) ? <UsageMeter
                       total={controller.sessionUsage.total} rounds={controller.sessionUsage.rounds} summary={controller.sessionUsage.summary}
                       messages={controller.messages} /> : null}
@@ -1639,6 +1743,7 @@ export function ApplicationView({ renderSettings }: {
           <ExtensionsHub
             activeTab={pageToExtensionsHubTab(view.page)}
             onSelectTab={tab => set({ page: extensionsHubTabToPage(tab) })}
+            badges={{ automations: automationBadgeCount }}
           >
             {view.page === 'plugins' ? (
               <div className="work-page work-page--capability"><PluginManager menuRequest={pluginMenuRequest?.kind} requestRevision={pluginMenuRequest?.revision} key={getEngineSource()} ready={controller.ready} onCreateWithAI={() => {
@@ -1669,8 +1774,11 @@ export function ApplicationView({ renderSettings }: {
                 <div className="work-page__inner">
                   <SectionHeading title="自动化" description="让重复工作按计划执行。" />
                   <AutomationsView newRequest={automationNewRequest} ready={controller.ready} sessions={controller.tasks} currentSessionId={controller.activeTask?.id}
+                    currentWorkspacePath={controller.workspacePath}
                     currentAgentId={controller.agentId} thinkingMode={requestedThinkingMode(controller.thinkingMode)}
-                    openRequest={automationRequest} onOpenRun={openAutomationRun} onManageAgent={() => navigate('agents')} />
+                    openRequest={automationRequest} openInboxRequest={automationInboxRequest}
+                    onUnreadCountChange={setAutomationBadgeCount}
+                    onOpenRun={openAutomationRun} onManageAgent={() => navigate('agents')} />
                 </div>
               </div>
             )}

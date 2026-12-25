@@ -55,6 +55,6 @@
 .work-subagent-instruction__original { margin: 0; color: var(--fg); font: 12px/1.65 var(--font-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (max-width: 480px) { .work-subagent-transcript .work-subagent-instruction { max-width: 94%; } }
 @media (prefers-reduced-motion: reduce) { .work-subagent-instruction .work-subagent-instruction__toggle { transition: none; } }
-.work-subagent-transcript__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 160px; padding: 24px 8px; text-align: center; color: var(--fg-muted); }
+.work-subagent-transcript__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 160px; padding: 24px 8px; text-align: center; color: var(--fg-muted); user-select: none; }
 .work-subagent-transcript__new { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); color: var(--fg); background: var(--bg-elevated); box-shadow: var(--shadow-control); font-size: 12px; white-space: nowrap; }
 @container (max-width: 360px) { .work-subagent-transcript .work-subagent-transcript__scroll { padding-inline: 12px; } }

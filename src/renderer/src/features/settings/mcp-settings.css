@@ -167,6 +167,7 @@
   font-size: 11px;
   list-style: none;
   cursor: pointer;
+  user-select: none;
 }
 .mcp-server__tools > summary::-webkit-details-marker { display: none; }
 .mcp-server__tools > summary > span:last-child { margin-left: 8px; color: var(--ok-fg); }

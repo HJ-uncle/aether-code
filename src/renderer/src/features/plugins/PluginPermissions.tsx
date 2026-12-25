@@ -33,7 +33,7 @@ export function PluginPermissions({ plugins, disabled = false, onUpdated, onBusy
   const previous = plugins.filter(hasPreviousPluginPermissions)
   const enableTargets = plugins.filter(plugin => canSetAllPluginPermissions(plugin, true, capabilities))
   const disableTargets = plugins.filter(plugin => canSetAllPluginPermissions(plugin, false, capabilities))
-  const hasAgentCapability = requested.has('agents.run')
+  const hasAgentCapability = requested.has('agents.manage') || requested.has('agents.read') || requested.has('engine.tools')
   const unavailable = loading || busy || agentToolsBusy || !loaded || disabled
   const update = (targets: PluginRecord[], action: (plugin: PluginRecord) => Promise<PluginRecord>, message?: string): void => {
     if (running.current || unavailable || !current()) return

@@ -1,5 +1,6 @@
 import type { RootRun } from '@shared/root-run'
 import type { ChatMessage, ToolActivity } from './useChat'
+import { commandJobActive } from './command-job-state'
 import { replayMessages, type EngineHistoryRow } from './chat-history'
 import { reducePayload } from './chat-payload'
 import { normalizeRootFollowupMessage } from './root-followup-message'
@@ -17,7 +18,7 @@ export function isDetachedRunningTool(tool: ToolActivity): boolean {
     tool.name === 'subagent' ||
     tool.name === 'subagent_start' ||
     tool.name === 'subagent_followup' ||
-    tool.commandJob?.status === 'running'
+    tool.commandJob?.status === 'running' && tool.commandJob.background !== false
   )
 }
 
@@ -36,8 +37,12 @@ export function settleOrphanRunningTools(
       return { ...tool, guardianReview: undefined }
     }
     changed = true
+    const settledJob = tool.commandJob && tool.commandJob.background === false && commandJobActive(tool.commandJob)
+      ? { ...tool.commandJob, status: status === 'cancelled' ? 'cancelled' as const : 'interrupted' as const }
+      : tool.commandJob
     return {
       ...tool,
+      ...(settledJob ? { commandJob: settledJob } : {}),
       ...(tool.guardianReview?.phase === 'started' ? { guardianReview: undefined } : {}),
       state: status,
       metadata: {

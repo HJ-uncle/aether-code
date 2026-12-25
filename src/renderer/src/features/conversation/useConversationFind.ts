@@ -82,6 +82,7 @@ export interface ConversationFindController {
   error: string | null
   focusRevision: number
   openFindBar: () => void
+  openFindWithQuery: (initialQuery: string) => void
   closeFindBar: () => void
   setQuery: (value: string) => void
   setComposing: (value: boolean) => void
@@ -531,6 +532,22 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
     setFocusRevision(value => value + 1)
   }, [active, open, query])
 
+  const openFindWithQuery = useCallback((initialQuery: string): void => {
+    if (!active) return
+    const nextQuery = initialQuery.replace(/\s+/g, ' ').trim().slice(0, 120)
+    if (!open && document.activeElement instanceof HTMLElement) {
+      previousFocusRef.current = document.activeElement
+    }
+    setJumpHighlight(null)
+    if (nextQuery) {
+      setQueryState(nextQuery)
+      activeMatchKeyRef.current = null
+      setCurrentIndex(0)
+    }
+    setOpen(true)
+    setFocusRevision(value => value + 1)
+  }, [active, open])
+
   const closeFindBar = useCallback((): void => {
     setOpen(false)
     pendingFocusRef.current = null
@@ -674,6 +691,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
     error: effectiveError,
     focusRevision,
     openFindBar,
+    openFindWithQuery,
     closeFindBar,
     setQuery,
     setComposing,

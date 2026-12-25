@@ -24,7 +24,7 @@
 .work-workspace-picker__item > span:not(.work-workspace-picker__check-slot) { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .work-workspace-picker__check-slot { display: inline-flex; flex: 0 0 14px; width: 14px; height: 14px; align-items: center; justify-content: center; color: var(--accent); }
 .work-workspace-picker__item strong { font-weight: 500; font-size: 12px; line-height: 17px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.work-workspace-picker__item small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; font-size: 10px; line-height: 15px; color: var(--fg-muted); }
+.work-workspace-picker__item small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; font-size: 10px; line-height: 15px; color: var(--fg-muted); user-select: text; }
 .work-workspace-picker__item--default { min-height: 32px; }
 .work-workspace-picker__item--default > span:not(.work-workspace-picker__check-slot) { display: flex; align-items: baseline; gap: 10px; }
 .work-workspace-picker__item--default strong { flex: none; }

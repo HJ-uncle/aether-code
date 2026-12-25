@@ -671,6 +671,9 @@ textarea.material-input {
   color: var(--fg-muted);
   line-height: 1.5;
 }
+.material-hint {
+  user-select: none;
+}
 
 .material-tags,
 .material-tag-input,
@@ -1243,6 +1246,7 @@ textarea.material-input {
 .material-origin summary {
   color: var(--accent);
   cursor: pointer;
+  user-select: none;
 }
 
 .material-origin p {

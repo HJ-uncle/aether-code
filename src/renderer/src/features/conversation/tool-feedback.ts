@@ -112,7 +112,7 @@ function testInvocation(command: unknown, args: unknown, wrapped = false): boole
   return !wrapped && name === 'npx' && argv.length > 0 && !argv[0].startsWith('-') && testInvocation(argv[0], argv.slice(1), true)
 }
 
-const INVALID_ARGUMENT_PATTERN = /\b(?:FULL_READ_RANGE_CONFLICT|INVALID_ARGUMENTS?|INVALID_PARAMS)\b|invalid (?:parameters?|arguments?)/i
+const INVALID_ARGUMENT_PATTERN = /\b(?:FULL_READ_RANGE_CONFLICT|INVALID_READ_RANGE|INVALID_ARGUMENTS?|INVALID_PARAMS)\b|invalid (?:parameters?|arguments?)/i
 
 const failureRules: [RegExp, string][] = [
   [/\b(?:(?:EDIT|WRITE|FILE|COPY)_VERSION_CONFLICT|HASH_MISMATCH|EXPECTED_HASH_MISMATCH)\b|file (?:has )?changed since|expectedHash (?:does not match|mismatch)/i, '文件已更改，请重新读取最新内容后再修改。'],
@@ -124,6 +124,7 @@ const failureRules: [RegExp, string][] = [
   [/\bEEXIST\b|file already exists/i, '目标文件已存在，请核对保存位置。'],
   [/\bEBUSY\b|resource busy/i, '文件正在使用中，请稍后再试。'],
   [/\bENOSPC\b|no space left on device/i, '磁盘空间不足，请清理空间。'],
+  [/\bINVALID_READ_RANGE\b/i, '读取范围参数无效，请检查起止行号或列偏移。'],
   [INVALID_ARGUMENT_PATTERN, '请求参数不符合要求，请检查后再试。'],
   [/\b(?:ETIMEDOUT|TIMEOUT|DEADLINE_EXCEEDED)\b|timed out/i, '等待响应超时，请先核对执行结果。'],
   [/\b(?:ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b|failed to fetch|network error|socket hang up/i, '暂时无法连接服务，请检查网络或服务状态。'],

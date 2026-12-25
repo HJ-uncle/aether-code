@@ -44,6 +44,7 @@
   font-weight: 500;
   line-height: 16px;
   transition: color var(--motion-hover) var(--motion-ease);
+  user-select: none;
 }
 .work-sidebar__history-tabs .work-sidebar__history-tab:hover { color: var(--fg); }
 .work-sidebar__history-tabs .work-sidebar__history-tab[aria-selected='true'] { color: var(--fg-strong); font-weight: 600; }
@@ -78,6 +79,7 @@
   background: transparent;
   color: var(--fg-muted);
   font-size: 12px;
+  user-select: none;
   font-weight: 600;
   line-height: 16px;
   text-align: start;

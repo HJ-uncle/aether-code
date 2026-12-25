@@ -15,6 +15,7 @@ import {
   showDesktopNotification,
   startNativeFileDrag
 } from './desktop-ux'
+import { refreshBackgroundTrayStatus } from './plugin-background'
 import { registerOfficeRender } from './office-render'
 import { accountService, configureAccountService } from './account/service'
 import { assertUpdateAdmission, observeRuntimeChanges } from './updates/admission'
@@ -25,6 +26,7 @@ import type {
   CopyIntoWorkspaceInput,
   EngineRequestInput,
   EngineConnectionInput,
+  MeshEngineConnectInput,
   EngineLogEntry,
   EngineSnapshot,
   FilesExclude,
@@ -94,7 +96,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertLocalRuntimeAvailable, resolveBundledTlsEntry, resolveBundledToolchainNode, resolveRuntime } from './engine/runtime'
 import { getEnvironmentRemoteInstanceToken, remoteInstanceTokenConfigured } from './engine/remote-token'
-import { applyEngineConnection, applyServiceCredential, getServiceCredentialContext, assertEngineConnectionAvailable, cancelPendingEngineConnection, stopEngineConnection, connectionKeys, connectionInputForSettings } from './engine/connection'
+import { applyEngineConnection, connectMeshPeerEngine, applyServiceCredential, getServiceCredentialContext, assertEngineConnectionAvailable, cancelPendingEngineConnection, stopEngineConnection, connectionKeys, connectionInputForSettings } from './engine/connection'
 import { remoteAuthStatus } from './engine/remote-auth'
 import { importLocalRuntime } from './engine/import-local-runtime'
 import { canImportLocalRuntime } from './engine/runtime-import-support'
@@ -302,6 +304,47 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   const unsubscribeLogs = onEngineLog(logBatches.append)
   const unsubscribeEngineNotifications = engineHost.onNotification((notification) => {
     broadcast(IPC.event.engineNotification, notification)
+    if (notification.method === 'cron.run.updated') {
+      refreshBackgroundTrayStatus()
+    }
+    if (notification.method === 'cron.notification.created') {
+      refreshBackgroundTrayStatus()
+      const params = notification.params as {
+        notification?: {
+          id?: unknown
+          runId?: unknown
+          payload?: { jobId?: unknown; jobName?: unknown; status?: unknown; sessionId?: unknown }
+        }
+      } | undefined
+      const item = params?.notification
+      const payload = item?.payload
+      const win = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed())
+      if (win && typeof item?.id === 'string' && typeof item?.runId === 'string'
+        && typeof payload?.jobId === 'string' && typeof payload?.jobName === 'string'
+        && typeof payload?.sessionId === 'string' && typeof payload?.status === 'string') {
+        const status = payload.status
+        const kind = status === 'waiting' ? 'approval' : 'completed'
+        const title = status === 'waiting'
+          ? '自动化等待你的确认'
+          : status === 'failed' || status === 'interrupted'
+            ? '自动化执行失败'
+            : '自动化已完成'
+        const body = status === 'waiting'
+          ? `「${payload.jobName}」需要你的审批或回复`
+          : status === 'failed' || status === 'interrupted'
+            ? `「${payload.jobName}」运行失败，点击查看详情`
+            : `「${payload.jobName}」已完成运行`
+        showDesktopNotification(win, {
+          kind,
+          sessionId: payload.sessionId,
+          title,
+          body,
+          mode: 'unfocused',
+          dedupeKey: `cron:${item.id}`,
+          automation: { jobId: payload.jobId, runId: item.runId, notificationId: item.id }
+        })
+      }
+    }
     if (notification.method === 'subagent.lifecycle' && backgroundUtilitySupervisor.isRunning()) {
       const params = notification.params as { runId?: unknown; parentSessionId?: unknown } | undefined
       const runId = typeof params?.runId === 'string' ? params.runId.trim() : ''
@@ -342,6 +385,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     if (nextIdentity !== lastSubagentEngineIdentity) {
       lastSubagentEngineIdentity = nextIdentity
       backgroundUtilitySupervisor.resetSubagentAggregator()
+      refreshBackgroundTrayStatus()
     }
     broadcast(IPC.event.engineSnapshot, snapshot)
   })
@@ -398,6 +442,16 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       return { ok: true, snapshot: await applyEngineConnection(input) }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : '连接失败，请重试。' }
+    }
+  })
+
+  ipcMain.handle(IPC.invoke.engineConnectMeshPeer, async (event, input: MeshEngineConnectInput) => {
+    assertTrustedRenderer(event, '切换为主机引擎')
+    try {
+      ensureNotActivatingRuntime()
+      return { ok: true, snapshot: await connectMeshPeerEngine(input) }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : '无法接管目标主机引擎，请确认对方在线且已授权。' }
     }
   })
 

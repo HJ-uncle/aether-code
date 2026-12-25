@@ -8,9 +8,34 @@ import type { SessionTask } from './state'
 // running session may already have in memory. Never use this as a navigation index.
 const TAIL_TURNS = 3
 
+export const BACKGROUND_NEXT_STEP_DELAYS_MS = [350, 1500, 4000, 10000] as const
+
+const NON_RETRYABLE_CODES = new Set([400, 40001, 401, 40100, 403, 40300, 404, 40400, 413, 41301, 501, 50101])
+
 export function backgroundNextStepQuery(sessionId: string) {
   return { sessionId, initialDisplay: '1', displayMode: 'window', limit: String(TAIL_TURNS),
-    groupRootFollowups: 'true', groupSteers: 'true', tailOnly: '1' }
+    groupRootFollowups: 'true', groupSteers: 'true', tailOnly: '1', recommendationTail: '1' }
+}
+
+/** Return the delay before the next background attempt, or null once retries are exhausted. */
+export function nextBackgroundNextStepDelayMs(attemptIndex: number): number | null {
+  return attemptIndex >= 0 && attemptIndex < BACKGROUND_NEXT_STEP_DELAYS_MS.length
+    ? BACKGROUND_NEXT_STEP_DELAYS_MS[attemptIndex]
+    : null
+}
+
+/** Retry transient conflicts (409/40901), rate limits, 5xx and transport errors,
+ * but never hammer permanent client/size/unsupported failures. */
+export function isRetryableBackgroundNextStepError(error: unknown): boolean {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? (error as { code?: unknown }).code
+    : undefined
+  if (typeof code !== 'number' || !Number.isFinite(code)) return true
+  if (NON_RETRYABLE_CODES.has(code)) return false
+  if (code === 408 || code === 409 || code === 40901 || code === 429) return true
+  if (code >= 400 && code < 500) return false
+  if (code >= 40000 && code < 50000) return false
+  return true
 }
 
 export function recommendationVersion(task?: SessionTask): string | undefined {

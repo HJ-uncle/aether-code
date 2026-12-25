@@ -1,8 +1,10 @@
-import { useSyncExternalStore, type JSX } from 'react'
+import { useState, useSyncExternalStore, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { useEditor } from '@renderer/core/editor/editor-store'
 import { useProblems } from '@renderer/core/lsp/problems-store'
+import { toast } from '@renderer/core/toast'
 import { openAppSettings } from '@renderer/features/settings/app-settings-navigation'
+import { requestPeerMeshDrawer } from '@renderer/features/mesh/peer-mesh-client'
 import { connectionLabel } from '@renderer/core/engine/connection-status'
 import { extensionRegistry, extensionVisible, useExtensionContext } from '@renderer/features/extensions'
 import { executeExtensionCommand, runExtensionAction } from '@renderer/features/extensions/interactions'
@@ -19,12 +21,36 @@ import '../ui/status-bar.css'
  * 用户就无法判断"是我的问题还是环境的问题"。状态常驻，维护操作统一放在引擎管理。
  */
 export function StatusBar(): JSX.Element {
-  const { engine } = useApp()
+  const { engine, userSettings, refreshSettings } = useApp()
   const { snapshot } = engine
+  const [returningLocal, setReturningLocal] = useState(false)
   const editor = useEditor()
   const { byFile: problemFiles } = useProblems()
   const extensions = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
   const context = useExtensionContext()
+  const meshPeer = snapshot.mode === 'remote' ? snapshot.meshPeer ?? null : null
+
+  const handleReturnLocalEngine = async (): Promise<void> => {
+    if (returningLocal) return
+    setReturningLocal(true)
+    try {
+      const result = await window.aether.engine.applyConnection({
+        engineMode: userSettings.engineMode,
+        preferredPort: userSettings.preferredPort,
+        remoteBaseUrl: userSettings.remoteBaseUrl,
+        autoStartEngine: userSettings.autoStartEngine
+      })
+      await refreshSettings()
+      if (result.phase === 'error') {
+        throw new Error(result.error || '切回本机引擎失败')
+      }
+      toast.success('已切回本机引擎')
+    } catch (err) {
+      toast.error(`切回本机引擎失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setReturningLocal(false)
+    }
+  }
 
   let problemErrors = 0
   let problemWarnings = 0
@@ -40,15 +66,38 @@ export function StatusBar(): JSX.Element {
       <div className="status-bar__engine">
         {/* Connection details and raw errors belong in the explicit settings
          * view, not in a persistent surface or its hover text. */}
-        <button
-          type="button"
-          className={`status-bar__item status-bar__item--${snapshot.phase}`}
-          title="打开引擎设置"
-          onClick={() => openAppSettings('general')}
-        >
-          <span className={`status-dot status-dot--${snapshot.phase}`} aria-hidden="true" />
-          引擎：{connectionLabel(snapshot)}
-        </button>
+        {meshPeer ? (
+          <>
+            <button
+              type="button"
+              className={`status-bar__item status-bar__item--${snapshot.phase} status-bar__mesh-peer`}
+              title={`当前正在通过设备协同桥接使用「${meshPeer.displayName}」的引擎`}
+              onClick={() => requestPeerMeshDrawer()}
+            >
+              <span className={`status-dot status-dot--${snapshot.phase}`} aria-hidden="true" />
+              远程引擎：{meshPeer.displayName}
+            </button>
+            <button
+              type="button"
+              className="status-bar__mesh-return"
+              disabled={returningLocal}
+              title="断开远程接管并切回本机引擎"
+              onClick={() => void handleReturnLocalEngine()}
+            >
+              {returningLocal ? '切回中…' : '切回本机'}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className={`status-bar__item status-bar__item--${snapshot.phase}`}
+            title="打开引擎设置"
+            onClick={() => openAppSettings('general')}
+          >
+            <span className={`status-dot status-dot--${snapshot.phase}`} aria-hidden="true" />
+            引擎：{connectionLabel(snapshot)}
+          </button>
+        )}
       </div>
 
       <div className="status-bar__spacer" />

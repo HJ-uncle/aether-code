@@ -42,6 +42,8 @@ const presentationChange: EngineFileChange = { id: 'tool-row-presentation', sess
 const changes = [change, presentationChange]
 const receiptJob: CommandJobSnapshot = { schemaVersion: 1, jobId: 'receipt-job', sessionId, ownerSessionId: sessionId,
   runId: run.runId, ownerRunId: run.runId, turnId: run.turnId, toolCallId: 'command-receipt', version: 1,
+  sandbox: { requestedMode: 'read-only', effectiveMode: 'read-only', enforced: true, mechanism: 'windows-appcontainer',
+    fsMode: 'read-only', networkMode: 'proxy-only', networkIsolated: true },
   status: 'succeeded', command: 'node', args: ['-e', 'const title = "中文";\nconsole.log(title);\nconsole.log("done");'],
   cwd: remoteRoot, background: false, createdAt: now, updatedAt: now + 20, exitCode: 0, signal: null, cursor: 3, earliestCursor: 0 }
 const firstCommandReceipt = { type: 'command_result', version: 1, jobId: receiptJob.jobId, status: 'succeeded', exitCode: 0, signal: null,
@@ -459,6 +461,11 @@ test('前台命令默认单行，展开后保留完整命令、文件变更并�
   await expect(toggle).toHaveClass(/logline/)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await assertSingleLine(toggle)
+  const badge = toggle.locator('.command-job-card__sandbox-badge')
+  await expect(badge).toHaveText('只读 · 仅策略代理')
+  await expect(badge).toHaveAttribute('data-warning', 'false')
+  await expectHoverText(toggle, [receiptJob.args[1], '只读 · 仅策略代理', 'Windows AppContainer'])
+  await page.keyboard.press('Escape')
   await expect(row.locator('.command-job-card__command code')).toHaveCount(0)
   await expect(row.getByLabel('命令输出', { exact: true })).toHaveCount(0)
   await expect(row.locator('.work-file-change-row')).toHaveCount(1)
@@ -466,6 +473,7 @@ test('前台命令默认单行，展开后保留完整命令、文件变更并�
   await toggle.focus(); await page.keyboard.press('Enter')
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await expect(row.locator('.command-job-card__command code')).toContainText(receiptJob.args[1])
+  await expect(row.locator('.command-job-card__body')).toContainText('只读 · 仅策略代理')
   const output = row.getByLabel('命令输出', { exact: true })
   await expect(output).toHaveText('文\n{"text":"COMMAND_BUSINESS_JSON","count":12}\nCOMMAND_FINAL_OUTPUT\n')
   expect(commandReads.map(({ cursor, offset }) => ({ cursor, offset }))).toEqual([{ cursor: 0, offset: 0 }, { cursor: 2, offset: 0 }])

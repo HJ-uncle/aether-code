@@ -7,7 +7,7 @@ import { useApp } from '@renderer/core/app-context'
 import { useEffectiveTaskMode } from './shared/task-mode-store'
 import { writeClipboardText } from '@renderer/core/clipboard'
 import { toast } from '@renderer/core/toast'
-import { getEngineSource, isEngineReady, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, getExpectedEngine, isEngineReady, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { changeSecurityMode } from '@renderer/core/engine/security-store'
 import { Icon } from '@renderer/ui/icons'
 import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
@@ -15,6 +15,8 @@ import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { openFileFromChat } from './shared/open-file'
 import { SelectionQuoteBar } from './shared/SelectionQuoteBar'
+import { useExtensionMenuItems } from '../extensions'
+import { createQuickNote } from '../notes/useNotebook'
 import { isRemoteEngine } from '@renderer/core/engine/source'
 import { conversationFileLink } from './file-link-target'
 import { useFileLinkMenu } from './useFileLinkMenu'
@@ -83,8 +85,18 @@ import { SessionRunFeedbackProvider } from './SessionRunFeedback'
 import { RootFollowupReceipt, useRootFollowupReceipts } from './RootFollowupReceipts'
 import type { RootFollowupDisplay } from '@renderer/core/engine/root-followup-display'
 import { NextStepRecommendations } from './NextStepRecommendations'
-import { type NextStepRecommendation } from './next-step-recommendations'
-import { nextStepScopeKey, retryNextStepRecommendations, useNextStepRecommendations, type NextStepRecommendationSnapshot } from './next-step-store'
+import { NextStepSuggestionsPopover } from './NextStepSuggestionsPopover'
+import { canRequestNextStepSuggestions, extractNextStepContextForMessage, type NextStepRecommendation } from './next-step-recommendations'
+import {
+  nextStepScopeKey,
+  requestManualNextStepRecommendations,
+  requestNextStepRecommendations,
+  retryNextStepRecommendations,
+  useManualNextStepRecommendations,
+  useNextStepRecommendations,
+  type NextStepRecommendationSnapshot,
+  type RequestParams
+} from './next-step-store'
 import { CONVERSATION_WINDOW_PINNED_TAIL, ConversationTurnWindow, type ConversationTurnWindowHandle, type ConversationWindowRow } from './ConversationTurnWindow'
 import { ConversationFindBar } from './ConversationFindBar'
 import { useConversationFind } from './useConversationFind'
@@ -697,6 +709,20 @@ export function Conversation({
     return finalMessage.id
   }, [settings.showNextStepRecommendations, task.archived, controller.pending.length, controller.restartPending, hasActiveQueuedTurns, conversationCatalog])
   const nextStepSnapshot = useNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
+  const [historySuggestTarget, setHistorySuggestTarget] = useState<{ messageId: string; anchor: HTMLElement | null } | null>(null)
+  useEffect(() => { setHistorySuggestTarget(null) }, [task.id, task.archived])
+  const historySuggestSnapshot = useManualNextStepRecommendations(nextStepScope, historySuggestTarget?.messageId ?? null)
+  const buildNextStepParams = useCallback((messageId: string): RequestParams | null => {
+    const context = extractNextStepContextForMessage(controllerRef.current.messages, task.id, messageId)
+    if (!context) return null
+    return {
+      context,
+      utilityModel: settings.utilityModelId,
+      sessionModel: controllerRef.current.activeTask?.modelId || task.modelId,
+      defaultModel: settings.lastModelId,
+      expectedEngine: getExpectedEngine()
+    }
+  }, [task.id, task.modelId, settings.utilityModelId, settings.lastModelId])
   const sendRecommendation = useCallback((item: NextStepRecommendation): void => {
     void controllerRef.current.sendFollowUpRecommendation(item.userMessage)
   }, [])
@@ -705,8 +731,45 @@ export function Conversation({
   }, [])
   const retryRecommendation = useCallback((): void => {
     if (!latestRecommendationMessageId) return
-    void retryNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
-  }, [nextStepScope, latestRecommendationMessageId])
+    const fallback = buildNextStepParams(latestRecommendationMessageId) ?? undefined
+    void retryNextStepRecommendations(nextStepScope, latestRecommendationMessageId, fallback)
+  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams])
+  const generateLatestManualRecommendation = useCallback((): void => {
+    if (!latestRecommendationMessageId) return
+    const params = buildNextStepParams(latestRecommendationMessageId)
+    if (!params) {
+      toast.error('当前轮次正文尚未完整加载，暂无法生成建议')
+      return
+    }
+    void requestNextStepRecommendations(nextStepScope, params, { forceRetry: true, manual: true })
+  }, [nextStepScope, latestRecommendationMessageId, buildNextStepParams])
+  const requestAiSuggestForMessage = useCallback((messageId: string): void => {
+    const params = buildNextStepParams(messageId)
+    if (!params) {
+      toast.error('当前轮次正文尚未完整加载，暂无法生成建议')
+      return
+    }
+    if (messageId === latestRecommendationMessageId) {
+      setHistorySuggestTarget(null)
+      void requestNextStepRecommendations(nextStepScope, params, { forceRetry: true, manual: true })
+      return
+    }
+    const anchor = scrollRef.current?.querySelector<HTMLElement>(
+      `.work-message[data-message-id="${CSS.escape(messageId)}"] .message__action[aria-label="更多回复操作"]`
+    ) ?? null
+    setHistorySuggestTarget({ messageId, anchor })
+    void requestManualNextStepRecommendations(nextStepScope, params)
+  }, [buildNextStepParams, latestRecommendationMessageId, nextStepScope])
+  const regenerateHistorySuggest = useCallback((): void => {
+    if (!historySuggestTarget) return
+    const params = buildNextStepParams(historySuggestTarget.messageId)
+    if (!params) {
+      toast.error('当前轮次正文尚未完整加载，暂无法生成建议')
+      return
+    }
+    void requestManualNextStepRecommendations(nextStepScope, params, { force: true })
+  }, [historySuggestTarget, buildNextStepParams, nextStepScope])
+  const canRequestAiSuggest = !task.archived && controller.ready && controller.historyReady
   const selectableGroups = conversationGroups
   const selectableGroupIds = useMemo(() => new Set(selectableGroups.map(group => group.id)), [selectableGroups])
   // Keep the user's all/except choice as older turns finish loading, without
@@ -1323,6 +1386,8 @@ export function Conversation({
         editSettledTurn={editSettledTurn}
         userMessageAction={userMessageAction}
         onForkReply={forkFromReply}
+        canAiSuggest={canRequestAiSuggest}
+        onRequestAiSuggest={requestAiSuggestForMessage}
         onToggleConversation={toggleConversation}
         restartPresentations={turnRestartPresentations}
         restartableMessageId={turnRestartableMessageId}
@@ -1340,6 +1405,7 @@ export function Conversation({
         onSendRecommendation={sendRecommendation}
         onEditRecommendation={editRecommendation}
         onRetryRecommendation={hasRecommendation ? retryRecommendation : undefined}
+        onGenerateManualRecommendation={hasRecommendation ? generateLatestManualRecommendation : undefined}
         activitySelection={turnActivitySelection}
         followupReceipts={followupReceiptsByGroup?.get(group.id)}
         todos={turnTodos.get(group.id)}
@@ -1349,6 +1415,12 @@ export function Conversation({
       />
     )
   }
+  const selectionExtensionContext = useMemo(() => ({
+    sessionId: task.id,
+    workspacePath: controller.workspacePath ?? task.workspacePath ?? null,
+    engineReady: controller.ready,
+  }), [task.id, controller.workspacePath, task.workspacePath, controller.ready])
+  const selectionPluginItems = useExtensionMenuItems('selection.actions', selectionExtensionContext)
   return (
     <SessionRunFeedbackProvider controller={controller} scope={positionKey} pendingCount={pendingEntries.length}>
     <section className={`work-conversation${switching ? ' is-switching' : ''}`} aria-label="协作对话"
@@ -1390,7 +1462,9 @@ export function Conversation({
       ) : null}
       <div className="work-conversation__body">
         <div className="work-conversation__top-overlay">
-          {switching ? <div className="work-conversation__switching" role="status" aria-live="polite">正在打开会话…</div> : null}
+          {switching ? <div className="work-conversation__switching" role="status" aria-live="polite">正在打开会话…</div>
+            : controller.reconciling ? <div className="work-conversation__switching" role="status" aria-live="polite">正在同步最新内容…</div>
+            : null}
           <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
             source={getEngineSource()} connection={controller.historyRecovery}
             active={controller.streaming || ['running', 'waiting'].includes(task.status)}
@@ -1485,7 +1559,35 @@ export function Conversation({
       <SelectionQuoteBar
         containerRef={scrollRef}
         disabled={task.archived}
+        readOnly={Boolean(task.archived)}
+        pluginItems={selectionPluginItems}
+        extensionContext={selectionExtensionContext}
         onQuote={(quoted) => insertQuoteRef.current?.(quoted)}
+        onCopy={(text) => {
+          void writeClipboardText(text).then(
+            () => toast.success('已复制'),
+            () => toast.error('复制失败，请重试')
+          )
+        }}
+        onAsk={(quoted, prompt) => {
+          insertQuoteRef.current?.(quoted)
+          controllerRef.current.fillRecommendationDraft(prompt)
+        }}
+        onFind={(query) => conversationFind.openFindWithQuery(query)}
+        onSaveNote={(text) => {
+          if (createQuickNote(text)) toast.success('已保存为备忘录')
+          else toast.error('保存备忘录失败，请重试')
+        }}
+      />
+      <NextStepSuggestionsPopover
+        open={Boolean(historySuggestTarget)}
+        anchor={historySuggestTarget?.anchor ?? null}
+        snapshot={historySuggestSnapshot}
+        disabled={recommendationDisabled}
+        onClose={() => setHistorySuggestTarget(null)}
+        onRegenerate={regenerateHistorySuggest}
+        onSend={sendRecommendation}
+        onEdit={editRecommendation}
       />
       </div>
       <div className="work-conversation__footer">
@@ -1727,6 +1829,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   onSendRecommendation,
   onEditRecommendation,
   onRetryRecommendation,
+  canAiSuggest,
+  onRequestAiSuggest,
+  onGenerateManualRecommendation,
   taskModeEnabled,
   activitySelection,
   followupReceipts,
@@ -1775,6 +1880,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   onSendRecommendation: (item: NextStepRecommendation) => void
   onEditRecommendation: (item: NextStepRecommendation) => void
   onRetryRecommendation?: () => void
+  canAiSuggest: boolean
+  onRequestAiSuggest: (messageId: string) => void
+  onGenerateManualRecommendation?: () => void
   activitySelection: ActivitySelection | null
   followupReceipts?: readonly RootFollowupDisplay[]
   todos?: EngineTodo[]
@@ -1908,6 +2016,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               offerFork={!selectMode && final && !turnRunning}
               canFork={canFork}
               onForkReply={onForkReply}
+              offerAiSuggest={!selectMode && !readOnly && final && !turnRunning && canRequestNextStepSuggestions(message)}
+              canAiSuggest={canAiSuggest}
+              onRequestAiSuggest={onRequestAiSuggest}
               reveal={reveal}
               showUserActions={!selectMode && (message.role !== 'user' || (complete && !message.rootFollowup && !message.childSenderId && !message.collaborationOrigin))}
               readOnly={readOnly}
@@ -1973,6 +2084,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
             onSend={onSendRecommendation}
             onEdit={onEditRecommendation}
             onRetry={onRetryRecommendation}
+            onGenerateManual={onGenerateManualRecommendation}
           />
         ) : null}
       </section>
@@ -2021,6 +2133,9 @@ const SessionMessage = memo(function SessionMessage({
   offerFork,
   canFork,
   onForkReply,
+  offerAiSuggest,
+  canAiSuggest,
+  onRequestAiSuggest,
   reveal,
   showUserActions,
   readOnly,
@@ -2059,6 +2174,9 @@ const SessionMessage = memo(function SessionMessage({
   offerFork: boolean
   canFork: boolean
   onForkReply: (taskId: string, anchor: ConversationForkAnchor) => Promise<void>
+  offerAiSuggest: boolean
+  canAiSuggest: boolean
+  onRequestAiSuggest: (messageId: string) => void
   reveal?: MessageReveal
   showUserActions: boolean
   readOnly: boolean
@@ -2083,16 +2201,29 @@ const SessionMessage = memo(function SessionMessage({
   const notice = imageTurn && message.run?.status === 'cancelled' ? '已停止生成图片。' : message.error ||
     (imageTurn && message.run?.status === 'interrupted' ? '图片生成已中断。' : undefined)
   const replyMenuItems = useMemo<ContextMenuItem[] | undefined>(() => {
-    if (!forkAnchor) return undefined
-    return [{
-      id: 'fork-session',
-      label: '分支到新会话',
-      title: '从此处创建独立的新会话，继承截至本条回复的对话历史',
-      icon: <Icon name="source-branch" size={14} />,
-      disabled: !canFork,
-      onSelect: () => { void onForkReply(taskId, forkAnchor) }
-    }]
-  }, [forkAnchor, canFork, onForkReply, taskId])
+    const items: ContextMenuItem[] = []
+    if (forkAnchor) {
+      items.push({
+        id: 'fork-session',
+        label: '分支到新会话',
+        title: '从此处创建独立的新会话，继承截至本条回复的对话历史',
+        icon: <Icon name="source-branch" size={14} />,
+        disabled: !canFork,
+        onSelect: () => { void onForkReply(taskId, forkAnchor) }
+      })
+    }
+    if (offerAiSuggest) {
+      items.push({
+        id: 'ai-suggest',
+        label: 'AI 建议',
+        title: '基于本轮回复生成后续提问建议',
+        icon: <Icon name="sparkles" size={14} />,
+        disabled: !canAiSuggest,
+        onSelect: () => { onRequestAiSuggest(message.id) }
+      })
+    }
+    return items.length ? items : undefined
+  }, [forkAnchor, canFork, onForkReply, taskId, offerAiSuggest, canAiSuggest, onRequestAiSuggest, message.id])
   return (
     <MessageContent
       resizeBlocks={message.role === 'assistant'}

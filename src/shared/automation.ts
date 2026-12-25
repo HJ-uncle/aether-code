@@ -1,19 +1,28 @@
 /** Shared Cron v2 HTTP contract. Capabilities report the engine's actual support. */
 export type CronThinkingMode = boolean | string | null
 export type CronNotificationPolicy = 'all_runs' | 'on_alert' | 'silent'
+export type CronMissedRunPolicy = 'skip' | 'coalesce'
+export type CronWorkspaceIsolation = 'direct' | 'worktree'
+export type CronWorktreeState = 'active' | 'retained_dirty' | 'cleaned' | 'cleanup_failed'
+export type CronReviewState = 'none' | 'pending_review' | 'accepted' | 'archived'
 export type CronSchedule =
   | { kind: 'once'; runAt: number; timeZone: string }
   | { kind: 'interval'; everyMinutes: number; anchorAt: number }
   | { kind: 'calendar'; localTime: string; daysOfWeek?: number[]; timeZone: string }
   | { kind: 'legacy'; expression: string; timeZone: string }
+export type CronWorkspaceTarget =
+  | { kind: 'workspace'; workspacePath: string; isolation?: CronWorkspaceIsolation; baseRef?: string }
+  | { kind: 'workspace'; sourceSessionId: string; isolation?: CronWorkspaceIsolation; baseRef?: string }
 export interface CronConfigurationV2 {
   version: 2
   schedule: CronSchedule
   target:
     | { kind: 'session'; sessionId: string }
     | { kind: 'standalone' }
-    | { kind: 'workspace'; sourceSessionId: string }
+    | CronWorkspaceTarget
   notificationPolicy: CronNotificationPolicy
+  missedRunPolicy?: CronMissedRunPolicy
+  autoArchive?: boolean
   /** 'code' is only read from older jobs; use agentId for Aether Code. */
   toolProfile: 'general' | 'code'
 }
@@ -55,17 +64,24 @@ export interface CronCapabilities {
   schedules: Array<'once' | 'interval' | 'calendar' | 'legacy'>
   targets: Array<'session' | 'standalone' | 'workspace'>
   notificationPolicies: Array<CronNotificationPolicy>
-  overlapPolicy: 'skip'
-  missedRunPolicy: 'skip'
-  manualRun: false
-  authEnabledDispatch: false
+  overlapPolicy: 'skip' | (string & {})
+  missedRunPolicy: 'skip' | (string & {})
+  missedRunPolicies?: Array<CronMissedRunPolicy>
+  manualRun: boolean
+  authEnabledDispatch: boolean
   runHistory: boolean
   ownedCancellation: boolean
   persistentNotifications: boolean
+  workspacePathTarget?: boolean
+  maxConcurrency?: number
+  jobMemory?: boolean
+  worktreeIsolation?: boolean
+  autoArchive?: boolean
 }
 export interface CronPreviewRequest { schedule: CronSchedule; after?: number; count?: number }
 export interface CronPreviewResponse { schedule: CronSchedule; summary: string; nextRunAt: number | null; occurrences: number[] }
 export type CronRunStatus = 'claimed' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'skipped'
+export type CronTriggerKind = 'scheduled' | 'manual'
 export interface CronRunSnapshot {
   name: string
   message: string
@@ -78,6 +94,9 @@ export interface CronRunSnapshot {
   effectiveAgentName?: string
   effectiveModelId?: string
   heartbeatOutcome?: 'ok' | 'alert'
+  coalescedFrom?: number
+  worktreeBaseCommit?: string
+  worktreeDiffSummary?: string
 }
 export interface CronAutomationRun {
   id: string
@@ -86,6 +105,7 @@ export interface CronAutomationRun {
   jobRevision: number
   scheduleRevision: number
   scheduledAt: number
+  triggerKind?: CronTriggerKind
   status: CronRunStatus
   reason?: string
   sessionId: string
@@ -95,6 +115,12 @@ export interface CronAutomationRun {
   finishedAt?: number
   deadlineAt?: number
   jobDeleted?: boolean
+  worktreePath?: string
+  worktreeBranch?: string
+  worktreeState?: CronWorktreeState
+  archivedAt?: number
+  archivedReason?: string
+  reviewState?: CronReviewState
 }
 export interface CronNotificationPayload {
   jobId: string

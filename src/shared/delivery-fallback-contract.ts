@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from './path-safety'
 import { stripTrailingMaterialBindings } from './project-material-contract'
 
 export const MAX_WORKSPACE_FILE_DOWNLOAD_BYTES = 50 * 1024 * 1024
@@ -52,7 +53,7 @@ export function deliveryFallbackCandidates(tools: readonly DeliveryAttempt[]): D
     for (const item of input.items as unknown[]) {
       if (!item || typeof item !== 'object' || !('path' in item) || typeof item.path !== 'string' ||
           !Object.keys(item).every(key => key === 'path' || key === 'name')) continue
-      const path = item.path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
+      const path = normalizeRelativeDotSegments(item.path)
       if (!path || path.length > 4096 || /[\u0000-\u001f\u007f*?"<>|]/.test(path)) continue
       if (candidates.get(path)?.reason !== 'total-size') candidates.set(path, { path, reason })
     }

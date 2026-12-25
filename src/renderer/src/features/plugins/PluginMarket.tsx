@@ -12,7 +12,7 @@ import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { permissionLabelOf } from './plugin-permission-groups'
 
-const HOST_APP_VERSION = '1.2.5'
+const HOST_APP_VERSION = typeof __AETHER_APP_VERSION__ === 'string' && __AETHER_APP_VERSION__ ? __AETHER_APP_VERSION__ : '1.2.6'
 
 export function PluginMarket({
   ready,

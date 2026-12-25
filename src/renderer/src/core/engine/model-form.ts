@@ -223,6 +223,23 @@ export function findModelConflict(
 const CHAT_CAPABILITY_SWITCHES = ['vision', 'thinking', 'toolCalling'] as const
 type ChatCapabilitySwitch = (typeof CHAT_CAPABILITY_SWITCHES)[number]
 
+export function canDiscoverCatalog(form: ModelFormState, saved?: EngineModel): boolean {
+  if (!isChatModel(form) || form.apiFormat === 'google') return false
+  // A saved connection follows the paired engine, including older engines without discovery.
+  if (saved) return saved.supportsCatalogDiscovery === true
+  return form.provider === 'deepseek' || /deepseek/i.test(form.modelId) || /deepseek/i.test(form.baseUrl)
+}
+
+/** Don't turn legacy form defaults or a copied connection's inferred values into manual overrides. */
+export function catalogFormDefaults(draft: ModelFormState, source: EngineModel | undefined, touched: ReadonlySet<keyof ModelFormState>): ModelFormState {
+  const form = { ...draft }
+  for (const key of CHAT_CAPABILITY_SWITCHES) {
+    if (!touched.has(key)) form[key] = source?.capabilityOverrides?.[key] ?? null
+  }
+  if (!source && !touched.has('contextWindow')) form.contextWindow = ''
+  return form
+}
+
 function choice(value: boolean | undefined): boolean | null {
   return typeof value === 'boolean' ? value : null
 }
@@ -541,7 +558,7 @@ export function buildChatCapabilityPatch(model: EngineModel, form: ModelFormStat
     const next = form[key]
     if (previous !== null) {
       if (next !== previous) capabilities[key] = next
-    } else if (next !== null && next !== reportedChatCapability(model, key)) {
+    } else if (next !== null && (model.supportsCatalogDiscovery || next !== reportedChatCapability(model, key))) {
       capabilities[key] = next
     }
   }

@@ -14,7 +14,7 @@ import { extensionId, type ExtensionContext, type ExtensionRegistration } from '
 import { withPluginJitConsent } from './jit-consent'
 
 export function extensionHostContext(context: ExtensionContext): Record<string, string> {
-  return Object.fromEntries(['messageId', 'messageRole', 'filePath', 'selectionText', 'targetId'].flatMap(key => {
+  return Object.fromEntries(['messageId', 'messageRole', 'filePath', 'selectionText', 'targetId', 'artifactName', 'mimeType'].flatMap(key => {
     const value = context[key as keyof ExtensionContext]
     return typeof value === 'string' ? [[key, value]] : []
   }))

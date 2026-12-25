@@ -24,7 +24,7 @@
 /* Both page-level disclosures share one quiet card so the bottom of the page
    reads as two rows of the same family, with the title always above its body. */
 .engine-disclosure { margin: 0; padding: 0 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elevated); color: var(--fg-muted); font-size: 12px; }
-.engine-disclosure > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 0; color: var(--fg); font-size: 12px; font-weight: 500; cursor: pointer; }
+.engine-disclosure > summary { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 0; color: var(--fg); font-size: 12px; font-weight: 500; cursor: pointer; user-select: none; }
 .engine-disclosure > summary::before { content: '›'; color: var(--fg-muted); font-size: 16px; line-height: 1; transition: transform var(--duration-fast) var(--ease-out); }
 .engine-disclosure[open] > summary::before { transform: rotate(90deg); }
 .engine-disclosure > summary > small,

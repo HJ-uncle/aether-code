@@ -5,12 +5,13 @@
 .extensions-hub__tab { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 12px; border: 1px solid transparent; border-radius: var(--radius); background: transparent; color: var(--fg-muted); font-size: 13px; cursor: pointer; transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out); }
 .extensions-hub__tab:hover { background: var(--bg-hover); color: var(--fg); }
 .extensions-hub__tab.is-active { background: var(--bg-elevated); border-color: var(--border); color: var(--fg-strong); font-weight: 500; box-shadow: var(--shadow-control); }
+.extensions-hub__badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--accent); font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .extensions-hub__meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; }
 .extensions-hub__hint { font-size: 12px; color: var(--fg-muted); }
 .extensions-hub__content { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .extensions-hub__content > .work-page.work-page--capability { padding-top: 16px; }
 .extensions-hub__content > .work-page.work-page--agents { padding-top: 16px; }
-.extensions-hub__loading { padding: 24px; color: var(--fg-muted); font-size: 13px; }
+.extensions-hub__loading { padding: 24px; color: var(--fg-muted); font-size: 13px; user-select: none; }
 .plugin-delivery-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-surface); }
 .plugin-delivery-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .plugin-delivery-card__title { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--fg-strong); }

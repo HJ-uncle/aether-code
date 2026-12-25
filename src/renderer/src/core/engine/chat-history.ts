@@ -1,4 +1,4 @@
-import { normalizeCommandJob, mergeCommandJob, commandToolState } from './command-job-state'
+import { commandJobActive, normalizeCommandJob, mergeCommandJob, commandToolState } from './command-job-state'
 import { normalizeGuardianDecisionMeta, type GuardianDecisionMeta } from './security'
 import { isSubagentProtocol } from './subagent-protocol'
 import { retainConfirmedContext } from './context-input'
@@ -358,11 +358,15 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
             tool.name === 'subagent' ||
             tool.name === 'subagent_start' ||
             tool.name === 'subagent_followup' ||
-            tool.commandJob?.status === 'running'
+            tool.commandJob?.status === 'running' && tool.commandJob.background !== false
           )
           if (!detached && (tool.state === 'running' || tool.state === 'unknown') && openTools.has(tool.id)) {
+            const settledJob = tool.commandJob && tool.commandJob.background === false && commandJobActive(tool.commandJob)
+              ? { ...tool.commandJob, status: 'interrupted' as const }
+              : tool.commandJob
             message.tools[toolIndex] = {
               ...tool,
+              ...(settledJob ? { commandJob: settledJob } : {}),
               state: 'interrupted',
               metadata: {
                 ...tool.metadata,
@@ -601,7 +605,20 @@ export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
   const normalized = normalizeTool(raw)
   const name = normalized.name || previous.name
   const waiting = !normalized.subagent && toolResultState(raw, name) === 'waiting'
-  const commandJob = name === 'execute_cmd' ? normalized.commandJob ? mergeCommandJob(previous.commandJob, normalized.commandJob) : previous.commandJob : undefined
+  const fallbackState = toolResultState(raw, name)
+  let commandJob = name === 'execute_cmd'
+    ? normalized.commandJob ? mergeCommandJob(previous.commandJob, normalized.commandJob) : previous.commandJob
+    : undefined
+  // A foreground tool can receive an early live commandJob snapshot before finishing.
+  // If its terminal tool_end arrives without an updated commandJob (e.g. abort/error),
+  // do not let the stale running snapshot pin the finished tool back to "running".
+  if (commandJob && !normalized.commandJob && commandJob.background === false && commandJobActive(commandJob) &&
+    fallbackState !== 'running' && fallbackState !== 'waiting') {
+    const settledStatus = fallbackState === 'cancelled' ? 'cancelled'
+      : fallbackState === 'interrupted' ? 'interrupted'
+        : fallbackState === 'error' ? 'failed' : 'succeeded'
+    commandJob = { ...commandJob, status: settledStatus }
+  }
   const subagent = normalized.subagent
     ? mergeSubagentRun(previous.subagent, normalized.subagent)
     : previous.subagent

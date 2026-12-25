@@ -32,7 +32,7 @@ export function sandboxBadgeInfo(sandbox?: CommandSandboxStatus): { label: strin
       : { label: '沙箱未确认', title: '已请求 OS 沙箱，尚未确认实际文件和网络限制。', warning: true }
   }
   const mode = sandbox.fsMode ?? sandbox.effectiveMode
-  const files = mode === 'workspace-write' ? '工作区可写' : mode === 'read-only' ? '只读沙箱'
+  const files = mode === 'workspace-write' ? '工作区可写' : mode === 'read-only' ? '只读'
     : mode === 'none' ? '文件未隔离' : '文件限制未知'
   const network = networkLabel(sandbox)
   const label = `${files} · ${network}`

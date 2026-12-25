@@ -15,6 +15,7 @@ export function useSessionAgentIdentity(
 ): {
   name: string
   model: string
+  allowedTools?: readonly string[]
   loading: boolean
   error: string | null
 } {
@@ -26,6 +27,7 @@ export function useSessionAgentIdentity(
     id: string
     name: string
     model: string
+    allowedTools?: readonly string[]
     error: string | null
   } | null>(null)
   useEffect(() => {
@@ -36,17 +38,21 @@ export function useSessionAgentIdentity(
   useEffect(() => {
     if (builtin || !ready) return
     let alive = true
-    void requestOrThrow<{ name?: string; model?: string }>({
+    void requestOrThrow<{ name?: string; model?: string; allowedTools?: unknown }>({
       method: 'GET',
       path: `/agents/${encodeURIComponent(id)}`
     })
       .then((agent) => {
         if (!alive || source !== getEngineSource()) return
+        const allowedTools = Array.isArray(agent?.allowedTools)
+          ? agent.allowedTools.filter((item): item is string => typeof item === 'string')
+          : undefined
         setIdentity({
           source,
           id,
           name: agent?.name?.trim() || '',
           model: agent?.model?.trim() || '',
+          allowedTools,
           error: agent?.name?.trim() ? null : 'Agent 配置中没有名称'
         })
       })
@@ -57,6 +63,7 @@ export function useSessionAgentIdentity(
             id,
             name: '',
             model: '',
+            allowedTools: undefined,
             error: cause instanceof Error ? cause.message : '无法读取 Agent 配置'
           })
       })
@@ -64,11 +71,12 @@ export function useSessionAgentIdentity(
       alive = false
     }
   }, [builtin, id, ready, source, revision])
-  if (builtin) return { name: builtin.name, model: '', loading: false, error: null }
+  if (builtin) return { name: builtin.name, model: '', allowedTools: undefined, loading: false, error: null }
   const current = identity?.source === source && identity.id === id ? identity : null
   return {
     name: current?.name ?? '',
     model: current?.model ?? '',
+    allowedTools: current?.allowedTools,
     loading: !current,
     error: current?.error ?? null
   }

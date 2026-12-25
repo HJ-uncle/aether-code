@@ -37,6 +37,7 @@ import { getSettingsDefinitions, onSettingsRegistryChanged, searchSettings, type
 import type { IconName } from '@renderer/ui/icons'
 import { Icon } from '@renderer/ui/icons'
 import { ExtensionPage, extensionRegistry, extensionVisible, extensionId, useExtensionContext } from '../extensions'
+import { PluginSettingsForm } from '../plugins/PluginSettingsForm'
 import './settings-pages.css'
 
 /**
@@ -240,9 +241,33 @@ const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
   useEffect(() => () => connectionEditor.clearDraft(), [])
   const extensionContext = useExtensionContext()
   const extensions = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
-  const sections: Section[] = useMemo(() => [...SECTIONS, ...extensions.settings.filter(item => extensionVisible(item.scope ?? 'global', item.when, extensionContext) &&
-    extensions.pages.some(page => page.id === extensionId(item.identity.pluginId, item.page) && extensionVisible(page.scope, page.when, extensionContext))).map(item => ({ id: item.id, label: item.title, icon: 'puzzle' as const, group: '高级' as const,
-      description: `来自 ${item.identity.pluginId} 的插件设置。`, component: () => <ExtensionPage contributionId={extensionId(item.identity.pluginId, item.page)} context={extensionContext} /> }))], [extensions, extensionContext])
+  const sections: Section[] = useMemo(() => {
+    const customSettings = extensions.settings.filter(item => extensionVisible(item.scope ?? 'global', item.when, extensionContext) &&
+      extensions.pages.some(page => page.id === extensionId(item.identity.pluginId, item.page) && extensionVisible(page.scope, page.when, extensionContext)))
+    const customPluginIds = new Set(customSettings.map(item => item.identity.pluginId))
+    const autoSchemaSections: Section[] = extensionRegistry.getRegistrations()
+      .filter(reg => Boolean(reg.application?.manifest.settingsSchema) && !customPluginIds.has(reg.identity.pluginId))
+      .map(reg => ({
+        id: extensionId(reg.identity.pluginId, 'settings-schema'),
+        label: reg.application?.name ?? reg.identity.pluginId,
+        icon: 'puzzle' as const,
+        group: '高级' as const,
+        description: `来自 ${reg.identity.pluginId} 的插件配置。`,
+        component: () => <PluginSettingsForm pluginId={reg.identity.pluginId} pluginName={reg.application?.name} />,
+      }))
+    return [
+      ...SECTIONS,
+      ...customSettings.map(item => ({
+        id: item.id,
+        label: item.title,
+        icon: 'puzzle' as const,
+        group: '高级' as const,
+        description: `来自 ${item.identity.pluginId} 的插件设置。`,
+        component: () => <ExtensionPage contributionId={extensionId(item.identity.pluginId, item.page)} context={extensionContext} />,
+      })),
+      ...autoSchemaSections,
+    ]
+  }, [extensions, extensionContext])
   const { settings } = useApp()
   const request = useSyncExternalStore(subscribeSectionRequest, getSectionRequest)
   const editorOptions = useSyncExternalStore(onEditorDisplayOptionsChanged, getEditorDisplayOptions)

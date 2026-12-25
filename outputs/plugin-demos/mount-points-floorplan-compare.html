@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>挂载点平面图对比：DeepSeek Harness (160) vs Aether</title>
+<style>
+  :root {
+    --bg: #080c12;
+    --bg-grid: rgba(148, 163, 184, 0.06);
+    --bg-elev: #0f1520;
+    --bg-card: #131b29;
+    --bg-win: #0c121c;
+    --bg-pane: #111927;
+    --bg-hover: #1a2436;
+    --border: rgba(148, 163, 184, 0.18);
+    --border-strong: rgba(148, 163, 184, 0.34);
+    --fg: #edf2f7;
+    --fg-muted: #93a4b8;
+    --fg-faint: #64748b;
+    --dsh: #6366f1;
+    --dsh-soft: rgba(99, 102, 241, 0.18);
+    --aether: #10b981;
+    --aether-soft: rgba(16, 185, 129, 0.18);
+    --both: #22c55e;
+    --both-soft: rgba(34, 197, 94, 0.16);
+    --cyan: #06b6d4;
+    --cyan-soft: rgba(6, 182, 212, 0.18);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.16);
+    --none: rgba(148, 163, 184, 0.07);
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+  }
+  [data-theme="light"] {
+    --bg: #f1f5f9;
+    --bg-grid: rgba(15, 23, 42, 0.06);
+    --bg-elev: #ffffff;
+    --bg-card: #ffffff;
+    --bg-win: #f8fafc;
+    --bg-pane: #ffffff;
+    --bg-hover: #e8eef5;
+    --border: rgba(15, 23, 42, 0.13);
+    --border-strong: rgba(15, 23, 42, 0.25);
+    --fg: #0f172a;
+    --fg-muted: #475569;
+    --fg-faint: #64748b;
+    --dsh: #4f46e5;
+    --dsh-soft: rgba(79, 70, 229, 0.12);
+    --aether: #059669;
+    --aether-soft: rgba(5, 150, 105, 0.12);
+    --both: #16a34a;
+    --both-soft: rgba(22, 163, 74, 0.12);
+    --cyan: #0891b2;
+    --cyan-soft: rgba(8, 145, 178, 0.12);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.12);
+    --none: rgba(15, 23, 42, 0.04);
+    --shadow: 0 10px 30px rgba(15, 23, 42, 0.1);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(to right, var(--bg-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--bg-grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.5;
+  }
+
+  header.topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: color-mix(in srgb, var(--bg-elev) 90%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1520px; margin: 0 auto; padding: 12px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  }
+  .title-block h1 { margin: 0; font-size: 16.5px; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+  .title-block p { margin: 2px 0 0; font-size: 12px; color: var(--fg-muted); }
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--bg-card); }
+  .seg button {
+    border: none; background: transparent; color: var(--fg-muted); padding: 6px 11px;
+    font-size: 12px; font-weight: 500; cursor: pointer; transition: .15s; white-space: nowrap;
+  }
+  .seg button:hover { color: var(--fg); background: var(--bg-hover); }
+  .seg button.active { color: #fff; background: var(--dsh); }
+  .pill-btn {
+    border: 1px solid var(--border); background: var(--bg-card); color: var(--fg);
+    padding: 6px 11px; border-radius: 8px; font-size: 12px; cursor: pointer;
+  }
+  .pill-btn:hover { background: var(--bg-hover); }
+
+  main { max-width: 1520px; margin: 0 auto; padding: 18px 20px 44px; }
+
+  .legend-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 11px;
+    padding: 10px 14px; margin-bottom: 16px; font-size: 12px;
+  }
+  .legend-items { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .leg { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-muted); }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+  /* Dual floorplan grid */
+  .stage {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    margin-bottom: 18px;
+    align-items: start;
+  }
+  .stage.mode-dsh { grid-template-columns: 1fr; }
+  .stage.mode-dsh .fp-aether { display: none; }
+  .stage.mode-aether { grid-template-columns: 1fr; }
+  .stage.mode-aether .fp-dsh { display: none; }
+  @media (max-width: 1080px) { .stage { grid-template-columns: 1fr; } }
+
+  .fp-card {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+    overflow: hidden; box-shadow: var(--shadow);
+  }
+  .fp-card-head {
+    padding: 12px 16px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .fp-card-head h2 { margin: 0; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+  .fp-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; font-family: var(--font-mono); }
+  .fp-badge.dsh { background: var(--dsh-soft); color: var(--dsh); }
+  .fp-badge.aether { background: var(--aether-soft); color: var(--aether); }
+
+  /* Authentic IDE Window Floorplan */
+  .ide-window {
+    margin: 14px;
+    background: var(--bg-win);
+    border: 1px solid var(--border-strong);
+    border-radius: 11px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .win-chrome {
+    height: 30px; padding: 0 10px; border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg-pane) 92%, transparent);
+    display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--fg-faint);
+  }
+  .dots { display: flex; gap: 5px; }
+  .dots i { width: 9px; height: 9px; border-radius: 50%; display: block; opacity: .85; }
+  .dots i:nth-child(1) { background: #ef4444; }
+  .dots i:nth-child(2) { background: #f59e0b; }
+  .dots i:nth-child(3) { background: #22c55e; }
+
+  .win-body {
+    display: grid;
+    grid-template-columns: 148px 1fr 132px;
+    min-height: 372px;
+  }
+  @media (max-width: 640px) {
+    .win-body { grid-template-columns: 110px 1fr 90px; }
+  }
+
+  /* Blueprint Zone Block */
+  .zone {
+    position: relative;
+    padding: 8px;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: 7px;
+    cursor: pointer;
+    transition: transform .12s ease, border-color .15s ease, background .15s ease, box-shadow .15s ease;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 4px;
+    min-height: 44px;
+  }
+  .zone:hover, .zone.sync-hover {
+    border-style: solid;
+    transform: translateY(-1px);
+    z-index: 8;
+  }
+  .zone.dsh-z { background: var(--dsh-soft); border-color: color-mix(in srgb, var(--dsh) 55%, transparent); }
+  .zone.dsh-z:hover, .zone.dsh-z.sync-hover, .zone.dsh-z.selected { border-color: var(--dsh); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsh) 32%, transparent); }
+  .zone.aether-z { background: var(--aether-soft); border-color: color-mix(in srgb, var(--aether) 55%, transparent); }
+  .zone.aether-z:hover, .zone.aether-z.sync-hover, .zone.aether-z.selected { border-color: var(--aether); box-shadow: 0 0 0 2px color-mix(in srgb, var(--aether) 32%, transparent); }
+  .zone.empty-z {
+    background: var(--none);
+    border-color: var(--border);
+    opacity: 0.72;
+  }
+  .zone.empty-z:hover, .zone.empty-z.sync-hover { opacity: 1; border-color: var(--warn); }
+
+  /* Gap Heatmap Overlay Mode */
+  body.heatmap .zone[data-gap="both"] { background: var(--both-soft) !important; border-color: var(--both) !important; }
+  body.heatmap .zone[data-gap="dsh-only"] { background: var(--dsh-soft) !important; border-color: var(--dsh) !important; }
+  body.heatmap .zone[data-gap="aether-edge"] { background: var(--cyan-soft) !important; border-color: var(--cyan) !important; }
+  body.heatmap .zone[data-gap="dsh-rich"] { background: var(--warn-soft) !important; border-color: var(--warn) !important; }
+
+  .pin {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 19px; height: 19px; padding: 0 5px;
+    border-radius: 999px; font-size: 10.5px; font-weight: 800; color: #fff;
+    font-family: var(--font-mono); margin-right: 4px; flex-shrink: 0;
+  }
+  .dsh-pin { background: var(--dsh); }
+  .aether-pin { background: var(--aether); }
+  .empty-pin { background: var(--fg-faint); }
+  .z-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 11px; font-weight: 600; line-height: 1.25; }
+  .z-head-left { display: flex; align-items: center; min-width: 0; }
+  .z-count {
+    font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+    padding: 1px 5px; border-radius: 5px; background: rgba(0,0,0,0.28); color: #fff; flex-shrink: 0;
+  }
+  [data-theme="light"] .z-count { background: rgba(15,23,42,0.12); color: var(--fg); }
+  .z-sub { font-size: 10px; color: var(--fg-muted); font-family: var(--font-mono); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; }
+
+  .col-left { padding: 8px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; background: color-mix(in srgb, var(--bg-pane) 75%, transparent); }
+  .col-center { padding: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .col-right { padding: 8px; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; background: color-mix(in srgb, var(--bg-pane) 75%, transparent); }
+  .win-footer { padding: 6px 8px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--bg-pane) 85%, transparent); }
+
+  /* Floating Sub-Sheet row inside floorplan card (Settings / Plugins / Menu / Non-UI) */
+  .aux-row {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    padding: 0 14px 14px;
+  }
+  @media (max-width: 640px) { .aux-row { grid-template-columns: 1fr; } }
+
+  /* Inspector Drawer */
+  .inspector {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 18px 20px; margin-bottom: 18px; box-shadow: var(--shadow);
+  }
+  .inspector-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+  }
+  .inspector-head h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .inspector-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .inspector-grid { grid-template-columns: 1fr; } }
+  .key-list {
+    max-height: 280px; overflow-y: auto; border: 1px solid var(--border);
+    border-radius: 10px; background: var(--bg-win); padding: 8px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .key-row {
+    padding: 6px 8px; border-radius: 6px; background: var(--bg-card); border: 1px solid var(--border);
+    font-size: 11.5px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .key-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .key-row code { font-family: var(--font-mono); font-size: 11px; color: var(--cyan); word-break: break-all; }
+  .mini-tag { font-size: 10px; padding: 1px 6px; border-radius: 999px; font-weight: 600; background: var(--dsh-soft); color: var(--dsh); }
+  .mini-tag.aether { background: var(--aether-soft); color: var(--aether); }
+  .mini-tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .mini-tag.both { background: var(--both-soft); color: var(--both); }
+  .mini-tag.cyan { background: var(--cyan-soft); color: var(--cyan); }
+  .verdict-box {
+    margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 12.5px;
+    background: var(--bg-win); border: 1px solid var(--border); color: var(--fg-muted);
+  }
+
+  /* Summary matrix */
+  .matrix-card {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+  }
+  .matrix-card h3 { margin: 0 0 12px; font-size: 15px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  th { color: var(--fg-muted); font-weight: 600; background: var(--bg-elev); }
+  tr.matrix-row { cursor: pointer; transition: .12s; }
+  tr.matrix-row:hover { background: var(--bg-hover); }
+  tr.matrix-row.selected { background: var(--dsh-soft); }
+  code { font-family: var(--font-mono); font-size: 11.5px; }
+  .muted { color: var(--fg-muted); font-size: 12px; }
+  footer { max-width: 1520px; margin: 0 auto 30px; padding: 0 20px; font-size: 11.5px; color: var(--fg-faint); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="title-block">
+      <h1>界面挂载点平面图对比：<span style="color:var(--dsh)">DeepSeek Harness (160)</span> vs <span style="color:var(--aether)">Aether (17 顶层声明点)</span></h1>
+      <p>鼠标悬停任意区域自动双图联动高亮 · 点击编号标记展开双方真实挂载键清单</p>
+    </div>
+    <div class="controls">
+      <div class="seg" role="tablist" aria-label="视图模式">
+        <button class="active" data-view="both">并排对比</button>
+        <button data-view="dsh">仅看 DSH</button>
+        <button data-view="aether">仅看 Aether</button>
+      </div>
+      <button class="pill-btn" id="heatmapBtn" type="button">覆盖热力图：关</button>
+      <button class="pill-btn" id="themeBtn" type="button">浅色 / 深色</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="legend-bar">
+    <div class="legend-items">
+      <span class="leg"><i class="swatch" style="background:var(--dsh)"></i>DSH React Slot（160 个真实键）</span>
+      <span class="leg"><i class="swatch" style="background:var(--aether)"></i>Aether 声明式挂载点（0 第三方 React 侵入）</span>
+      <span class="leg"><i class="swatch" style="background:var(--both)"></i>热力图：双方对等</span>
+      <span class="leg"><i class="swatch" style="background:var(--warn)"></i>热力图：DSH 粒度更细</span>
+      <span class="leg"><i class="swatch" style="background:var(--cyan)"></i>热力图：Aether 独有/更安全轻量</span>
+      <span class="leg"><i class="swatch" style="background:var(--fg-faint)"></i>未开放 / 刻意精简</span>
+    </div>
+    <span class="muted">共划分 <strong>12</strong> 个空间分区 + <strong>1</strong> 条非 UI 后台/事件底座带</span>
+  </div>
+
+  <!-- SIDE-BY-SIDE IDE FLOORPLANS -->
+  <section class="stage" id="stage">
+    <!-- LEFT: DEEPSEEK HARNESS -->
+    <article class="fp-card fp-dsh">
+      <div class="fp-card-head">
+        <h2>DeepSeek Harness · 真实客户端平面图</h2>
+        <span class="fp-badge dsh">160 Slots · React 同树渲染</span>
+      </div>
+      <div class="ide-window">
+        <div class="win-chrome">
+          <div class="dots"><i></i><i></i><i></i></div>
+          <span>dsh web-app · Cordis SlotMap</span>
+          <span>e018ed8b99</span>
+        </div>
+        <div class="win-body">
+          <!-- Sidebar -->
+          <div class="col-left">
+            <div class="zone dsh-z" data-zone="sidebar" data-gap="dsh-rich" style="flex:1">
+              <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">1</span>左侧边栏</span><span class="z-count" data-dsh-count="sidebar">34</span></div>
+              <div class="z-sub">brand / nav / chat / footer / section / sessions</div>
+              <div class="muted" style="font-size:10px;margin-top:auto">可替换品牌图标、会话列表项、底部操作等 34 席</div>
+            </div>
+            <div class="zone dsh-z" data-zone="workspace" data-gap="both">
+              <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">9</span>工作区/对话框</span><span class="z-count" data-dsh-count="workspace">4</span></div>
+              <div class="z-sub">main.conversation / directoryFlow / toast</div>
+            </div>
+          </div>
+
+          <!-- Center column -->
+          <div class="col-center">
+            <div class="zone dsh-z" data-zone="header" data-gap="dsh-only">
+              <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">2</span>会话顶栏</span><span class="z-count" data-dsh-count="header">2</span></div>
+              <div class="z-sub">conversation.header / .leading</div>
+            </div>
+            <div class="zone dsh-z" data-zone="hero" data-gap="dsh-only">
+              <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">3</span>欢迎页 Hero</span><span class="z-count" data-dsh-count="hero">8</span></div>
+              <div class="z-sub">brand.mark / headline / options / workspace / preset</div>
+            </div>
+            <div class="zone dsh-z" data-zone="chat" data-gap="dsh-rich" style="flex:1">
+              <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">4</span>消息流 / 围栏</span><span class="z-count" data-dsh-count="chat">34</span></div>
+              <div class="z-sub">markdown.fence / assistant-actions / approval / reasoning / node</div>
+              <div style="margin-top:auto;display:flex;gap:4px;flex-wrap:wrap">
+                <span class="mini-tag">含 markdown.fence</span>
+                <span class="mini-tag">含 selection-actions</span>
+                <span class="mini-tag">含 approval.detail</span>
+              </div>
+            </div>
+            <div class="zone dsh-z" data-zone="tool" data-gap="both">
+              <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">5</span>工具结果 &amp; 交付物</span><span class="z-count" data-dsh-count="tool">5</span></div>
+              <div class="z-sub">tool.call.toolview / images / deliverables.*</div>
+            </div>
+            <div class="zone dsh-z" data-zone="composer" data-gap="dsh-rich">
+              <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">6</span>底部输入框 Composer</span><span class="z-count" data-dsh-count="composer">17</span></div>
+              <div class="z-sub">composer.bar / dock / input.left / model / permission / trigger</div>
+            </div>
+          </div>
+
+          <!-- Right column -->
+          <div class="col-right">
+            <div class="zone dsh-z" data-zone="rightbar" data-gap="both" style="flex:1">
+              <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">7</span>右侧边栏</span><span class="z-count" data-dsh-count="rightbar">2</span></div>
+              <div class="z-sub">rightbar.session / sidechat.conversation</div>
+            </div>
+            <div class="zone dsh-z" data-zone="diff" data-gap="both" style="flex:1">
+              <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">8</span>代码 / Diff</span><span class="z-count" data-dsh-count="diff">6</span></div>
+              <div class="z-sub">forge.changes.* / change-request.*</div>
+            </div>
+          </div>
+        </div>
+        <!-- Bottom status bar -->
+        <div class="win-footer">
+          <div class="zone dsh-z" data-zone="statusbar" data-gap="dsh-rich" style="min-height:36px">
+            <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">10</span>外壳 / 底部状态 / DevTools</span><span class="z-count" data-dsh-count="statusbar">10</span></div>
+            <div class="z-sub">shell.* / root.* / devtools.bottom.tab / app-cast.overlay</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Auxiliary sub-sheets -->
+      <div class="aux-row">
+        <div class="zone dsh-z" data-zone="settings" data-gap="dsh-rich">
+          <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">11</span>设置页抽屉</span><span class="z-count" data-dsh-count="settings">22</span></div>
+          <div class="z-sub">settings.general.* / models / nav</div>
+        </div>
+        <div class="zone dsh-z" data-zone="plugins" data-gap="dsh-only">
+          <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">12</span>插件/连接器页</span><span class="z-count" data-dsh-count="plugins">14</span></div>
+          <div class="z-sub">plugins.* / connectors.custom</div>
+        </div>
+        <div class="zone dsh-z" data-zone="menu" data-gap="both">
+          <div class="z-head"><span class="z-head-left"><span class="pin dsh-pin">M</span>右键菜单 &amp; 底座</span><span class="z-count" data-dsh-count="menu">2</span></div>
+          <div class="z-sub">contextMenu.* + 同进程 Cordis Hook</div>
+        </div>
+      </div>
+    </article>
+
+    <!-- RIGHT: AETHER -->
+    <article class="fp-card fp-aether">
+      <div class="fp-card-head">
+        <h2>Aether · 真实客户端平面图（精简后）</h2>
+        <span class="fp-badge aether">声明式 NativeFragment / Opaque Iframe</span>
+      </div>
+      <div class="ide-window">
+        <div class="win-chrome">
+          <div class="dots"><i></i><i></i><i></i></div>
+          <span>aether-code · contributes.* (apiVersion: 1)</span>
+          <span>默认拒绝沙箱</span>
+        </div>
+        <div class="win-body">
+          <!-- Sidebar -->
+          <div class="col-left">
+            <div class="zone aether-z" data-zone="sidebar" data-gap="dsh-rich" style="flex:1">
+              <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">1</span>左侧导航</span><span class="z-count">2 处</span></div>
+              <div class="z-sub">navigation · menus: session.context</div>
+              <div class="muted" style="font-size:10px;margin-top:auto">刻意禁止覆盖品牌/核心框架，仅允许新增导航项与会话右键</div>
+            </div>
+            <div class="zone aether-z" data-zone="workspace" data-gap="both">
+              <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">9</span>工作区页签</span><span class="z-count">3 处</span></div>
+              <div class="z-sub">workspaceTabs · views: workspace.panel · file.context</div>
+            </div>
+          </div>
+
+          <!-- Center column -->
+          <div class="col-center">
+            <div class="zone aether-z" data-zone="header" data-gap="both">
+              <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">2</span>会话顶栏</span><span class="z-count">1 处</span></div>
+              <div class="z-sub">menus: session.header（1–2 项按钮，≥3 自动折叠）</div>
+            </div>
+            <div class="zone empty-z" data-zone="hero" data-gap="dsh-only">
+              <div class="z-head"><span class="z-head-left"><span class="pin empty-pin">3</span>欢迎页 Hero</span><span class="z-count">未开放</span></div>
+              <div class="z-sub">避免第三方插件替换首屏品牌与布局</div>
+            </div>
+            <div class="zone aether-z" data-zone="chat" data-gap="dsh-rich" style="flex:1">
+              <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">4</span>消息流 / 围栏</span><span class="z-count">4 处</span></div>
+              <div class="z-sub">markdownFences · message.inline · message.actions · selection.actions</div>
+              <div style="margin-top:auto;display:flex;gap:4px;flex-wrap:wrap">
+                <span class="mini-tag aether">NativeFragment</span>
+                <span class="mini-tag aether">≤64 节点只读</span>
+              </div>
+            </div>
+            <div class="zone aether-z" data-zone="tool" data-gap="both">
+              <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">5</span>工具结果 &amp; 产物</span><span class="z-count">2 类</span></div>
+              <div class="z-sub">toolRenderers · menus: artifact.actions（交付物卡片 + 预览菜单）</div>
+            </div>
+            <div class="zone aether-z" data-zone="composer" data-gap="dsh-rich">
+              <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">6</span>底部输入框 Composer</span><span class="z-count">3 处</span></div>
+              <div class="z-sub">composer.toolbar · composer.panel · / 直达插件 commands</div>
+            </div>
+          </div>
+
+          <!-- Right column -->
+          <div class="col-right">
+            <div class="zone aether-z" data-zone="rightbar" data-gap="both" style="flex:1">
+              <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">7</span>独立扩展页</span><span class="z-count">3 种</span></div>
+              <div class="z-sub">pages: tool / native v2 / webview iframe</div>
+            </div>
+            <div class="zone aether-z" data-zone="diff" data-gap="aether-edge" style="flex:1">
+              <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">8</span>编辑器 / Diff</span><span class="z-count">4 处</span></div>
+              <div class="z-sub">diffAnnotations · editorDecorations · editor.context · editor.toolbar</div>
+            </div>
+          </div>
+        </div>
+        <!-- Bottom status bar -->
+        <div class="win-footer">
+          <div class="zone aether-z" data-zone="statusbar" data-gap="dsh-rich" style="min-height:36px">
+            <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">10</span>底部状态栏 / 应用菜单</span><span class="z-count">2 处</span></div>
+            <div class="z-sub">statusBar · menus: app.menu</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Auxiliary sub-sheets -->
+      <div class="aux-row">
+        <div class="zone aether-z" data-zone="settings" data-gap="aether-edge">
+          <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">11</span>插件设置表单</span><span class="z-count">自动</span></div>
+          <div class="z-sub">settings + settingsSchema (0o600 密钥双存)</div>
+        </div>
+        <div class="zone empty-z" data-zone="plugins" data-gap="dsh-only">
+          <div class="z-head"><span class="z-head-left"><span class="pin empty-pin">12</span>市场扩展槽位</span><span class="z-count">已隐藏</span></div>
+          <div class="z-sub">现阶段精简聚焦本地/ZIP/GitHub/AI 创建</div>
+        </div>
+        <div class="zone aether-z" data-zone="menu" data-gap="aether-edge">
+          <div class="z-head"><span class="z-head-left"><span class="pin aether-pin">M</span>菜单 &amp; 非 UI 底座</span><span class="z-count">6 类</span></div>
+          <div class="z-sub">8 菜单 · commands · services · hooks(15) · background · skills · connectors</div>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <!-- INTERACTIVE DETAIL INSPECTOR -->
+  <section class="inspector" id="inspector">
+    <div class="inspector-head">
+      <h2 id="inspTitle"><span class="pin dsh-pin">4</span>点击任意编号区域查看双方真实挂载键明细</h2>
+      <span class="mini-tag both" id="inspVerdict">消息流 / 代码围栏</span>
+    </div>
+    <div class="inspector-grid">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong style="font-size:13px;color:var(--dsh)">DeepSeek Harness 真实 Slot 列表</strong>
+          <span class="muted" id="inspDshCount"></span>
+        </div>
+        <div class="key-list" id="inspDshList"></div>
+      </div>
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong style="font-size:13px;color:var(--aether)">Aether 真实挂载点清单</strong>
+          <span class="muted" id="inspAetherCount"></span>
+        </div>
+        <div class="key-list" id="inspAetherList"></div>
+      </div>
+    </div>
+    <div class="verdict-box" id="inspNote"></div>
+  </section>
+
+  <!-- COMPACT 12-ZONE MATRIX -->
+  <section class="matrix-card">
+    <h3>12 大平面分区挂载点全景对照表（点击任意行同步定位上方平面图）</h3>
+    <div style="overflow-x:auto">
+      <table>
+        <thead>
+          <tr><th>编号 &amp; 区域</th><th>DeepSeek Harness（合计 160）</th><th>Aether（精简后真实声明点）</th><th>架构结论</th></tr>
+        </thead>
+        <tbody id="matrixBody"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>数据来源：<code>D:\dev\deepseek\deepseek-harness\packages\extensions\cordis-client-runner\src\client\slot-catalog.ts</code>（160 键全量提取） · <code>D:\dev\ai-agent-engine\src\plugins\contributions.ts</code>（17 顶层声明点 / 8 菜单位置 / 3 视图位置 / 15 宿主事件）</span>
+  <span>单文件纯静态 HTML · 零外部依赖</span>
+</footer>
+
+<script>
+const DSH_BY_ZONE = {"statusbar":[{"key":"app-cast.overlay","kind":"keyed","scope":"root","summary":"A provider renders its latest snapshot in the preview, above video and below panel controls.","replaceRisk":"shadows-shipped-ui"},{"key":"devtools.bottom.tab","kind":"list","scope":"root","summary":"Contributed bodies of the Developer tools bottom-panel tabs, ordered by the slot ledger.","replaceRisk":"none"},{"key":"main","kind":"keyed","scope":"root","summary":"Central panel selected by sidebar entry id.","replaceRisk":"shadows-shipped-ui"},{"key":"rightbar","kind":"single","scope":"root","summary":"The right column: a track the centre makes room for, or nothing.","replaceRisk":"shadows-shipped-ui"},{"key":"root","kind":"single","scope":"root","summary":"The built-in render-tree root hole (seeded by SlotCore): the one slot the shell itself renders, and the ancestor of every other seat.","declaredBy":"the runtime itself (built in; always present)","replaceRisk":"shadows-shipped-ui"},{"key":"shell.bottom","kind":"single","scope":"root","summary":"Full-width bottom content below all three columns.","replaceRisk":"shadows-shipped-ui"},{"key":"shell.leading","kind":"single","scope":"root","summary":"Window-chrome seat at the frame's top-left, over every main panel.","replaceRisk":"shadows-shipped-ui"},{"key":"shell.overlay","kind":"list","scope":"root","summary":"Frame-wide floating layer, above every column and outside their scroll containers.","replaceRisk":"none"},{"key":"shell.quota-notice","kind":"chain","scope":"root","summary":"Frame-wide quota notice chain.","replaceRisk":"none"},{"key":"sidebar","kind":"single","scope":"root","summary":"The whole left column.","replaceRisk":"shadows-shipped-ui"}],"plugins":[{"key":"connectors.custom","kind":"single","scope":"root","summary":"Detail renderer for custom MCP servers inside the Connectors section detail pane; this plugin registers the custom MCP server editor there once the manager's Remote exists.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.add.actions","kind":"list","scope":"root","summary":"Additional MenuItemButton rows after installation: 72px high, with a title and a description capped at two lines.","replaceRisk":"none"},{"key":"plugins.bundle.activation","kind":"keyed","scope":"root","summary":"Optional guidance after the user enables a bundle from the list, keyed by npm package name.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.bundle.config","kind":"keyed","scope":"root","summary":"A bundle's own configuration, keyed by the bundle's package name and rendered on the bundle's page between its description and its rows (`view: 'page'` only).","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.bundle.settings","kind":"list","scope":"root","summary":"Additional settings for a bundle, after its own configuration and before its component rows.","replaceRisk":"none"},{"key":"plugins.detail.actions","kind":"list","scope":"root","summary":"Controls at the head of a detail page, before the page's own switch and uninstall, rendered with the page's subject.","replaceRisk":"none"},{"key":"plugins.detail.badge","kind":"list","scope":"root","summary":"Tags beside a detail page's title, after the version, beta, and problem tags the page draws itself, rendered with the page's subject.","replaceRisk":"none"},{"key":"plugins.detail.section","kind":"list","scope":"root","summary":"Sections under a detail page's own content: after the source on a bundle's page, after the configuration on a row's or an official plugin's page.","replaceRisk":"none"},{"key":"plugins.item","kind":"list","scope":"root","summary":"One official plugin the Plugins page lists in its Official group after the official bundles: `label` is the card's title and `order` its place.","replaceRisk":"none"},{"key":"plugins.item.control","kind":"keyed","scope":"root","summary":"Optional control shared by a built-in item's card and detail header, keyed by its registration id.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.item.preview","kind":"keyed","scope":"root","summary":"Optional feature preview beside the built-in item's identity, keyed by registration id.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.row.config","kind":"keyed","scope":"root","summary":"The configuration of one row a bundle declares, keyed by `<package name>#<row id>` with the row id as the bundle's patch declares it: the row on the bundle's page gains a configure control that opens the entry's page, headed by the plugin's display title and description.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.section.detail","kind":"keyed","scope":"root","summary":"Detail view for an entry of a workspace section registered via `ctx.pluginSections`, keyed by the section id.","replaceRisk":"none"},{"key":"plugins.tab","kind":"list","scope":"root","summary":"Tabs after the page's own Installed tab, such as Discover: `label` names the tab and `order` places it.","replaceRisk":"none"}],"menu":[{"key":"contextMenu.content","kind":"keyed","scope":"root","summary":"Optional React rows for existing extension positions; data contributions need no renderer.","replaceRisk":"shadows-shipped-ui"},{"key":"contextMenu.icon","kind":"keyed","scope":"root","summary":"Business-owned glyph or image selected by the action's icon key.","replaceRisk":"shadows-shipped-ui"}],"chat":[{"key":"conversation.approval.detail","kind":"single","scope":"session","summary":"Optional detail for the Tool call correlated with an approval request.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.aside","kind":"single","scope":"session","summary":"One Session-level occupant beside the transcript, such as a summary panel.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.assistant-actions","kind":"list","scope":"session","summary":"Ordered actions for one finalized assistant message.","replaceRisk":"none"},{"key":"conversation.chat.commandview","kind":"keyed","scope":"session","summary":"Command row keyed by the command name.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.flow","kind":"single","scope":"session","summary":"Ordered Chat rows and local echoes with viewport-bound visibility hooks.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.markdown.fence","kind":"hoc","scope":"session","summary":"Language-keyed layers around one Markdown fence in the Chat flow; the content is the plain code block.","replaceRisk":"wraps-owner-content"},{"key":"conversation.chat.message.images","kind":"single","scope":"session","summary":"Renderer for one consecutive group of durable message images.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.node","kind":"keyed","scope":"session","summary":"Final Chat node renderer, keyed by `ChatNodeKind`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.reasoning.body","kind":"single","scope":"session","summary":"Expanded reasoning body with raw and display-ready text.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.selection-actions","kind":"list","scope":"session","summary":"Secondary actions rendered after Quote text inside the floating selection pill.","replaceRisk":"none"},{"key":"conversation.chat.text-interaction","kind":"keyed","scope":"session","summary":"Area-local text gestures and surfaces; each consumer registers its own synchronous admission.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.turnTail","kind":"list","scope":"session","summary":"Ordered feature contributions before a completed Turn's action row.","replaceRisk":"none"},{"key":"conversation.chat.user-actions","kind":"list","scope":"session","summary":"Ordered actions for one durable user message.","replaceRisk":"none"},{"key":"conversation.chat.user.before","kind":"chain","scope":"session","summary":"Message-source decoration owned and rendered by the user Node entry.","replaceRisk":"none"},{"key":"conversation.chat.user.images","kind":"single","scope":"session","summary":"User-message images, including pending and local-echo previews, independently replaceable from output images.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.plan-review.actions","kind":"list","scope":"session","summary":"Actions for the exact plan under review; approval remains with the question composer.","replaceRisk":"none"},{"key":"conversation.session","kind":"single","scope":"session","summary":"Strict per-Session Conversation body.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.header","kind":"single","scope":"session","summary":"Strict per-Session title, actions, and View navigation.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.header.actions","kind":"list","scope":"session","summary":"Title-adjacent Session actions in ascending order; overflow is clipped and faded before the utilities, so overlays must portal.","replaceRisk":"none"},{"key":"conversation.session.header.corner","kind":"single","scope":"session","summary":"The header's far-right corner, past the utilities' edge and into the header's own padding, for one control.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.header.lineage","kind":"single","scope":"session","summary":"Optional replacement for one Session breadcrumb title; overlays must portal because the title area clips overflow.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.header.utilities","kind":"list","scope":"session","summary":"Right-aligned Session utilities in ascending order.","replaceRisk":"none"},{"key":"conversation.session.header.views.actions","kind":"list","scope":"root","summary":"Rows of the View tab row's More menu; the header shows More only while this list has registrations.","replaceRisk":"none"},{"key":"conversation.session.panel.activity.icon","kind":"keyed","scope":"session","summary":"Decorative 16px Session island glyph for one `SessionPanelActivity`, keyed by its `id`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.panel.activity.item.actions","kind":"keyed","scope":"session","summary":"Optional controls at the end of one activity's item rows, keyed by the activity's `id`, for operations besides the row's own `action`, such as opening the item in another place.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.panel.activity.item.content","kind":"keyed","scope":"session","summary":"Optional expanded body for an `expand`-action activity item, keyed by the activity's `id`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.panel.activity.item.details","kind":"keyed","scope":"session","summary":"Optional custom hover-card body for one activity's items, keyed by the activity's `id`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.panel.activity.item.status","kind":"keyed","scope":"session","summary":"Optional per-item status override or custom glyph for one activity section's items, keyed by the activity's `id` (for plugins that need custom per-item icons such as app icons or custom sub-state glyphs).","replaceRisk":"none"},{"key":"conversation.session.panel.environment.row","kind":"list","scope":"session","summary":"Rows of the built-in Environment section in ascending `order`; they receive the section's owner values.","replaceRisk":"none"},{"key":"conversation.session.panel.section","kind":"list","scope":"session","summary":"Custom sections of the Session panel for static environment or workspace context (such as Environment and Change requests).","replaceRisk":"none"},{"key":"conversation.session.panel.section.actions","kind":"keyed","scope":"session","summary":"Trailing content of one section title, such as a count, keyed by the section's `id`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.trajectory.images","kind":"single","scope":"session","summary":"Renderer for one group of durable record images in the Trajectory ledger.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.user.text.node","kind":"keyed","scope":"session","summary":"One business-owned inline renderer for a pure JSON text node.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.view","kind":"list","scope":"session","summary":"Registered Conversation target Views, rendered one at a time.","replaceRisk":"none"}],"composer":[{"key":"conversation.composer","kind":"chain","scope":"session","summary":"Selector-routed replacements for the current Session's resident composer; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.composer.bar","kind":"single","scope":"session-maybe","summary":"Resident composer body, including the no-Session inert state; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.composer.dock","kind":"list","scope":"session","summary":"Ambient entries below the composer card; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.input.activity","kind":"single","scope":"session","summary":"Compact action after the model selector; it can expand across the toolbar while retaining the editor and submit action, and fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.attachments","kind":"single","scope":"session-maybe","summary":"Optional draft-attachment rail and drop target; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.dock","kind":"list","scope":"session","summary":"Full-width entries above the composer card; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.input.left","kind":"list","scope":"session","summary":"Compact controls at the left of the composer tool row; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.input.model","kind":"single","scope":"session","summary":"Model selector inside the composer tool row.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.model.label","kind":"single","scope":"session","summary":"Non-interactive inline model label; selection controls remain owner-managed.","replaceRisk":"none"},{"key":"conversation.input.model.options","kind":"list","scope":"session","summary":"Session options appended after model and reasoning controls in the root menu.","replaceRisk":"none"},{"key":"conversation.input.model.pane","kind":"keyed","scope":"session","summary":"Plugin-owned content displayed as a model-menu detail pane.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.model.teamIcon","kind":"single","scope":"session","summary":"Inline Team indicator shown before the trigger's effort caption, and as the compact trigger icon when the composer collapses the text.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.overlay","kind":"list","scope":"session","summary":"Floating entries rendered inside the resident composer card; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.input.permission","kind":"single","scope":"session","summary":"Current-session permission control inside the composer tool row; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.placeholder","kind":"chain","scope":"session","summary":"Select by Session id to show noninteractive inline guidance in the built-in empty editor.","replaceRisk":"none"},{"key":"conversation.input.plan","kind":"single","scope":"session","summary":"Plan control inside the composer tool row; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.right","kind":"list","scope":"session","summary":"Compact controls before the composer submit action; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"}],"header":[{"key":"conversation.header","kind":"single","scope":"session-maybe","summary":"Resident navigation container, including when no Session is selected.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.header.leading","kind":"single","scope":"root","summary":"Global navigation before the Session title, available without a Session.","replaceRisk":"none"}],"hero":[{"key":"conversation.hero.agentPreset","kind":"single","scope":"session-maybe","summary":"Agent-preset control staged for a New Session.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.hero.brand.mark","kind":"single","scope":"root","summary":"Brand mark shown before the blank-session headline.","replaceRisk":"none"},{"key":"conversation.hero.frame","kind":"hoc","scope":"root","summary":"Layers wrapping the Conversation scroll body; `hero` reports a blank, standalone home.","replaceRisk":"wraps-owner-content"},{"key":"conversation.hero.headline","kind":"hoc","scope":"root","summary":"Layers wrapping the default headline text of the standalone blank home; a layer that omits `children` replaces that text, and the preview badge still follows it.","replaceRisk":"wraps-owner-content"},{"key":"conversation.hero.options","kind":"list","scope":"session","summary":"Compact options right-aligned in the New Session row after the workspace and preset controls; rendered only with a Session.","replaceRisk":"none"},{"key":"conversation.hero.workspace","kind":"single","scope":"root","summary":"Workspace picker shown by the blank-session Hero.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.hero.workspace.directoryFlow","kind":"single","scope":"root","summary":"Directory-flow hole under the conversation empty-state picker (declared by the WorkspacePicker entry).","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.hero.workspace.mark","kind":"list","scope":"session","summary":"Marks inside the New Session workspace control, before its folder icon: what a plugin adds to the workspace's name for this Session, such as the machine its tool calls run on.","replaceRisk":"none"}],"tool":[{"key":"deliverables.file.actions","kind":"list","scope":"session","summary":"Open one file through its authorized Session event coordinates.","replaceRisk":"none"},{"key":"deliverables.review.file.actions","kind":"list","scope":"session","summary":"The same file actions owned by a changed-file review tab.","replaceRisk":"none"},{"key":"tool.call.images","kind":"single","scope":"session","summary":"Durable images of a settled image-bearing Tool call, rendered through the attachment presentation plugin.","replaceRisk":"shadows-shipped-ui"},{"key":"tool.call.toolview","kind":"keyed","scope":"session","summary":"Key by wire name, including custom tools; a typo never renders.","replaceRisk":"shadows-shipped-ui"},{"key":"tool.view.cordis","kind":"keyed","scope":"session","summary":"Interactive Package-owned region rendered inside the latest eligible `cordis_run` card in the conversation flow.","replaceRisk":"none"}],"diff":[{"key":"forge.change-request.card.actions","kind":"list","scope":"session","summary":"Icon buttons a plugin adds to a change request card's head, before the card's actions menu.","replaceRisk":"none"},{"key":"forge.changes.file.menu","kind":"list","scope":"session","summary":"Rows a plugin adds to a file's menu, below the built-in rows.","replaceRisk":"none"},{"key":"forge.changes.toolbar","kind":"list","scope":"session","summary":"Tools a plugin adds to the changes toolbar, after its flexible space and before the thread list toggle.","replaceRisk":"none"},{"key":"forge.diff.comment.actions","kind":"list","scope":"session","summary":"Buttons a plugin adds to the line comment form, between Add to input and the code host actions.","replaceRisk":"none"},{"key":"forge.diff.line.annotation","kind":"keyed","scope":"session","summary":"The content of one line annotation, keyed by its source; the changes view draws the frame around it.","replaceRisk":"none"},{"key":"forge.review.conversation","kind":"single","scope":"session","summary":"The review detail's conversation about one change request, in the Session its chat tab shows.","replaceRisk":"shadows-shipped-ui"}],"workspace":[{"key":"main.conversation","kind":"single","scope":"session-maybe","summary":"Conversation shell beneath its root-scoped main-panel entry.","replaceRisk":"shadows-shipped-ui"},{"key":"workspace.dialogs.directoryFlow","kind":"single","scope":"root","summary":"Directory-flow hole under the Edit workspace dialog (declared by that `shell.overlay` entry): the dialog's \"Add folder\" opens it.","replaceRisk":"shadows-shipped-ui"},{"key":"workspace.picker.directoryFlow","kind":"single","scope":"root","summary":"Directory-flow hole under every `workspace.picker` Factory occurrence (declared by the Factory definition).","replaceRisk":"shadows-shipped-ui"},{"key":"workspace.toast","kind":"keyed","scope":"root","summary":"Workspace notices selected by their existing business discriminator.","replaceRisk":"shadows-shipped-ui"}],"rightbar":[{"key":"rightbar.session","kind":"single","scope":"session","summary":"Session content selected by the root-scoped right Sidebar controller.","replaceRisk":"shadows-shipped-ui"},{"key":"sidechat.conversation","kind":"single","scope":"session","summary":"Replace the embedded child Conversation; receives its Session scope and no owner data.","replaceRisk":"shadows-shipped-ui"}],"settings":[{"key":"settings.action","kind":"list","scope":"root","summary":"Optional actions rendered in the content-column header before Close.","replaceRisk":"none"},{"key":"settings.close","kind":"single","scope":"root","summary":"The close button's visually-hidden label text (the button itself — icon, geometry, focus — is shell chrome).","replaceRisk":"shadows-shipped-ui"},{"key":"settings.general.group","kind":"list","scope":"root","summary":"One titled group in General Settings.","replaceRisk":"none"},{"key":"settings.general.group.data.item","kind":"list","scope":"root","summary":"Data and Session-log preferences.","replaceRisk":"none"},{"key":"settings.general.group.display.item","kind":"list","scope":"root","summary":"Session and work-step display preferences.","replaceRisk":"none"},{"key":"settings.general.group.interaction.item","kind":"list","scope":"root","summary":"Sending behavior, shortcuts, and link preferences.","replaceRisk":"none"},{"key":"settings.general.group.notifications.item","kind":"list","scope":"root","summary":"Notification preferences contributed by available providers.","replaceRisk":"none"},{"key":"settings.general.group.updates.item","kind":"list","scope":"root","summary":"Release and update information.","replaceRisk":"none"},{"key":"settings.general.item","kind":"list","scope":"root","summary":"Legacy additive preferences in the default Preferences group.","replaceRisk":"none"},{"key":"settings.header","kind":"single","scope":"root","summary":"The panel title text seat.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.launcher","kind":"single","scope":"root","summary":"Optional sidebar account launcher; opens the shell-owned settings panel.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.launcher.notifications","kind":"single","scope":"root","summary":"Notifications in the row above the account launcher; the contribution owns its markup and lifecycle.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.models.footer","kind":"list","scope":"root","summary":"Ordered extension area after the provider rows and the add controls.","replaceRisk":"none"},{"key":"settings.models.provider-card","kind":"keyed","scope":"root","summary":"One provider card's adapter extension area, dispatched with the serving adapter's namespace as `entryKey` on every card that renders a directory row: a saved row's card (its first-run setup posture included) and the add-provider draft card.","replaceRisk":"none"},{"key":"settings.models.sign-in","kind":"single","scope":"root","summary":"Optional account login choice before the credential editor.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.notice","kind":"single","scope":"root","summary":"Optional content anchored above the launcher row at the launcher row's full width.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.onboarding","kind":"list","scope":"root","summary":"Root-scoped onboarding steps contributed by settings features.","replaceRisk":"none"},{"key":"settings.remoteConnection.content","kind":"single","scope":"root","summary":"Complete Remote connection panel with QR, login-link, and pairing approval state.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.remoteConnection.extensions","kind":"list","scope":"root","summary":"Additional options rendered after the active Remote connection panel.","replaceRisk":"none"},{"key":"settings.section","kind":"list","scope":"root","summary":"One settings page per list entry, rendered through the `settings.section.view` Factory.","replaceRisk":"none"},{"key":"settings.section.icon","kind":"list","scope":"root","summary":"Optional navigation icons addressed by the matching settings.section id.","replaceRisk":"none"},{"key":"settings.trigger","kind":"single","scope":"root","summary":"The sidebar-foot trigger row content: icon + label, supplied as slot content (the accessible name comes from the content — rail state renders the label visually hidden).","replaceRisk":"shadows-shipped-ui"}],"sidebar":[{"key":"sidebar.brand.mark","kind":"single","scope":"root","summary":"Brand mark rendered in the expanded brand row and collapsed rail.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.brand.name","kind":"single","scope":"root","summary":"Brand name rendered beside the expanded mark.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.chat.conversation","kind":"single","scope":"session","summary":"Session-scoped Conversation occurrence hosted by one Sidebar chat tab.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.footer.action","kind":"list","scope":"root","summary":"Optional actions beside Settings at the sidebar foot.","replaceRisk":"none"},{"key":"sidebar.panellist","kind":"list","scope":"root","summary":"Global panel icons.","replaceRisk":"none"},{"key":"sidebar.panellist.actions","kind":"list","scope":"root","summary":"Rows of the panel list's More menu; the sidebar shows More only while this list has registrations.","replaceRisk":"none"},{"key":"sidebar.panellist.trailing","kind":"list","scope":"root","summary":"Non-interactive inline content at the end of a panel's navigation row, registered with the panel's id, such as a count.","replaceRisk":"none"},{"key":"sidebar.right.pane.tab","kind":"keyed","scope":"session","summary":"One tab's body, dispatched with the `id` of the type in force for `tab.kind`.","replaceRisk":"none"},{"key":"sidebar.right.pane.tab.title","kind":"keyed","scope":"session","summary":"A tab's title as its chip (and a floating panel's header) shows it, dispatched with the same key and information hook as the body.","replaceRisk":"none"},{"key":"sidebar.right.tab.document","kind":"keyed","scope":"session","summary":"Document body selected by a registered implementation id.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.action","kind":"keyed","scope":"session","summary":"Renderer-specific controls before the document toolbar's reload button.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.actions","kind":"list","scope":"session","summary":"Header toolbar contributions acting on the previewed file, rendered after the preview's own controls once the file's Host path is known.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.office.native","kind":"single","scope":"session","summary":"Optional Desktop renderer for DOCX, XLSX, and PPTX sources.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.right.tab.document.office.native.action","kind":"single","scope":"session","summary":"Native controls alongside the shared document reload action.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.right.tab.document.office.pdf","kind":"keyed","scope":"session","summary":"PDF presentation supplied with Office-owned converted bytes.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.office.pdf.action","kind":"keyed","scope":"session","summary":"PDF preview warnings forwarded into the Office toolbar beside missing-font notices.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.office.spreadsheet","kind":"keyed","scope":"session","summary":"Browser workbook presentation used after native rendering fails.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.right.tab.document.unpreviewable","kind":"list","scope":"session","summary":"Empty-state contributions for a file this preview cannot render, offered where Retry would stand once the file's Host path is known.","replaceRisk":"none"},{"key":"sidebar.right.tab.files.actions","kind":"list","scope":"session","summary":"Workspace directory actions after the `files` page's reload control.","replaceRisk":"none"},{"key":"sidebar.right.tab.guide","kind":"chain","scope":"session","summary":"The guide tab's body.","replaceRisk":"none"},{"key":"sidebar.right.tab.guide.actions","kind":"list","scope":"root","summary":"Rows of the guide's More menu; the guide shows More only while this list has registrations.","replaceRisk":"none"},{"key":"sidebar.right.tab.guide.entry","kind":"keyed","scope":"session","summary":"One provider's guide card, with the standard card as the owner's fallback.","replaceRisk":"none"},{"key":"sidebar.right.tab.menu.item","kind":"list","scope":"session","summary":"Extra items at the end of one tab's actions menu, in registration order.","replaceRisk":"none"},{"key":"sidebar.session.action","kind":"hoc","scope":"root","summary":"HOC layer around the inner content of the New-session row — the Tooltip and button the shell passes as `children`, rendered only while the Peer may create Sessions.","replaceRisk":"wraps-owner-content"},{"key":"sidebar.session.row.hover","kind":"list","scope":"root","summary":"Section of the Session row's hover card between its relative time and its trailing status line.","replaceRisk":"none"},{"key":"sidebar.session.row.leading","kind":"list","scope":"root","summary":"Leading decoration of one Session row, in the 16px cell before the title that the row's own state dot otherwise occupies.","replaceRisk":"none"},{"key":"sidebar.session.row.trailing","kind":"list","scope":"root","summary":"Non-interactive icons after the row's time label, before its pin marker, in ascending `order`.","replaceRisk":"none"},{"key":"sidebar.settings","kind":"single","scope":"root","summary":"The settings seat at the sidebar foot.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.toggle.badge","kind":"single","scope":"root","summary":"Non-interactive notification inside the collapsed sidebar expand button.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.workspaces","kind":"single","scope":"root","summary":"The workspace/session browsing region: section header, search, the grouped/flat session list, and every workspace dialog.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.workspaces.directoryFlow","kind":"single","scope":"root","summary":"Directory-flow hole under the sidebar browsing region (declared by the WorkspaceBrowser entry).","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.workspaces.header.action","kind":"list","scope":"root","summary":"Actions in the header of the sidebar's browsing region, immediately after its \"Add workspace\" button: one more way to add a workspace, such as a folder that is not picked on this machine.","replaceRisk":"none"},{"key":"sidebar.workspaces.session.menu.item","kind":"list","scope":"root","summary":"Legacy external Session menu rows, in ascending `order`, rendered together before the built-in Archive action.","replaceRisk":"none"},{"key":"sidebar.workspaces.session.row.action","kind":"list","scope":"root","summary":"The hover buttons at the end of one Session row, in ascending `order`, after the \"...\" menu trigger.","replaceRisk":"none"}]};
+
+const AETHER_ZONES = {
+  sidebar: {
+    label: '1. 左侧边栏 / 导航',
+    gap: 'dsh-rich',
+    verdict: 'DSH 粒度极细 / Aether 保护外壳',
+    note: 'DSH 开放了品牌 Logo、会话条目、侧栏区块等 34 个可替换 Slot；Aether 仅开放「新增导航入口」与「会话右键菜单」，防止第三方插件破坏主导航稳定性与响应速度。',
+    items: [
+      { key: 'contributes.navigation', kind: 'target', desc: '在侧边栏挂载插件独立页面入口（支持 icon/order/when）' },
+      { key: 'menus: session.context', kind: 'menu', desc: '左侧会话列表右键操作菜单项' },
+    ],
+  },
+  header: {
+    label: '2. 会话顶栏',
+    gap: 'both',
+    verdict: '双方均支持 / Aether 防膨胀折叠',
+    note: 'Aether 已开放 session.header：0 项零 DOM，1–2 项紧凑按钮，≥3 项自动折叠为单一溢出菜单，兼顾会话级操作顺手度与顶栏克制感。',
+    items: [
+      { key: 'menus: session.header', kind: 'menu', desc: '会话顶栏右侧操作区（1–2 按钮 / ≥3 自动折叠单菜单）' },
+    ],
+  },
+  hero: {
+    label: '3. 欢迎页 Hero',
+    gap: 'dsh-only',
+    verdict: '仅 DSH 开放 / Aether 刻意精简',
+    note: 'DSH 支持替换首屏品牌、标题、预设按钮等 8 个 Slot；Aether 为保证首屏干净跟手与品牌一致，不开放欢迎页插槽。',
+    items: [],
+  },
+  chat: {
+    label: '4. 消息流 & 代码围栏',
+    gap: 'dsh-rich',
+    verdict: '双方核心高频区 / Aether 安全轻量',
+    note: '两者都支持代码块围栏渲染（markdownFences vs conversation.chat.markdown.fence）与消息级操作。Aether 强制使用只读 NativeFragment（≤64 节点 / ≤64 KiB / 并发≤2 / 视口懒加载），不把第三方 React 挂进消息滚动流，保障长会话流畅度。',
+    items: [
+      { key: 'contributes.markdownFences', kind: 'slot', desc: '自定义代码块围栏渲染（native-template 或 tool 模式，常用语言强制 tab）' },
+      { key: 'views: message.inline', kind: 'view', desc: '消息下方内联受限插件视图（height 40–1200px）' },
+      { key: 'menus: message.actions', kind: 'menu', desc: '消息悬停/更多操作菜单项' },
+      { key: 'menus: selection.actions', kind: 'menu', desc: '消息划词右键菜单与划词浮条溢出菜单（透传 selectionText/messageId）' },
+    ],
+  },
+  tool: {
+    label: '5. 工具结果 & 交付物',
+    gap: 'both',
+    verdict: '双方对等覆盖',
+    note: 'Aether 通过 toolRenderers 绑定自家 manifest.tools，折叠态使用纯 mustache summaryTemplate，展开态用只读 NativeFragment 并自带「查看原始 JSON」开关。',
+    items: [
+      { key: 'contributes.toolRenderers', kind: 'slot', desc: '插件自有工具调用结果卡片定制（绑定 pluginId + revision）' },
+      { key: 'menus: artifact.actions', kind: 'menu', desc: '交付物卡片插件菜单与产物预览面板文件操作菜单（透传 filePath/artifactName/mimeType）' },
+    ],
+  },
+  composer: {
+    label: '6. 底部输入框 Composer',
+    gap: 'dsh-rich',
+    verdict: 'DSH 可深度改造 / Aether 轻量挂载',
+    note: 'DSH 开放了模型选择器、权限胶囊、附件栏、占位符、触发器等 17 个 Slot；Aether 仅开放 composer.toolbar、composer.panel 与需明确授权的 $AE.ui.composer，减少输入框高频打字卡顿风险。',
+    items: [
+      { key: 'menus: composer.toolbar', kind: 'menu', desc: '输入框工具栏轻量按钮（触发 command）' },
+      { key: 'views: composer.panel', kind: 'view', desc: '输入框上方/下方受控面板视图' },
+      { key: 'commands[].slash (默认 true)', kind: 'command', desc: '输入框 / 列表自动出现「插件命令」分组，回车直接执行并清除 /query' },
+      { key: '$AE.ui.composer (权限)', kind: 'sdk', desc: '需用户授权 ui.composer 才能读写输入框文本' },
+    ],
+  },
+  rightbar: {
+    label: '7. 右侧栏 & 独立扩展页',
+    gap: 'both',
+    verdict: '双方均支持 / 渲染模型不同',
+    note: 'Aether 提供 tool（自动表单）、native v2（声明式 JSON + 真流式）、webview（不透明源 iframe）三种独立页面承载；DSH 则直接挂载同进程 React 组件到 rightbar.session。',
+    items: [
+      { key: 'contributes.pages (kind=tool)', kind: 'page', desc: '零代码按 inputSchema 自动生成执行表单' },
+      { key: 'contributes.pages (kind=native)', kind: 'page', desc: 'Native UI v2 声明式 JSON 页面 + SSE 真流式' },
+      { key: 'contributes.pages (kind=webview)', kind: 'page', desc: '不透明源 sandbox iframe 自包含 HTML 页面' },
+    ],
+  },
+  diff: {
+    label: '8. 编辑器 & Diff 批注',
+    gap: 'aether-edge',
+    verdict: 'Aether 场景更贴合 IDE / 安全零 ReDoS',
+    note: 'Aether 在 VirtualFileChangeDiff（保持 ROW_HEIGHT=22 虚拟滚动）里原生支持线性 .includes() 静态批注规则与受控工具批注，并覆盖 editorDecorations / editor.context / editor.toolbar；DSH 的 forge.* 聚焦 PR/变更请求工作流。',
+    items: [
+      { key: 'contributes.diffAnnotations', kind: 'slot', desc: 'Diff 行级批注（≤32 静态规则或 workspace.read 授权工具，最多 50 条）' },
+      { key: 'contributes.editorDecorations', kind: 'decor', desc: '代码预览行内装饰与 Tooltip（info/warning/error）' },
+      { key: 'menus: editor.context', kind: 'menu', desc: '编辑器右键菜单项' },
+      { key: 'menus: editor.toolbar', kind: 'menu', desc: '编辑器右上工具栏按钮' },
+    ],
+  },
+  workspace: {
+    label: '9. 工作区页签 & 文件菜单',
+    gap: 'both',
+    verdict: '双方对等覆盖',
+    note: 'Aether 通过 workspaceTabs、views: workspace.panel 与 file.context 覆盖多页签工作台；DSH 则通过 workspace.* / main.conversation 覆盖目录选择器与 Toast 等壳级槽位。',
+    items: [
+      { key: 'contributes.workspaceTabs', kind: 'target', desc: '在工作区打开插件页签' },
+      { key: 'views: workspace.panel', kind: 'view', desc: '工作区嵌入面板视图' },
+      { key: 'menus: file.context', kind: 'menu', desc: '文件树右键菜单项' },
+    ],
+  },
+  statusbar: {
+    label: '10. 外壳 / 底部状态栏 / 应用菜单',
+    gap: 'dsh-rich',
+    verdict: 'DSH 可替换外壳 / Aether 保持轻量',
+    note: 'DSH 开放了 shell.* / root.* / devtools.bottom.tab / app-cast.overlay 等 10 个外壳级 Slot；Aether 仅开放 statusBar 轻量按钮与 app.menu，杜绝插件拖慢启动。',
+    items: [
+      { key: 'contributes.statusBar', kind: 'status', desc: '底部状态栏入口按钮（触发 command）' },
+      { key: 'menus: app.menu', kind: 'menu', desc: '全局应用菜单扩展项' },
+    ],
+  },
+  settings: {
+    label: '11. 设置页 & 自动表单',
+    gap: 'aether-edge',
+    verdict: 'Aether 零代码密钥双存更省心',
+    note: 'DSH 开放了 22 个设置页 UI Slot 让插件自行插组件；Aether 除了 contributes.settings 自定义页面，还支持 manifest.settingsSchema 自动生成表单，x-secret 字段自动加密双存（0o600）+ 409 乐观锁 + SSE 热同步，开发者零 UI 代码即可上线。',
+    items: [
+      { key: 'contributes.settings', kind: 'page', desc: '挂载自定义插件设置页面' },
+      { key: 'manifest.settingsSchema', kind: 'auto', desc: '自动生成三处配置表单 + .settings-secrets.json (0o600) 加密双存' },
+    ],
+  },
+  plugins: {
+    label: '12. 插件 / 市场管理页',
+    gap: 'dsh-only',
+    verdict: 'Aether 现阶段已精简隐藏市场',
+    note: 'DSH 有 14 个插件市场/连接器管理 UI Slot（plugins.* / connectors.custom）。Aether 现阶段刚刚起步，已按瘦身方案 A 隐藏「发现/市场」页签并移除第三方适配，只聚焦本地 / ZIP / GitHub / AI 创建闭环。',
+    items: [],
+  },
+  menu: {
+    label: 'M. 菜单 & 非 UI 后台/事件底座',
+    gap: 'aether-edge',
+    verdict: 'Aether 声明式后台更安全可控',
+    note: 'Aether 除 8 个菜单位置外，还内置声明式 commands / services / hooks（15 种宿主事件）/ background（持久化定时任务，撤权自动终止）/ skills / connectors（托管远端 MCP），无需编写常驻同进程代码。',
+    items: [
+      { key: 'menus: service.context', kind: 'menu', desc: '服务列表右键菜单（连同其余 7 个位置共 8 处）' },
+      { key: 'contributes.commands', kind: 'non-ui', desc: '统一命令（绑定 tool 或 page，可选 shortcut）' },
+      { key: 'contributes.services', kind: 'non-ui', desc: '应用内受控服务（启/停/状态工具）' },
+      { key: 'contributes.hooks (15 events)', kind: 'non-ui', desc: '需 events.subscribe 授权；app/session/message/workspace/file/editor/composer/agent' },
+      { key: 'contributes.background', kind: 'non-ui', desc: '持久化周期任务（≥1000ms，需 background.run 授权）' },
+      { key: 'contributes.skills', kind: 'non-ui', desc: '只读领域技能（最多 16 个 Markdown）' },
+      { key: 'contributes.connectors', kind: 'non-ui', desc: '托管远端连接器（最多 8 个，凭据加密托管）' },
+    ],
+  },
+};
+
+const ZONE_ORDER = ['sidebar','header','hero','chat','tool','composer','rightbar','diff','workspace','statusbar','settings','plugins','menu'];
+const PIN_TEXT = { sidebar:'1', header:'2', hero:'3', chat:'4', tool:'5', composer:'6', rightbar:'7', diff:'8', workspace:'9', statusbar:'10', settings:'11', plugins:'12', menu:'M' };
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[ch]));
+}
+
+// Verify counts rendered directly from real DSH JSON
+document.querySelectorAll('[data-dsh-count]').forEach(el => {
+  const z = el.dataset.dshCount;
+  el.textContent = String((DSH_BY_ZONE[z] || []).length);
+});
+
+let selectedZone = 'chat';
+
+function selectZone(z) {
+  selectedZone = z;
+  document.querySelectorAll('.zone').forEach(el => el.classList.toggle('selected', el.dataset.zone === z));
+  document.querySelectorAll('.matrix-row').forEach(el => el.classList.toggle('selected', el.dataset.zone === z));
+
+  const meta = AETHER_ZONES[z];
+  const dshList = DSH_BY_ZONE[z] || [];
+  const aetherList = meta.items || [];
+
+  document.getElementById('inspTitle').innerHTML = `<span class="pin dsh-pin">${PIN_TEXT[z]}</span>${esc(meta.label)}`;
+  const vEl = document.getElementById('inspVerdict');
+  vEl.textContent = meta.verdict;
+  vEl.className = 'mini-tag ' + (meta.gap === 'both' ? 'both' : meta.gap === 'aether-edge' ? 'cyan' : meta.gap === 'dsh-rich' ? 'warn' : '');
+
+  document.getElementById('inspDshCount').textContent = `共 ${dshList.length} 个 Slot`;
+  document.getElementById('inspDshList').innerHTML = dshList.length
+    ? dshList.map(s => `<div class="key-row"><div class="key-row-top"><code>${esc(s.key)}</code><span><span class="mini-tag">${esc(s.kind)}</span> <span class="mini-tag ${s.replaceRisk === 'shadows-shipped-ui' ? 'warn' : 'both'}">${esc(s.replaceRisk)}</span></span></div><div class="muted" style="font-size:11px">${esc(s.summary)}</div></div>`).join('')
+    : '<div class="muted" style="padding:12px">该分区暂无 DSH Slot</div>';
+
+  document.getElementById('inspAetherCount').textContent = `共 ${aetherList.length} 项挂载`;
+  document.getElementById('inspAetherList').innerHTML = aetherList.length
+    ? aetherList.map(item => `<div class="key-row"><div class="key-row-top"><code>${esc(item.key)}</code><span class="mini-tag aether">${esc(item.kind)}</span></div><div class="muted" style="font-size:11px">${esc(item.desc)}</div></div>`).join('')
+    : '<div class="muted" style="padding:12px">未开放 / 现阶段刻意精简（保持界面干净快速）</div>';
+
+  document.getElementById('inspNote').textContent = '设计判断：' + meta.note;
+}
+
+// Wire synchronized hover & click on all floorplan zones
+document.querySelectorAll('.zone').forEach(el => {
+  const z = el.dataset.zone;
+  el.addEventListener('mouseenter', () => {
+    document.querySelectorAll('.zone[data-zone="' + z + '"]').forEach(x => x.classList.add('sync-hover'));
+  });
+  el.addEventListener('mouseleave', () => {
+    document.querySelectorAll('.zone[data-zone="' + z + '"]').forEach(x => x.classList.remove('sync-hover'));
+  });
+  el.addEventListener('click', () => selectZone(z));
+});
+
+// Build matrix table
+document.getElementById('matrixBody').innerHTML = ZONE_ORDER.map(z => {
+  const meta = AETHER_ZONES[z];
+  const dshCnt = (DSH_BY_ZONE[z] || []).length;
+  const aethSummary = meta.items.length ? meta.items.map(i => '<code>' + esc(i.key) + '</code>').join(' · ') : '<span class="muted">未开放 / 刻意精简</span>';
+  const badgeCls = meta.gap === 'both' ? 'both' : meta.gap === 'aether-edge' ? 'cyan' : meta.gap === 'dsh-rich' ? 'warn' : '';
+  return `<tr class="matrix-row" data-zone="${z}">
+    <td><strong>${PIN_TEXT[z]}. ${esc(meta.label.replace(/^[0-9M]+\.\s*/, ''))}</strong></td>
+    <td><span class="mini-tag">${dshCnt}</span></td>
+    <td style="font-size:11.5px">${aethSummary}</td>
+    <td><span class="mini-tag ${badgeCls}">${esc(meta.verdict)}</span></td>
+  </tr>`;
+}).join('');
+
+document.querySelectorAll('.matrix-row').forEach(row => {
+  row.addEventListener('click', () => {
+    selectZone(row.dataset.zone);
+    document.getElementById('inspector').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+});
+
+// View mode toggle
+document.querySelectorAll('.seg button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.seg button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const stage = document.getElementById('stage');
+    stage.className = 'stage' + (btn.dataset.view === 'both' ? '' : ' mode-' + btn.dataset.view);
+  };
+});
+
+// Heatmap toggle
+const heatmapBtn = document.getElementById('heatmapBtn');
+heatmapBtn.onclick = () => {
+  const on = document.body.classList.toggle('heatmap');
+  heatmapBtn.textContent = '覆盖热力图：' + (on ? '开' : '关');
+};
+
+// Theme toggle
+document.getElementById('themeBtn').onclick = () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+};
+
+// Default select high-signal zone
+selectZone('chat');
+</script>
+</body>
+</html>

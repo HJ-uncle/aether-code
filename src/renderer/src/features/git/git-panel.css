@@ -128,6 +128,7 @@
   flex: 0 0 auto;
   flex-wrap: nowrap;
   gap: var(--space-1);
+  user-select: none;
 }
 .work-git-diff__actions button {
   display: inline-flex;
@@ -183,6 +184,7 @@
 .work-git-panel .git-panel__toolbar {
   min-height: var(--chrome-h);
   padding: 0 var(--space-2);
+  user-select: none;
 }
 .work-git-panel .git-panel__toolbar > .git-panel__spacer { display: none; }
 .work-git-panel .git-panel__branch-area {
@@ -198,6 +200,7 @@
 .work-git-panel .git-panel__group-head {
   min-height: 30px;
   font-weight: 500;
+  user-select: none;
 }
 .work-git-panel .git-panel__count {
   min-width: 0;
@@ -224,6 +227,7 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg-surface);
   font-size: 12px;
+  user-select: none;
 }
 .work-git-review__toggle {
   display: inline-flex;
@@ -291,6 +295,7 @@
   padding: 6px var(--space-3);
   border-bottom: 1px solid var(--border);
   font-size: 11px;
+  user-select: none;
 }
 .work-git-review__base {
   display: inline-flex;
@@ -443,6 +448,7 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
+  user-select: none;
 }
 .work-git-diff__review-actions button {
   padding: 3px 10px;

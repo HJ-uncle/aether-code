@@ -1,6 +1,7 @@
 import { abortStream, onStreamEvent, startStream } from './client'
 import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from './source'
 import { notifyResourceCatalogueChanged, type ResourceCatalogueChange } from './resource-catalogue'
+import { notifyPluginSettingsChanged, type PluginSettingsChangeEvent } from './plugins'
 
 function terminalResponse(value: { status?: number; code?: number } | undefined): boolean {
   const status = value?.status ?? (value?.code && value.code >= 10_000 ? Math.floor(value.code / 100) : value?.code)
@@ -16,6 +17,19 @@ export function parsePluginCatalogueChange(payload: unknown): ResourceCatalogueC
   if (change.action === 'refresh' && change.id === '*') return { kind: 'plugin', action: 'refresh', id: '*' }
   if (change.action === 'update' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(change.id)) return { kind: 'plugin', action: 'update', id: change.id }
   return null
+}
+
+/** Targeted settings hot-reload frames avoid full plugin catalogue rebuilds and webview eviction. */
+export function parsePluginSettingsChange(payload: unknown): PluginSettingsChangeEvent | null {
+  if (!payload || typeof payload !== 'object' || !('pluginCatalogueChange' in payload)) return null
+  const change = (payload as { pluginCatalogueChange?: unknown }).pluginCatalogueChange
+  if (!change || typeof change !== 'object') return null
+  const record = change as Record<string, unknown>
+  if (record.kind !== 'plugin' || record.action !== 'settings' || typeof record.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(record.id)) return null
+  const settingsVersion = typeof record.settingsVersion === 'number' && Number.isInteger(record.settingsVersion) ? record.settingsVersion : 0
+  const changedKeys = Array.isArray(record.changedKeys) ? record.changedKeys.filter((k): k is string => typeof k === 'string') : []
+  const hotReload = record.hotReload !== false
+  return { pluginId: record.id, settingsVersion, changedKeys, hotReload }
 }
 
 /** App lifetime subscription: mutations from any session/window reach every surface. */
@@ -52,6 +66,8 @@ export function startPluginCatalogueSync(): () => void {
   const eventsOff = onStreamEvent(event => {
     if (disposed || event.streamId !== streamId || source !== getEngineSource()) return
     if (event.type === 'payload') {
+      const settingsChange = parsePluginSettingsChange(event.payload)
+      if (settingsChange) { reconnectAttempt = 0; notifyPluginSettingsChanged(settingsChange); return }
       const change = parsePluginCatalogueChange(event.payload)
       if (change) { reconnectAttempt = 0; notifyResourceCatalogueChanged(change, source) }
     } else if (event.type === 'error') {

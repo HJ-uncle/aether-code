@@ -131,6 +131,11 @@
 <td><a href="contributions.html">页面、菜单等挂载声明</a></td>
 </tr>
 <tr>
+<td><code>settingsSchema</code></td>
+<td>否</td>
+<td>扁平标量 JSON Schema（最多 32 项，<code>additionalProperties: false</code>）；自动在插件详情页与「设置 → 高级」生成配置表单。支持 <code>x-secret: true</code>（单独加密落盘 <code>0o600</code>，绝不明文回传前端/Webview，声明式 HTTP 工具可用 <code>${secret:&lt;key&gt;}</code> 注入）与 <code>x-hotReload</code>（默认 <code>true</code>，原地热同步不销毁热进程）</td>
+</tr>
+<tr>
 <td><code>permissions.requested</code></td>
 <td>否</td>
 <td><a href="permissions.html">所需权限</a>，申请后仍需用户授权</td>

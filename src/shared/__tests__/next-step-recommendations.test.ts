@@ -8,20 +8,26 @@ import type { EngineModel } from '../../renderer/src/core/engine/models'
 import { resolveUtilityChatModel } from '../../renderer/src/core/engine/model-selection'
 import {
   buildNextStepUserPrompt,
+  canRequestNextStepSuggestions,
   extractCompletedNextStepContext,
+  extractNextStepContextForMessage,
   formatRecommendationDetail,
   isUnsentUserAction,
+  NEXT_STEP_MANUAL_SYSTEM_PROMPT,
+  NEXT_STEP_SYSTEM_PROMPT,
   parseNextStepRecommendationsStrict,
   stableNextStepAnswerKey
 } from '../../renderer/src/features/conversation/next-step-recommendations'
 import {
   clearAllNextStepRecommendations,
   deleteNextStepRecommendations,
+  getManualNextStepSnapshot,
   getNextStepSnapshot,
   hydrateNextStepRecommendations,
   invalidateNextStepRecommendations,
   nextStepEngineScope,
   nextStepScopeKey,
+  requestManualNextStepRecommendations,
   requestNextStepRecommendations,
   retryNextStepRecommendations,
   setNextStepCacheForTest,
@@ -601,4 +607,141 @@ test('restoreChatSnapshot keeps background pre-generation answerKey aligned with
     runs: [{ ...run, requestConfig: { modelKind: 'image' } }]
   }
   expect(extractCompletedNextStepContext(restoreChatSnapshot(imageSnapshot).messages, sessionId)).toBeNull()
+})
+
+test('extractNextStepContextForMessage extracts historical turns and canRequestNextStepSuggestions filters ineligible messages', () => {
+  const messages: ChatMessage[] = []
+  for (let i = 1; i <= 4; i += 1) {
+    messages.push(msg(`u-${i}`, 'user', `第 ${i} 轮提问`, { conversationId: `t-${i}` }))
+    messages.push(msg(`a-${i}`, 'assistant', `第 ${i} 轮回答`, { conversationId: `t-${i}` }))
+  }
+  const historical = extractNextStepContextForMessage(messages, 'session-h', 'a-2')
+  expect(historical).not.toBeNull()
+  expect(historical!.messageId).toBe('a-2')
+  expect(historical!.userPrompt).toBe('第 2 轮提问')
+  expect(historical!.assistantResponse).toBe('第 2 轮回答')
+  expect(historical!.previousRounds).toHaveLength(1)
+  expect(historical!.previousRounds[0].userPrompt).toBe('第 1 轮提问')
+  expect(extractNextStepContextForMessage(messages, 'session-h', 'missing')).toBeNull()
+
+  expect(canRequestNextStepSuggestions(msg('ok', 'assistant', '完成'))).toBe(true)
+  expect(canRequestNextStepSuggestions(msg('u', 'user', '提问'))).toBe(false)
+  expect(canRequestNextStepSuggestions(msg('run', 'assistant', '进行中', { status: 'streaming' }))).toBe(false)
+  expect(canRequestNextStepSuggestions(msg('err', 'assistant', '出错', { error: 'boom' }))).toBe(false)
+  expect(canRequestNextStepSuggestions(msg('peer', 'assistant', '协作', {
+    collaborationOrigin: { participantId: 'child:1', kind: 'subagent' } as ChatMessage['collaborationOrigin']
+  }))).toBe(false)
+  expect(canRequestNextStepSuggestions(msg('img', 'assistant', '画图', {
+    run: {
+      schemaVersion: 1,
+      runId: 'r-img',
+      turnId: 't-img',
+      sessionId: 'session-h',
+      status: 'succeeded',
+      version: 1,
+      seq: 1,
+      requestConfig: { modelKind: 'image' },
+      pending: []
+    } as ChatMessage['run']
+  }))).toBe(false)
+})
+
+test('manual mode uses relaxed prompt and temperature and retryNextStepRecommendations honors fallbackParams after hydrate', async () => {
+  const scope = '1:local:session-manual-latest'
+  const context = extractCompletedNextStepContext(
+    [msg('u-1', 'user', '对比两个方案'), msg('a-1', 'assistant', '方案一轻量，方案二扩展性强。')],
+    'session-manual-latest'
+  )!
+
+  const captured: Array<{ systemPrompt: string; temperature: number }> = []
+  setNextStepGeneratorForTest(async (input) => {
+    captured.push({ systemPrompt: input.systemPrompt, temperature: input.temperature })
+    if (captured.length === 1) return { text: '[]' }
+    if (captured.length === 2) {
+      return { text: JSON.stringify([{ id: 'm1', label: '细化方案一', userMessage: '请细化方案一的实现步骤。' }]) }
+    }
+    return { text: '[]' }
+  })
+
+  await requestNextStepRecommendations(scope, { context })
+  expect(captured[0]).toEqual({ systemPrompt: NEXT_STEP_SYSTEM_PROMPT, temperature: 0 })
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('empty')
+  expect(getNextStepSnapshot(scope, 'a-1').notice).toBe('暂时没有下一步建议')
+
+  await requestNextStepRecommendations(scope, { context }, { forceRetry: true, manual: true })
+  expect(captured[1]).toEqual({ systemPrompt: NEXT_STEP_MANUAL_SYSTEM_PROMPT, temperature: 0.4 })
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('ready')
+  expect(getNextStepSnapshot(scope, 'a-1').items[0].id).toBe('m1')
+
+  await requestNextStepRecommendations(scope, { context }, { forceRetry: true, manual: true })
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('empty')
+  expect(getNextStepSnapshot(scope, 'a-1').notice).toBe('暂未生成合适建议，可重新生成')
+
+  const cache: NextStepCacheBridge = {
+    async read() { return { hit: true, status: 'ready', items: [] } },
+    async write() {},
+    async invalidate() {},
+    async deleteSession() {}
+  }
+  setNextStepCacheForTest(cache)
+  clearAllNextStepRecommendations()
+  await hydrateNextStepRecommendations(scope, context)
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('empty')
+
+  setNextStepGeneratorForTest(async () => ({
+    text: JSON.stringify([{ id: 'r1', label: '重试恢复', userMessage: '请补充对比表。' }])
+  }))
+  await retryNextStepRecommendations(scope, 'a-1', { context })
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('ready')
+  expect(getNextStepSnapshot(scope, 'a-1').items[0].id).toBe('r1')
+})
+
+test('requestManualNextStepRecommendations isolates historical turns from latest auto bar, caches, forces refresh, and cleans up', async () => {
+  const scope = '1:local:session-history-suggest'
+  const messages = [
+    msg('u-1', 'user', '设计缓存键', { conversationId: 't-1' }),
+    msg('a-1', 'assistant', '使用 answerKey 哈希。', { conversationId: 't-1' }),
+    msg('u-2', 'user', '补充测试', { conversationId: 't-2' }),
+    msg('a-2', 'assistant', '已补充单测。', { conversationId: 't-2' })
+  ]
+  const histContext = extractNextStepContextForMessage(messages, 'session-history-suggest', 'a-1')!
+  const latestContext = extractCompletedNextStepContext(messages, 'session-history-suggest')!
+
+  let calls = 0
+  setNextStepGeneratorForTest(async (input) => {
+    calls += 1
+    if (input.userPrompt.includes('已补充单测')) {
+      return { text: JSON.stringify([{ id: 'auto-1', label: '自动建议', userMessage: '继续完善文档。' }]) }
+    }
+    if (calls === 2) {
+      return { text: JSON.stringify([{ id: 'hist-1', label: '历史建议一', userMessage: '分析哈希碰撞概率。' }]) }
+    }
+    if (calls === 3) throw new Error('temporary error')
+    return { text: JSON.stringify([{ id: 'hist-2', label: '历史建议二', userMessage: '对比 SHA-256 与 FNV。' }]) }
+  })
+
+  await requestNextStepRecommendations(scope, { context: latestContext })
+  expect(getNextStepSnapshot(scope, 'a-2').items[0].id).toBe('auto-1')
+
+  await requestManualNextStepRecommendations(scope, { context: histContext })
+  expect(getManualNextStepSnapshot(scope, 'a-1').phase).toBe('ready')
+  expect(getManualNextStepSnapshot(scope, 'a-1').items[0].id).toBe('hist-1')
+  expect(getNextStepSnapshot(scope, 'a-2').items[0].id).toBe('auto-1')
+
+  // Repeated open reuses cached historical result without invoking generator again.
+  await requestManualNextStepRecommendations(scope, { context: histContext })
+  expect(calls).toBe(2)
+
+  // Force refresh handles error cleanly.
+  await requestManualNextStepRecommendations(scope, { context: histContext }, { force: true })
+  expect(getManualNextStepSnapshot(scope, 'a-1').phase).toBe('error')
+  expect(getManualNextStepSnapshot(scope, 'a-1').notice).toBe('AI 建议生成失败')
+
+  // Subsequent force refresh recovers.
+  await requestManualNextStepRecommendations(scope, { context: histContext }, { force: true })
+  expect(getManualNextStepSnapshot(scope, 'a-1').phase).toBe('ready')
+  expect(getManualNextStepSnapshot(scope, 'a-1').items[0].id).toBe('hist-2')
+
+  deleteNextStepRecommendations(scope)
+  expect(getManualNextStepSnapshot(scope, 'a-1').phase).toBe('idle')
 })

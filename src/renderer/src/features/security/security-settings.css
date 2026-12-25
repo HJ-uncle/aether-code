@@ -1,5 +1,5 @@
 .security-section { display: grid; gap: 12px; min-width: 0; }
-.security-mode { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 68px; padding: 13px 16px; border: 0; background: transparent; color: var(--fg); font-family: var(--font-ui); text-align: left; cursor: pointer; }
+.security-mode { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 68px; padding: 13px 16px; border: 0; background: transparent; color: var(--fg); font-family: var(--font-ui); text-align: left; cursor: pointer; user-select: none; }
 .security-mode + .security-mode { border-top: 1px solid var(--border); }
 .security-mode:hover:not(:disabled) { background: var(--bg-hover); }
 .security-mode:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -3px; }
@@ -9,7 +9,7 @@
 .security-mode__copy > span { color: var(--fg-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .security-mode__radio { display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: var(--radius-round); }
 .security-mode[aria-checked='true'] .security-mode__radio { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-.security-mode-status { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-height: 20px; color: var(--fg-muted); font-size: 11px; line-height: 1.55; }
+.security-mode-status { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-height: 20px; color: var(--fg-muted); font-size: 11px; line-height: 1.55; user-select: none; }
 .security-mode-status > svg { flex: none; }
 .security-mode-status > span { flex: 1; }
 .security-filters { display: grid; grid-template-columns: minmax(0, 1fr) 130px; align-items: center; gap: 8px; }
@@ -126,6 +126,7 @@
   flex-wrap: wrap;
   gap: 8px;
   margin: 2px 4px -4px;
+  user-select: none;
 }
 .security-scope-heading--global {
   margin-top: 8px;
@@ -180,4 +181,5 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  user-select: none;
 }

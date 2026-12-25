@@ -24,7 +24,7 @@ export function CodeGraphSettingsView({ controller }: { controller: SessionContr
   const source = getEngineSource()
   const projectKey = path && isSharedGitWorkspace(path) ? normalizeGitWorkspaceKey(path) : path
   return <section className="cg-page">
-    <p>为当前项目建立索引，帮助 AI 查找定义、追踪调用关系并分析修改影响。</p>
+    <p>为当前项目建立索引，帮助具备「代码图查询」权限的 Agent 查找定义、追踪调用关系并分析修改影响。</p>
     {!ready ? <p>请先连接引擎。</p> : !path || !sessionId ? <p>打开项目会话后即可管理索引。</p> :
       <Project key={JSON.stringify([source, projectKey])} {...{ source, path, pathKey: projectKey ?? path, sessionId }} />}
   </section>

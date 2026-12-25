@@ -14,4 +14,5 @@
 .reference-directory__entry:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .reference-directory__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reference-directory__detail { color: var(--fg-muted); font-size: 12px; }
-.reference-directory__status { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px; color: var(--fg-muted); }
+.reference-directory__status { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px; color: var(--fg-muted); user-select: none; }
+.reference-directory__status[role="alert"] { user-select: text; }

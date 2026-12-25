@@ -1,4 +1,4 @@
-import { requestOrThrow } from '@renderer/core/engine/client'
+import { abortStream, onStreamEvent, requestOrThrow, startStream } from '@renderer/core/engine/client'
 import { getEngineStorageKey } from '@renderer/core/engine/source'
 import { toast } from '@renderer/core/toast'
 import type {
@@ -15,6 +15,7 @@ import type {
   OfflineQueueTask,
   PairingTicket,
   PeerMeshConfigPatch,
+  PeerMeshLocalEvent,
   PeerMeshStatus,
   PeerMeshSyncBatchResult,
   PeerMeshSyncInput,
@@ -71,6 +72,108 @@ async function meshApi<T>(
 
 export function getPeerMeshStatus(): Promise<PeerMeshStatus> {
   return meshApi<PeerMeshStatus>('GET', '/api/v1/mesh/local/status')
+}
+
+export function subscribePeerMeshEvents(
+  onEvent: (event: PeerMeshLocalEvent) => void,
+  onStateChange?: (state: 'connecting' | 'connected' | 'fallback') => void
+): () => void {
+  let disposed = false
+  let activeStreamId = ''
+  let reconnectTimer: number | null = null
+  let reconnectAttempt = 0
+  let deliveredAny = false
+
+  const clearReconnect = () => {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
+
+  const scheduleReconnect = () => {
+    if (disposed || reconnectTimer !== null) return
+    reconnectAttempt += 1
+    const delayMs = Math.min(8_000, 1_500 * reconnectAttempt)
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null
+      connect()
+    }, delayMs)
+  }
+
+  const stopStreamListener = onStreamEvent(ev => {
+    if (disposed || !activeStreamId || ev.streamId !== activeStreamId) return
+    if (ev.type === 'payload') {
+      const raw = ev.payload as unknown as Partial<PeerMeshLocalEvent> | undefined
+      if (raw && typeof raw === 'object' && typeof raw.kind === 'string') {
+        if (!deliveredAny) {
+          deliveredAny = true
+          reconnectAttempt = 0
+          onStateChange?.('connected')
+        }
+        onEvent(raw as PeerMeshLocalEvent)
+      }
+      return
+    }
+    if (ev.type === 'error') {
+      activeStreamId = ''
+      // Legacy engines without /mesh/local/events return 404: fall back cleanly to polling.
+      if (ev.status === 404 || ev.status === 405) {
+        onStateChange?.('fallback')
+        return
+      }
+      onStateChange?.('fallback')
+      scheduleReconnect()
+      return
+    }
+    if (ev.type === 'done') {
+      activeStreamId = ''
+      if (!disposed) {
+        onStateChange?.('fallback')
+        scheduleReconnect()
+      }
+    }
+  })
+
+  const connect = () => {
+    if (disposed) return
+    clearReconnect()
+    deliveredAny = false
+    const streamId = `mesh-events-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    activeStreamId = streamId
+    onStateChange?.('connecting')
+    void startStream({
+      streamId,
+      path: '/api/v1/mesh/local/events',
+      method: 'GET',
+      body: undefined
+    }).then(res => {
+      if (disposed || activeStreamId !== streamId) return
+      if (!res?.ok) {
+        activeStreamId = ''
+        onStateChange?.('fallback')
+        scheduleReconnect()
+      }
+    }).catch(() => {
+      if (disposed || activeStreamId !== streamId) return
+      activeStreamId = ''
+      onStateChange?.('fallback')
+      scheduleReconnect()
+    })
+  }
+
+  connect()
+
+  return () => {
+    disposed = true
+    clearReconnect()
+    stopStreamListener()
+    if (activeStreamId) {
+      const sid = activeStreamId
+      activeStreamId = ''
+      void abortStream(sid).catch(() => undefined)
+    }
+  }
 }
 
 export function configurePeerMesh(patch: PeerMeshConfigPatch): Promise<PeerMeshStatus> {

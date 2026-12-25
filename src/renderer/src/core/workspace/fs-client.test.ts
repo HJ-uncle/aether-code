@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { bindSessionWorkspace, captureSessionFileTarget, isOutsideWorkspaceError, readFile, resolveExistingSessionFilePath, sessionWorkspaceContext, unbindSessionWorkspace, waitForSessionBinding, writeExternalFile, writeFile, type SessionFileTarget } from './fs-client'
+import { bindSessionWorkspace, captureSessionFileTarget, isOutsideWorkspaceError, readFile, readSessionFile, readWorkspaceImageFile, resolveExistingSessionFilePath, saveSessionFile, sessionWorkspaceContext, unbindSessionWorkspace, waitForSessionBinding, workspaceRecoveryCandidates, writeExternalFile, writeFile, type SessionFileTarget } from './fs-client'
 
 const request = vi.hoisted(() => vi.fn())
 const engineState = vi.hoisted(() => ({ remote: false }))
@@ -9,6 +9,10 @@ const mockFs = vi.hoisted(() => ({
   writeFile: vi.fn(),
   writeExternalFile: vi.fn(),
   openInSystem: vi.fn(),
+}))
+const mockEngine = vi.hoisted(() => ({
+  readWorkspaceAttachment: vi.fn(),
+  saveWorkspaceFile: vi.fn(),
 }))
 vi.mock('../engine/client', () => ({ requestOrThrow: request }))
 vi.mock('../engine/source', () => ({
@@ -28,7 +32,8 @@ function gate() {
 beforeEach(() => {
   engineState.remote = false
   Object.values(mockFs).forEach(fn => fn.mockReset())
-  ;(globalThis as unknown as { window?: { aether: { fs: typeof mockFs } } }).window = { aether: { fs: mockFs } }
+  Object.values(mockEngine).forEach(fn => fn.mockReset())
+  ;(globalThis as unknown as { window?: { aether: { fs: typeof mockFs; engine: typeof mockEngine } } }).window = { aether: { fs: mockFs, engine: mockEngine } }
   let root = '/scratch'
   let epoch = 0
   request.mockReset().mockImplementation(async ({ method, body }) => {
@@ -187,4 +192,64 @@ it('allows reading and writing outside-workspace files on local engine while kee
   await expect(writeExternalFile(outsidePath, '{"a":4}')).rejects.toThrow('远端引擎不能编辑本机外部文件')
   expect(mockFs.readExternalFile).toHaveBeenCalledTimes(2)
   expect(mockFs.writeExternalFile).toHaveBeenCalledTimes(2)
+})
+
+it('normalizes harmless relative dot segments in session hints while still rejecting traversal', async () => {
+  request.mockImplementation(async ({ path, query }) => {
+    if (path === '/workspace/directory') {
+      return { root: 'D:/dev/aether-code', bindingEpoch: '1', entries: [] }
+    }
+    if (path === '/workspace/file/content') {
+      return { content: 'ok', isBinary: false, totalSize: 2, root: 'D:/dev/aether-code', bindingEpoch: '1' }
+    }
+    if (path === '/workspace/file/info') {
+      return { workspacePath: `D:/dev/aether-code/${query?.path}`, isDirectory: false, size: 2 }
+    }
+    throw new Error(`Unexpected request: ${path} ${JSON.stringify(query)}`)
+  })
+
+  const file = await readSessionFile('work-dot', './.e2e-tmp/peer-mesh-dual-e2e/01-host-realtime-paired.png', 'D:/dev/aether-code')
+  expect(file.path).toBe('D:/dev/aether-code/.e2e-tmp/peer-mesh-dual-e2e/01-host-realtime-paired.png')
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({
+    path: '/workspace/file/content',
+    query: expect.objectContaining({ path: '.e2e-tmp/peer-mesh-dual-e2e/01-host-realtime-paired.png' })
+  }))
+
+  const resolved = await resolveExistingSessionFilePath('work-dot', '././dir/./shot.png', 'D:/dev/aether-code')
+  expect(resolved.path).toBe('D:/dev/aether-code/dir/shot.png')
+
+  expect(workspaceRecoveryCandidates('./.e2e-tmp/shot.png', 'D:/dev/aether-code')[0]).toBe('D:/dev/aether-code/.e2e-tmp/shot.png')
+  expect(workspaceRecoveryCandidates('././dir/./shot.png', 'D:/dev/aether-code')[0]).toBe('D:/dev/aether-code/dir/shot.png')
+
+  for (const unsafe of ['../secret.png', './../secret.png', 'dir/./../secret.png', '%2e%2e/secret.png', '.', './']) {
+    await expect(readSessionFile('work-dot', unsafe, 'D:/dev/aether-code')).rejects.toThrow('任务文件路径无效')
+    expect(workspaceRecoveryCandidates(unsafe, 'D:/dev/aether-code')).toEqual([])
+  }
+  // `a:b.png` matches the Windows drive-letter guard and is also rejected strictly.
+  await expect(readSessionFile('work-dot', 'a:b.png', 'D:/dev/aether-code')).rejects.toThrow(/任务文件路径无效|文件不在当前任务工作区/)
+  expect(workspaceRecoveryCandidates('a:b.png', 'D:/dev/aether-code')).toEqual([])
+})
+
+it('normalizes relative dot segments for local readWorkspaceImageFile and previewTarget saveSessionFile', async () => {
+  mockEngine.readWorkspaceAttachment.mockResolvedValue(new Uint8Array([1, 2, 3]))
+  mockEngine.saveWorkspaceFile.mockResolvedValue({ saved: true })
+
+  const localImage = await readWorkspaceImageFile(undefined, '././dir/./shot.png', 'D:/dev/aether-code')
+  expect(localImage.path).toBe('D:/dev/aether-code/dir/shot.png')
+  expect(mockEngine.readWorkspaceAttachment).toHaveBeenCalledWith(expect.objectContaining({ path: 'dir/shot.png' }))
+  await expect(readWorkspaceImageFile(undefined, '%2e%2e/secret.png', 'D:/dev/aether-code')).rejects.toThrow('任务文件路径无效')
+  await expect(readWorkspaceImageFile(undefined, 'dir/./../secret.png', 'D:/dev/aether-code')).rejects.toThrow('任务文件路径无效')
+
+  const previewTarget: SessionFileTarget = {
+    key: '1:embedded:work-save:D:/dev/aether-code:1',
+    source: 1,
+    expectedEngine: { mode: 'embedded' },
+    sessionId: 'work-save',
+    root: 'D:/dev/aether-code',
+    bindingEpoch: '1',
+  }
+  await saveSessionFile('work-save', '././out/./video.mp4', undefined, previewTarget)
+  expect(mockEngine.saveWorkspaceFile).toHaveBeenCalledWith(expect.objectContaining({ path: 'out/video.mp4' }))
+  await expect(saveSessionFile('work-save', '%2e%2e/secret.mp4', undefined, previewTarget)).rejects.toThrow('任务文件路径无效')
+  await expect(saveSessionFile('work-save', 'out/./../secret.mp4', undefined, previewTarget)).rejects.toThrow('任务文件路径无效')
 })

@@ -39,7 +39,7 @@ export function PluginDeliveryCard({ card }: { card: PluginDeliveryCardData }): 
 
   const handleOpen = (): void => {
     if (card.primaryPageId) {
-      requestExtensionPage(`plugin:${card.pluginId}:page:${card.primaryPageId}`)
+      requestExtensionPage(`plugin:${card.pluginId}:${card.primaryPageId}`)
       return
     }
     requestExtensionPage(`plugin:${card.pluginId}`)

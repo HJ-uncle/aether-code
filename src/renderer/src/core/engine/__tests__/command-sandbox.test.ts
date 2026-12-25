@@ -9,13 +9,20 @@ const active: CommandSandboxStatus = {
 
 describe('command sandbox evidence', () => {
   it.each([
-    ['none', true, '禁止联网'], ['proxy-only', true, '仅策略代理'], ['full', false, '网络未隔离'],
-    ['full', true, '网络状态未知'], [undefined, true, '网络状态未知'], ['none', undefined, '网络状态未知'], ['proxy-only', false, '网络未隔离']
-  ] as const)('shows %s with networkIsolated=%s', (networkMode, networkIsolated, expected) => {
-    const badge = sandboxBadgeInfo({ ...active, networkMode, networkIsolated })!
-    expect(badge.label).toContain(expected)
-    expect(badge.title).toContain(expected)
+    ['none', true, '禁止联网', false],
+    ['proxy-only', true, '仅策略代理', false],
+    ['full', false, '网络未隔离', true],
+    ['full', true, '网络状态未知', true],
+    [undefined, true, '网络状态未知', true],
+    ['none', undefined, '网络状态未知', true],
+    ['proxy-only', false, '网络未隔离', true]
+  ] as const)('shows %s with networkIsolated=%s', (networkMode, networkIsolated, expected, warning) => {
+    const status = { ...active, networkMode, networkIsolated }
+    const badge = sandboxBadgeInfo(status)!
+    expect(badge).toMatchObject({ label: `只读 · ${expected}`, warning })
+    expect(badge.title).toContain(badge.label)
     expect(badge.title).toContain('Windows AppContainer')
+    expect(sandboxBadgeInfo({ ...status, fsMode: 'workspace-write' })).toMatchObject({ label: `工作区可写 · ${expected}`, warning })
   })
   it('does not infer read-only from a restricted process or expose secrets in fallback diagnostics', () => {
     const restricted = sandboxBadgeInfo({ ...active, fsMode: undefined, effectiveMode: 'restricted' })!
@@ -34,6 +41,5 @@ describe('command sandbox evidence', () => {
     expect(fallback.label).toContain('未生效')
     expect(fallback.title).toContain('SANDBOX_UNAVAILABLE')
     expect(fallback.warning).toBe(true)
-    expect(sandboxBadgeInfo({ ...active, fsMode: 'workspace-write', networkMode: 'proxy-only' })?.label).toContain('工作区可写')
   })
 })

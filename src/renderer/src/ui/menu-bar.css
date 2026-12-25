@@ -60,6 +60,7 @@
 .menu-bar__dropdown,
 .menu-bar__submenu {
   box-shadow: none;
+  user-select: none;
 }
 .menu-bar__group-label {
   padding: var(--space-2) var(--space-2) var(--space-1);

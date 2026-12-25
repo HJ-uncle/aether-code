@@ -4,7 +4,9 @@ import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '
 import type { ImageBatch } from '@shared/root-run'
 import { extensionOf, formatSize } from '@renderer/core/editor/preview'
 import { Dialog } from '@renderer/ui/Dialog'
+import { ActionMenu } from '@renderer/ui/ActionMenu'
 import { Icon } from '@renderer/ui/icons'
+import { useExtensionContext, useExtensionMenuItems } from '../extensions'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { FileGlyph } from '../explorer/FileGlyph'
@@ -336,6 +338,14 @@ function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalR
     finally { setDownloading(false) }
   }
   const open = (): void => { if (onOpenItem) onOpenItem(result, item); else setExpanded(true) }
+  const baseExtensionContext = useExtensionContext()
+  const pluginArtifactItems = useExtensionMenuItems('artifact.actions', {
+    ...baseExtensionContext,
+    sessionId: result.sessionId || baseExtensionContext.sessionId,
+    filePath: item.path,
+    artifactName: item.name,
+    mimeType: item.mimeType,
+  })
   const documentMenu: DocumentMenuOptions = {
     identity: `${source}:${result.sessionId}:${result.runId}:${item.assetId}`, path: item.path,
     active: active && current, hasContent: false,
@@ -374,6 +384,8 @@ function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalR
       {publishedMediaFormat(item) && canvas?.sessionId === result.sessionId ? <button type="button"
         className="work-final-deliverable__action" aria-label={`在画布中查看 ${item.name}`} title="在画布中查看"
         disabled={!active || !current} onClick={() => canvas.revealMedia(result, item)}>画布</button> : null}
+      {pluginArtifactItems.length ? <ActionMenu label={`${item.name} 插件操作`} disabled={!active || !current}
+        items={pluginArtifactItems.map(entry => ({ id: entry.id, label: entry.label, icon: 'puzzle' as const, disabled: entry.disabled, onSelect: entry.onSelect }))} /> : null}
     </div>
     <Dialog title={item.name} width={960} className="modal--final-result-file"
       open={expanded && active && current} onClose={() => setExpanded(false)}>

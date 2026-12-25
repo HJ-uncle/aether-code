@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import type { ChatAttachment } from '../../core/engine/useChat'
 import { mimeFor } from '../../core/editor/preview'
 import { fileTreePathKey, isFileTreePathWithin } from '../../core/workspace/file-tree-memory'
@@ -7,7 +8,7 @@ import type { SessionDraft } from '../sessions/state'
 const fileSources = new Set(['file', 'dir', 'code', 'terminal'])
 const absolute = (path: string): boolean => /^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(path)
 export function workspaceReferencePath(root: string, path: string): string {
-  return absolute(path) ? path : `${root.replace(/[\\/]+$/, '')}/${path.replace(/^\.\//, '')}`
+  return absolute(path) ? path : `${root.replace(/[\\/]+$/, '')}/${normalizeRelativeDotSegments(path)}`
 }
 
 export function workspaceTransferRelativePath(root: string, path: string): string {

@@ -24,7 +24,7 @@
 .work-subagent-card__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .work-subagent-card__role { flex-shrink: 0; color: var(--fg-muted); font-size: 11px; }
 .work-subagent-card__timing { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.work-subagent-card__status { display: inline-flex; align-items: center; gap: var(--space-1); justify-self: end; color: var(--fg-muted); font-size: 12px; white-space: nowrap; }
+.work-subagent-card__status { display: inline-flex; align-items: center; gap: var(--space-1); justify-self: end; color: var(--fg-muted); font-size: 12px; white-space: nowrap; user-select: none; }
 .work-subagent-card__status--failed { color: var(--danger); }
 @container (max-width: 480px) {
   .work-subagent-card__open { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); row-gap: 2px; padding-block: var(--space-2); }

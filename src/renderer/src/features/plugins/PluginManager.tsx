@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { request, requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource, isRemoteEngine } from '@renderer/core/engine/source'
-import { getPluginTemplate, installPluginImport, listPluginTemplates, listPlugins, parsePluginDraft, pluginExampleArgs, pluginPath, type PluginRecord, type PluginImport, type PluginTemplate, type PluginTemplateSummary } from '@renderer/core/engine/plugins'
+import { exportPluginArchiveZip, getPluginTemplate, installPluginImport, listPluginTemplates, listPlugins, parsePluginDraft, pluginExampleArgs, pluginPath, type PluginRecord, type PluginImport, type PluginTemplate, type PluginTemplateSummary } from '@renderer/core/engine/plugins'
+import { requestExtensionPage } from '../extensions/navigation'
 import { notifyResourceCatalogueChanged, subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
 import { toast } from '@renderer/core/toast'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
@@ -15,7 +16,7 @@ import { PluginRunner } from './PluginRunner'
 import { PluginArchiveImport } from './PluginArchiveImport'
 import { PluginDevelopmentMode } from './PluginDevelopmentMode'
 import { PluginPermissions } from './PluginPermissions'
-import { PluginMarket } from './PluginMarket'
+import { PluginSettingsForm } from './PluginSettingsForm'
 import { PluginDiagnostics } from './PluginDiagnostics'
 import { defaultImportPermissions, groupCapabilitiesByRisk, permissionLabelOf } from './plugin-permission-groups'
 import './plugin-manager.css'
@@ -39,7 +40,7 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
   const [editor, setEditor] = useState<Editor | null>(null), [tab, setTab] = useState<Tab>('overview'), [file, setFile] = useState('')
   const [application, setApplication] = useState<{ id: string; name: string; revision: number } | null>(null)
   const [development, setDevelopment] = useState(false)
-  const [selectionMode, setSelectionMode] = useState<'delete' | null>(null), [selection, setSelection] = useState<string[]>([])
+  const [selectionMode, setSelectionMode] = useState<'delete' | 'permissions' | null>(null), [selection, setSelection] = useState<string[]>([])
   const deleting = useRef(false), catalogueDirty = useRef(false)
   const [templates, setTemplates] = useState<PluginTemplateSummary[]>([])
   const [testTool, setTestTool] = useState(''), [testArgs, setTestArgs] = useState('{}'), [testOutput, setTestOutput] = useState('')
@@ -53,7 +54,6 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
   const [studioMode, setStudioMode] = useState(false)
   const [editorCodeMode, setEditorCodeMode] = useState(false)
   const [showDiagnostics, setShowDiagnostics] = useState(false)
-  const [listView, setListView] = useState<'installed' | 'discover'>('installed')
   const current = useCallback(() => mounted.current && source === getEngineSource(), [source])
   const updateBusy = useCallback((value: boolean): void => { if (current()) setBusy(value) }, [current])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++ } }, [])
@@ -113,6 +113,12 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
   const launch = (plugin: PluginRecord): void => {
     if (busy || !current()) return
     if (!plugin.enabled || !plugin.publishedRevision) { void open(plugin); return }
+    const primaryCustomPage = plugin.manifest?.contributes?.pages?.find(page => page.kind === 'native' || page.kind === 'webview')
+    if (primaryCustomPage) {
+      endSelection()
+      requestExtensionPage(`plugin:${plugin.id}:${primaryCustomPage.id}`)
+      return
+    }
     endSelection(); setApplication({ id: plugin.id, name: plugin.name, revision: plugin.publishedRevision }); setEditor(null); setError('')
   }
   useEffect(() => {
@@ -141,7 +147,7 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
   }
   const exportArchive = async (): Promise<void> => {
     if (!editor?.id || changed) throw new Error('请先保存当前草稿，再导出。')
-    const { archive } = await requestOrThrow<{ archive: { fileName: string; base64: string; sha256: string; revision: number } }>({ method: 'GET', path: `/plugins/project/exports/${encodeURIComponent(editor.id)}?revision=${editor.revision}` })
+    const archive = await exportPluginArchiveZip(editor.id, editor.revision)
     if (!current()) return
     const bytes = Uint8Array.from(atob(archive.base64), character => character.charCodeAt(0))
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })), anchor = document.createElement('a')
@@ -401,6 +407,7 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
         </div>
         <div className="work-plugins__editor">
           {tools.length > 0 ? <p className="work-plugins__note">包含工具：{tools.map(t => t.name).join('、')}</p> : null}
+          {editor.record.manifest?.settingsSchema ? <PluginSettingsForm key={`settings:${editor.id}:${editor.record.revision}`} pluginId={editor.id!} pluginName={editor.record.name} /> : null}
           <PluginPermissions key={editor.id} plugins={[editor.record]} onUpdated={permissionsUpdated} onBusyChange={updateBusy} />
           <details style={{ marginTop: 18 }}>
             <summary>版本与来源（r{editor.record.revision}）</summary>
@@ -413,24 +420,23 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
       <div className="work-plugins__editor-shell"><div className="work-plugins__editor-bar"><span className="work-plugins__editor-state"><i aria-hidden="true" />{editor.record?.publishedRevision ? `已发布 r${editor.record.publishedRevision}${editor.record.enabled ? ' · 已启用' : ' · 已停用'}` : '尚未发布'}{changed ? ' · 有未保存修改' : ''}</span><div className="work-plugins__actions">{editor.id ? <button type="button" className="btn btn--ghost" disabled={busy || Boolean(changed)} onClick={() => setEditorCodeMode(false)}>返回简洁设置</button> : null}<button type="button" className="btn btn--icon btn--ghost" aria-label="导出插件 ZIP" title={!editor.id || changed ? '先保存草稿，再导出 ZIP' : `导出 r${editor.revision} 插件 ZIP`} disabled={busy || !editor.id || Boolean(changed)} onClick={() => { void run(exportArchive) }}><Icon name="download" size={17} /></button><button type="button" className="btn" disabled={busy || (!changed && Boolean(editor.id))} onClick={() => { void run(save) }}>保存草稿</button><button type="button" className="btn btn--primary" disabled={busy || !editor.id || Boolean(changed)} onClick={() => { void run(publish) }}>发布并启用</button></div></div>
       <div className="work-plugins__segments" role="tablist" aria-label="插件开发">{(['overview', 'code', 'test'] as const).map(value => <button key={value} type="button" role="tab" aria-selected={tab === value} disabled={busy} onClick={() => setTab(value)}>{({ overview: '设置与权限', code: '代码', test: '测试' })[value]}</button>)}</div>
       <div className="work-plugins__editor" role="tabpanel" aria-label={{ overview: '设置与权限', code: '代码', test: '测试' }[tab]}>
-        {tab === 'overview' ? <>{!editor.id && editor.template ? <><label className="work-plugins__field"><span>官方模板</span><Select ariaLabel="官方模板" value={editor.template.id} disabled={busy} options={templates.map(template => ({ value: template.id, label: template.name, description: template.description }))} onChange={value => { void changeTemplate(value) }} /></label><p className="work-plugins__note">{editor.template.description}</p></> : null}{!manifest ? <p role="alert">清单 JSON 无效，请在「代码 → aether-plugin.json」中修正。</p> : <><div className="work-plugins__two">{[['name', '名称'], ['id', '标识'], ['version', '版本']].map(([key, label]) => <label className="work-plugins__field" key={key}><span>{label}</span><input className="ui-input" value={String(manifest[key] ?? '')} disabled={busy || (key === 'id' && Boolean(editor.id))} onChange={event => patchManifest(key, event.target.value)} /></label>)}</div><label className="work-plugins__field"><span>用途</span><textarea className="ui-input" rows={2} value={String(manifest.description ?? '')} disabled={busy} onChange={event => patchManifest('description', event.target.value)} /></label></>}{editor.record ? <div style={{ marginTop: 14 }}><PluginPermissions key={editor.id} plugins={[editor.record]} disabled={Boolean(changed)} onUpdated={permissionsUpdated} onBusyChange={updateBusy} />{changed ? <p className="work-plugins__note">先保存草稿，再调整权限。</p> : null}</div> : null}{editor.record ? <details style={{ marginTop: 16 }}><summary>版本历史（r{editor.record.revision}）</summary><ul className="work-plugins__versions">{(editor.record.revisions ?? []).map(version => <li key={version.revision}><strong>r{version.revision}</strong><span>{version.revision === editor.record?.publishedRevision ? '已发布' : '草稿'}</span><code title={version.hash}>{version.hash.slice(0, 22)}</code></li>)}</ul>{editor.record.source ? <pre>{JSON.stringify(editor.record.source, null, 2)}</pre> : null}</details> : null}</> : null}
+        {tab === 'overview' ? <>{!editor.id && editor.template ? <><label className="work-plugins__field"><span>官方模板</span><Select ariaLabel="官方模板" value={editor.template.id} disabled={busy} options={templates.map(template => ({ value: template.id, label: template.name, description: template.description }))} onChange={value => { void changeTemplate(value) }} /></label><p className="work-plugins__note">{editor.template.description}</p></> : null}{!manifest ? <p role="alert">清单 JSON 无效，请在「代码 → aether-plugin.json」中修正。</p> : <><div className="work-plugins__two">{[['name', '名称'], ['id', '标识'], ['version', '版本']].map(([key, label]) => <label className="work-plugins__field" key={key}><span>{label}</span><input className="ui-input" value={String(manifest[key] ?? '')} disabled={busy || (key === 'id' && Boolean(editor.id))} onChange={event => patchManifest(key, event.target.value)} /></label>)}</div><label className="work-plugins__field"><span>用途</span><textarea className="ui-input" rows={2} value={String(manifest.description ?? '')} disabled={busy} onChange={event => patchManifest('description', event.target.value)} /></label></>}{editor.record?.manifest?.settingsSchema ? <PluginSettingsForm key={`code-settings:${editor.id}:${editor.record.revision}`} pluginId={editor.id!} pluginName={editor.record.name} disabled={Boolean(changed)} /> : null}{editor.record ? <div style={{ marginTop: 14 }}><PluginPermissions key={editor.id} plugins={[editor.record]} disabled={Boolean(changed)} onUpdated={permissionsUpdated} onBusyChange={updateBusy} />{changed ? <p className="work-plugins__note">先保存草稿，再调整权限。</p> : null}</div> : null}{editor.record ? <details style={{ marginTop: 16 }}><summary>版本历史（r{editor.record.revision}）</summary><ul className="work-plugins__versions">{(editor.record.revisions ?? []).map(version => <li key={version.revision}><strong>r{version.revision}</strong><span>{version.revision === editor.record?.publishedRevision ? '已发布' : '草稿'}</span><code title={version.hash}>{version.hash.slice(0, 22)}</code></li>)}</ul>{editor.record.source ? <pre>{JSON.stringify(editor.record.source, null, 2)}</pre> : null}</details> : null}</> : null}
         {tab === 'code' ? <><div className="work-plugins__source-bar"><label><span className="sr-only">文件</span><Select ariaLabel="选择文件" value={file} disabled={busy} options={[{ value: ROOT_MANIFEST, label: `${ROOT_MANIFEST}（插件清单）` }, ...Object.keys(editor.files).filter(path => path !== ROOT_MANIFEST).map(path => ({ value: path, label: path }))]} onChange={setFile} /></label><button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { let index = 1; while (editor.files[`tools/tool-${index}.ts`] !== undefined) index++; const path = `tools/tool-${index}.ts`; setEditor({ ...editor, files: { ...editor.files, [path]: '' } }); setFile(path) }}>添加文件</button><button type="button" className="btn btn--ghost" disabled={busy || !file || file === ROOT_MANIFEST || Object.keys(editor.files).length < 1} onClick={() => { const files = { ...editor.files }; delete files[file]; setEditor({ ...editor, files }); setFile(firstSource(files) || ROOT_MANIFEST) }}>移除文件</button></div><textarea className="ui-input work-plugins__code" aria-label={`代码 ${file}`} spellCheck={false} value={file === ROOT_MANIFEST ? editor.manifest : editor.files[file] ?? ''} disabled={busy || !file} onChange={event => { if (file === ROOT_MANIFEST) setEditor({ ...editor, manifest: event.target.value }); else setEditor({ ...editor, files: { ...editor.files, [file]: event.target.value } }) }} /><p className="work-plugins__note">{file === ROOT_MANIFEST ? '直接编辑插件清单 JSON，保存草稿后同步生效。' : '支持 Node 24 原生 TypeScript（.ts/.mts）与 $AE.defineTools() 单文件多工具。'}</p></> : null}
         {tab === 'test' ? <><p className="work-plugins__note">测试会运行已保存的插件代码（独立进程）。</p><label className="work-plugins__field"><span>测试工具</span><Select ariaLabel="测试工具" value={testTool} disabled={busy} options={tools.map(tool => ({ value: tool.name, label: tool.name }))} onChange={value => { setTestTool(value); setTestArgs(pluginExampleArgs(editor.files, value)); setTestOutput('') }} /></label><label className="work-plugins__field"><span>参数 JSON</span><textarea className="ui-input work-plugins__args" aria-label="测试参数 JSON" value={testArgs} disabled={busy} onChange={event => setTestArgs(event.target.value)} /></label><button type="button" className="btn" disabled={busy || !editor.id || Boolean(changed) || !testTool || !tools.some(tool => tool.name === testTool)} onClick={() => { void run(async () => { const result = await requestOrThrow({ method: 'POST', path: `${pluginPath(editor.id!)}/test`, body: { revision: editor.revision, tool: testTool, args: JSON.parse(testArgs) } }); if (current()) setTestOutput(JSON.stringify(result, null, 2)) }) }}>运行测试</button>{testOutput ? <pre className="work-plugins__result" aria-label="插件测试结果">{testOutput}</pre> : null}</> : null}
       </div></div>
-    </> : <><div className="work-plugins__segments" role="tablist" aria-label="插件视图" style={{ marginBottom: 12 }}>
-      <button type="button" role="tab" aria-selected={listView === 'installed'} disabled={busy} onClick={() => setListView('installed')}>已安装（{plugins.length}）</button>
-      <button type="button" role="tab" aria-selected={listView === 'discover'} disabled={busy} onClick={() => setListView('discover')}>发现</button>
-    </div>
-      {listView === 'discover' ? <PluginMarket ready={ready} busy={busy} onBusyChange={updateBusy} onPreviewReady={job => { setImporting(true); setImportSource('github'); syncImportSelection(job); setListView('installed') }} /> : <>
+    </> : <>
       <div className="work-plugins__toolbar">
       <label className="work-plugins__search ui-input-shell"><Icon name="search" size={16} /><input className="ui-input-field" aria-label="搜索插件" value={query} placeholder="搜索插件" disabled={busy} onChange={event => { setQuery(event.target.value); setSelection([]) }} /></label>
       <div className="work-plugins__actions">
-        {selectionMode === 'delete' ? <>
+        {selectionMode ? <>
           <label className="work-plugins__selection"><SelectionCheckbox label="全选当前结果" checked={Boolean(filtered.length) && selectedVisible === filtered.length} mixed={selectedVisible > 0 && selectedVisible < filtered.length} disabled={busy || loading || !filtered.length} onChange={toggleAll} /><span>已选择 {selectedPlugins.length} 个插件</span></label>
-          <button type="button" className="btn btn--icon btn--ghost work-plugins__delete" aria-label="删除所选插件" title="删除所选插件" disabled={busy || loading || !selectedPlugins.length} onClick={() => { void removeSelected() }}><Icon name="trash" size={16} /></button>
+          {selectionMode === 'delete' ? <button type="button" className="btn btn--icon btn--ghost work-plugins__delete" aria-label="删除所选插件" title="删除所选插件" disabled={busy || loading || !selectedPlugins.length} onClick={() => { void removeSelected() }}><Icon name="trash" size={16} /></button> : null}
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={endSelection}>完成</button>
         </> : <>
-          {plugins.length > 1 ? <button type="button" className="btn btn--ghost" disabled={busy || loading} onClick={() => { setSelectionMode('delete'); setSelection([]) }}><Icon name="checkbox-multiple-marked-outline" size={16} />批量删除</button> : null}
+          {plugins.length > 1 ? <>
+            <button type="button" className="btn btn--ghost" disabled={busy || loading} onClick={() => { setSelectionMode('permissions'); setSelection([]) }}><Icon name="shield" size={16} />权限管理</button>
+            <button type="button" className="btn btn--ghost" disabled={busy || loading} onClick={() => { setSelectionMode('delete'); setSelection([]) }}><Icon name="checkbox-multiple-marked-outline" size={16} />批量删除</button>
+          </> : null}
         </>}
         <button type="button" className="btn btn--icon btn--ghost work-plugins__refresh" aria-label="刷新插件" title="刷新插件" disabled={loading || busy} onClick={refreshAll}><Icon name="refresh" size={16} /></button>
       </div>
@@ -440,8 +446,8 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
         <button type="button" className="work-plugins__row" aria-label={`${selectionMode ? '勾选插件' : '打开插件'} ${plugin.name}`} aria-pressed={selectionMode ? selection.includes(plugin.id) : undefined} disabled={busy} onClick={() => selectionMode ? toggleSelection(plugin.id) : launch(plugin)}><Icon name="puzzle" size={20} /><span className="work-plugins__copy"><strong>{plugin.name}</strong><span>{plugin.description}</span></span><small>{plugin.publishedRevision ? plugin.enabled ? '已启用' : '已停用' : '草稿'}</small></button>
         {!selectionMode ? <>{plugin.publishedRevision ? <>{plugin.revision > plugin.publishedRevision ? <button type="button" className="btn btn--sm work-plugins__publish" disabled={busy} onClick={() => publishPlugin(plugin)}>发布 r{plugin.revision}</button> : null}<Toggle label={`启用插件 ${plugin.name}`} checked={plugin.enabled} disabled={busy} onChange={enabled => toggle(plugin, enabled)} /></> : <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={() => publishPlugin(plugin)}>发布并启用</button>}<button type="button" className="btn btn--ghost" aria-label={`设置插件 ${plugin.name}`} title={studioMode ? '编辑插件' : '插件设置与权限'} disabled={busy} onClick={() => { void open(plugin) }}><Icon name={studioMode ? 'file-edit-outline' : 'settings'} size={16} /></button><button type="button" className="btn btn--ghost work-plugins__delete" aria-label={`删除插件 ${plugin.name}`} title="删除插件" disabled={busy} onClick={() => { void remove(plugin) }}><Icon name="trash" size={16} /></button></> : null}
       </li>)}</ul>
-        : <div className="work-plugins__empty"><Icon name="puzzle" size={32} /><h2>{query ? '没有匹配的插件' : '添加你的第一项能力'}</h2><p>{query ? '尝试其他名称或用途。' : '导入插件、从发现市场安装，或交给 AI 一句话生成。'}</p></div>}
-      </>}
+        : <div className="work-plugins__empty"><Icon name="puzzle" size={32} /><h2>{query ? '没有匹配的插件' : '添加你的第一项能力'}</h2><p>{query ? '尝试其他名称或用途。' : '导入本地插件、从 GitHub 安装，或交给 AI 一句话生成。'}</p></div>}
+      {selectionMode === 'permissions' && selectedPlugins.length > 0 ? <div className="work-plugins__surface" style={{ marginTop: 14 }}><PluginPermissions key={selectedPlugins.map(p => p.id).join(',')} plugins={selectedPlugins} onUpdated={permissionsUpdated} onBusyChange={updateBusy} /></div> : null}
     </>}
   </section>
 }

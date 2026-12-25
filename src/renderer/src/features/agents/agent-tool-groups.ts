@@ -53,7 +53,19 @@ const builtinGroups: ReadonlyArray<readonly [AgentToolCategory, readonly string[
       'deliver_files'
     ]
   ],
-  ['terminal', ['execute_cmd', 'command_output', 'cancel_command', 'run_command', 'exec_command']],
+  [
+    'terminal',
+    [
+      'execute_cmd',
+      'command_output',
+      'wait_command',
+      'wait_commands',
+      'cancel_command',
+      'write_command_stdin',
+      'run_command',
+      'exec_command'
+    ]
+  ],
   [
     'web',
     [
@@ -93,6 +105,8 @@ const builtinGroups: ReadonlyArray<readonly [AgentToolCategory, readonly string[
       'subagent_followup',
       'subagent_request_input',
       'subagent_read_result',
+      'subagent_message',
+      'report_to_parent',
       'report_artifacts'
     ]
   ],
@@ -110,7 +124,7 @@ const builtinGroups: ReadonlyArray<readonly [AgentToolCategory, readonly string[
       'search_history'
     ]
   ],
-  ['automation', ['cron_list', 'cron_preview', 'cron_create', 'cron_update', 'cron_delete']],
+  ['automation', ['cron_capabilities', 'cron_list', 'cron_preview', 'cron_create', 'cron_update', 'cron_delete']],
   [
     'tasks',
     [

@@ -150,6 +150,100 @@ export function shouldSkipCachedView(snapshot: SessionViewSnapshot, options?: Ca
     ))
 }
 
+function terminalRootRunStatus(options?: CachedViewOptions): RootRunStatus {
+  const activityStatus = options?.activity?.status
+  if (
+    activityStatus === 'succeeded' ||
+    activityStatus === 'failed' ||
+    activityStatus === 'cancelled' ||
+    activityStatus === 'interrupted'
+  ) {
+    return activityStatus
+  }
+  switch (options?.status) {
+    case 'error':
+      return 'failed'
+    case 'stopped':
+      return 'cancelled'
+    case 'interrupted':
+      return 'interrupted'
+    default:
+      return 'succeeded'
+  }
+}
+
+function settleLiveRun(run: RootRun, settledStatus: RootRunStatus): RootRun {
+  const live = run.status === 'running' || run.status === 'waiting'
+  const hasPending = run.pending.some(item => item.status === 'pending')
+  if (!live && !hasPending) return run
+  return {
+    ...run,
+    status: live ? settledStatus : run.status,
+    pending: hasPending ? run.pending.filter(item => item.status !== 'pending') : run.pending
+  }
+}
+
+/**
+ * Prepare a cached view for synchronous hydration.
+ *
+ * When a background session has already reached a terminal state (e.g. done)
+ * while its cached view was captured mid-stream, strip all obsolete live
+ * controls/spinners/pending prompts so we can enter the target session in the
+ * same frame and let reconcileCachedView swap in the final transcript in place.
+ */
+export function sanitizeCachedViewForHydration(
+  snapshot: SessionViewSnapshot,
+  options?: CachedViewOptions
+): { snapshot: SessionViewSnapshot; sanitized: boolean } | null {
+  if (!shouldSkipCachedView(snapshot, options)) {
+    return { snapshot, sanitized: false }
+  }
+  const activity = options?.activity
+  const status = activity?.status ?? options?.status
+  const terminal = status !== undefined && status !== 'running' && status !== 'waiting' && status !== 'draft'
+  if (!terminal || snapshot.messages.length === 0) return null
+
+  const settledRunStatus = terminalRootRunStatus(options)
+  const rootRuns = snapshot.rootRuns.map(run => settleLiveRun(run, settledRunStatus))
+  const messages = snapshot.messages.map(message => {
+    if (message.role !== 'assistant') return message
+    const settledRun = message.run ? settleLiveRun(message.run, settledRunStatus) : message.run
+    const hasLiveTool = message.tools.some(tool => tool.state === 'running' || tool.state === 'waiting')
+    const settledTools = hasLiveTool
+      ? message.tools.map(tool => (tool.state === 'running' || tool.state === 'waiting' ? { ...tool, state: 'done' as const } : tool))
+      : message.tools
+    const hasStalePending = Boolean(message.pending && message.pending.status !== 'answered' && message.answered === undefined)
+    const hasStaleInteraction = Boolean(message.interactions?.some(item => item.status === 'pending'))
+    const settledInteractions = hasStaleInteraction
+      ? message.interactions!.filter(item => item.status !== 'pending')
+      : message.interactions
+    const needsStatusSettle = message.status === 'streaming' || message.status === 'waiting'
+    if (!needsStatusSettle && settledRun === message.run && !hasLiveTool && !hasStalePending && !hasStaleInteraction) {
+      return message
+    }
+    return {
+      ...message,
+      status: needsStatusSettle ? ('done' as const) : message.status,
+      ...(hasStalePending ? { pending: undefined } : {}),
+      ...(hasStaleInteraction ? { interactions: settledInteractions?.length ? settledInteractions : undefined } : {}),
+      ...(hasLiveTool ? { tools: settledTools } : {}),
+      ...(settledRun !== message.run ? { run: settledRun } : {})
+    }
+  })
+
+  return {
+    sanitized: true,
+    snapshot: {
+      ...snapshot,
+      messages,
+      rootRuns,
+      activeRunId: null,
+      streaming: false,
+      stale: true
+    }
+  }
+}
+
 export function fingerprintMatchesRootRun(
   fingerprint: SessionViewVersionFingerprint,
   run: RootRun | undefined

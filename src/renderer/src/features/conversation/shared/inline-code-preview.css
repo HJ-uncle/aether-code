@@ -150,6 +150,7 @@
   font-size: 12px;
   color: var(--fg-muted);
 }
+.inline-preview__skeleton { user-select: none; }
 
 .inline-preview__error--stack {
   flex-direction: column;

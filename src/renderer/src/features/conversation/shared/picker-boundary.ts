@@ -1,6 +1,6 @@
 import { isPluginToolkitId, isToolkitNameQuery, type SessionToolkit } from '@shared/toolkits'
 
-export type ResourceKind = 'skill' | 'mcp' | 'toolkit' | 'kb'
+export type ResourceKind = 'skill' | 'mcp' | 'toolkit' | 'kb' | 'plugin-command'
 
 export interface ResourceItem {
   kind: ResourceKind
@@ -22,10 +22,11 @@ export const RESOURCE_GROUPS: ReadonlyArray<{ kind: ResourceKind; label: string 
   { kind: 'skill', label: '技能' },
   { kind: 'mcp', label: '外部服务（MCP）' },
   { kind: 'toolkit', label: '工具包与插件' },
+  { kind: 'plugin-command', label: '插件命令' },
   { kind: 'kb', label: '知识库' }
 ]
 
-const CATEGORY_QUERY_RE = /^(skill|skills|技能|mcp|外部服务|toolkit|toolkits|工具包|plugin|plugins|插件|kb|knowledge|知识库)(?:(?::|\s+)(.*))?$/
+const CATEGORY_QUERY_RE = /^(skill|skills|技能|mcp|外部服务|toolkit|toolkits|工具包|plugin|plugins|插件|command|commands|cmd|命令|kb|knowledge|知识库)(?:(?::|\s+)(.*))?$/
 const EXPLICIT_MENTION_TOOLKIT_RE = /^toolkit(?:(?::|[ \u00a0\u3000]+)(.*))?$/i
 
 function normalizeKeyword(value: string): string {
@@ -37,7 +38,9 @@ function resourceSearchText(item: ResourceItem): string {
     ? item.toolkitSource === 'plugin' || isPluginToolkitId(item.id)
       ? '已安装插件 插件工具包 plugin toolkit'
       : '平台管理能力 内置工具包 toolkit'
-    : ''
+    : item.kind === 'plugin-command'
+      ? '插件命令 plugin command cmd'
+      : ''
   return `${item.label} ${item.id} ${item.description ?? ''} ${extra}`.toLocaleLowerCase()
 }
 
@@ -69,10 +72,14 @@ export function filterResourceItems(items: readonly ResourceItem[], query: strin
     const rest = category[2]?.trim() ?? ''
     if (['plugin', 'plugins', '插件'].includes(prefix)) {
       return items.filter(item =>
-        item.kind === 'toolkit' &&
-        (item.toolkitSource === 'plugin' || isPluginToolkitId(item.id) || item.id === 'plugin-management') &&
+        (item.kind === 'plugin-command' ||
+          (item.kind === 'toolkit' &&
+            (item.toolkitSource === 'plugin' || isPluginToolkitId(item.id) || item.id === 'plugin-management'))) &&
         (!rest || resourceSearchText(item).includes(rest))
       )
+    }
+    if (['command', 'commands', 'cmd', '命令'].includes(prefix)) {
+      return items.filter(item => item.kind === 'plugin-command' && (!rest || resourceSearchText(item).includes(rest)))
     }
     const kind: ResourceKind =
       prefix === 'mcp' || prefix === '外部服务' ? 'mcp'

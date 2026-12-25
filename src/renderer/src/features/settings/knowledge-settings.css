@@ -57,7 +57,7 @@
 .resource-editor textarea.knowledge-content-editor { min-height: 220px; }
 .knowledge-form-feedback,
 .knowledge-size-hint { grid-column: 1 / -1; }
-.knowledge-size-hint { margin: -6px 0 0; color: var(--fg-muted); font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.knowledge-size-hint { margin: -6px 0 0; color: var(--fg-muted); font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; user-select: none; }
 .knowledge-document-detail { display: grid; gap: 18px; min-width: 0; }
 .knowledge-document-detail__heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .knowledge-document-detail__heading > svg { flex: none; }

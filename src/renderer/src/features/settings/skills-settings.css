@@ -26,7 +26,7 @@
 .skills-history-row .btn { flex: none; }
 
 .skills-create-dialog .skills-create-body { min-height: 200px; font-family: var(--font-mono); font-size: 12px; line-height: 1.65; }
-.skills-create-overwrite { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 30px; color: var(--fg); font-size: 12px; line-height: 1.5; }
+.skills-create-overwrite { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 30px; color: var(--fg); font-size: 12px; line-height: 1.5; user-select: none; }
 .skills-create-overwrite > span { min-width: 0; overflow-wrap: anywhere; }
 
 .skills-import-drop { display: grid; justify-items: center; align-content: center; gap: 9px; min-width: 0; min-height: 176px; box-sizing: border-box; padding: 24px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-panel); color: var(--fg-muted); text-align: center; }

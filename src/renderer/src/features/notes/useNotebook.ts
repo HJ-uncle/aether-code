@@ -66,6 +66,20 @@ export function setActiveNoteId(id: string): void {
   try { localStorage.setItem(activeKey, id) } catch { /* Optional selection. */ }
 }
 
+/** Persist a new note directly from outside the Notes panel (e.g. conversation selection menu). */
+export function createQuickNote(rawText: string): Note | null {
+  const text = rawText.replace(/\r\n/g, '\n').trim()
+  if (!text) return null
+  const next = empty(text)
+  try {
+    localStorage.setItem(prefix + next.id, JSON.stringify(next))
+    localStorage.setItem(activeKey, next.id)
+    return next
+  } catch {
+    return null
+  }
+}
+
 export function useNotebook() {
   const [initial] = useState(load)
   const [notes, setNotes] = useState(initial.notes)

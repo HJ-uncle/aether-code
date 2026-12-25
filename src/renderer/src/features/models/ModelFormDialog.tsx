@@ -11,6 +11,8 @@ import {
 } from '@renderer/core/engine/models'
 import {
   initialModelForm,
+  canDiscoverCatalog,
+  catalogFormDefaults,
   findModelConflict,
   buildGatewayModelUpdate,
   buildMediaConfigFromForm,
@@ -43,6 +45,7 @@ import { useMotionDismiss } from '@renderer/ui/MotionPresence'
 import { Select } from '@renderer/ui/Select'
 import { Segmented, SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import { ContextWindowInput } from './ContextWindowInput'
+import { ModelCatalogRow } from './ModelCatalogRow'
 import { MediaPresetInput, mediaAspectPresets, mediaQualityPresets, mediaTextPresets } from './MediaPresetInput'
 import { modelConnectionError, modelConnectionFeedback, type ModelConnectionFeedback } from './model-connection-feedback'
 import './model-form.css'
@@ -90,7 +93,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const testRevision = useRef(0)
   const detectionRevision = useRef(0)
 
-  const [form, setForm] = useState<ModelFormState>(() => {
+  const [draft, setForm] = useState<ModelFormState>(() => {
     const initial = initialModelForm(model ?? copySource)
     if (!model && copySource) {
       // 复制是新建记录，模型 ID 必须与其他记录区分，否则会被身份冲突拦下。
@@ -100,6 +103,10 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     }
     return initial
   })
+  const [touched, setTouched] = useState<ReadonlySet<keyof ModelFormState>>(() => new Set())
+  const catalog = canDiscoverCatalog(draft, editingModel)
+  const form = useMemo(() => catalog ? catalogFormDefaults(draft, credentialModel, touched) : draft,
+    [catalog, draft, credentialModel, touched])
   const [draftSource] = useState(getEngineSource)
   const nextHeaderId = useRef(form.requestHeaders.length)
   const kind = modelKindOf(form)
@@ -172,6 +179,9 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
 
   const patch = (next: Partial<ModelFormState>): void => {
     if (saveInFlight.current) return
+    for (const key of ['vision', 'thinking', 'toolCalling', 'contextWindow'] as const) {
+      if (next[key] !== undefined && !touched.has(key)) setTouched(prev => new Set(prev).add(key))
+    }
     if (next.modelKind !== undefined || next.audioProtocol !== undefined || next.baseUrl !== undefined || next.apiKey !== undefined) {
       setProbedVoices([])
     }
@@ -294,6 +304,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     // This explicit action opens the saved record with an empty key field.
     // Never merge the failed create draft into the existing credentials.
     setExistingToEdit(duplicate)
+    setTouched(new Set())
     const draft = initialModelForm(duplicate)
     nextHeaderId.current = draft.requestHeaders.length
     setForm(draft)
@@ -461,6 +472,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
           ...(form.modelKind || !chatModel ? { modelKind: form.modelKind ?? kind } : {}),
           apiFormat: form.apiFormat,
           displayName: form.displayName.trim() || undefined,
+          ...(catalog ? { discoverCapabilities: true } : {}),
           capabilityOverrides: newModelOverrides(form)
         })
         onSaved?.(created)
@@ -483,6 +495,10 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       setSaving(false)
     }
   }
+
+  const catalogRow = catalog ? (
+    <ModelCatalogRow model={editingModel} form={form} draftSource={draftSource} saving={saving} />
+  ) : undefined
 
   return (
     <Dialog
@@ -558,6 +574,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       {gatewayChat ? (
         <ChatCapabilitiesGroup
           form={form}
+          catalogRow={catalogRow}
           saving={saving}
           reportedVision={reportedVision}
           reportedThinking={reportedThinking}
@@ -894,6 +911,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       {chatModel && (
         <ChatCapabilitiesGroup
           form={form}
+          catalogRow={catalogRow}
           saving={saving}
           reportedVision={editingModel ? reportedVision : undefined}
           reportedThinking={editingModel ? reportedThinking : undefined}
@@ -1245,6 +1263,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
 
 interface ChatCapabilitiesGroupProps {
   form: ModelFormState
+  catalogRow?: JSX.Element
   saving: boolean
   reportedVision?: boolean
   reportedThinking?: boolean
@@ -1256,6 +1275,7 @@ interface ChatCapabilitiesGroupProps {
 
 function ChatCapabilitiesGroup({
   form,
+  catalogRow,
   saving,
   reportedVision,
   reportedThinking,
@@ -1264,6 +1284,18 @@ function ChatCapabilitiesGroup({
   onPatch,
   onSubmit
 }: ChatCapabilitiesGroupProps): JSX.Element {
+  const capabilitySwitch = (key: 'vision' | 'thinking' | 'toolCalling'): JSX.Element => (
+    <Segmented
+      disabled={saving}
+      options={[
+        ...(catalogRow ? [{ value: 'auto', label: '自动' }] : []),
+        { value: 'on', label: '开启' },
+        { value: 'off', label: '关闭' }
+      ]}
+      value={catalogRow && form[key] === null ? 'auto' : form[key] === false ? 'off' : 'on'}
+      onChange={(value) => onPatch({ [key]: value === 'auto' ? null : value === 'on' })}
+    />
+  )
   const visionHint =
     reportedVision === false
       ? '当前引擎推断不支持；若上游代理支持图片输入，请选「开启」。'
@@ -1284,6 +1316,7 @@ function ChatCapabilitiesGroup({
       title="能力与运行参数"
       footer="上下文窗口以 K 为单位（1 K = 1000 token）；单次最大输出、默认温度和附加参数留空时恢复模型或适配层默认，不会扩大上游实际容量。"
     >
+      {catalogRow}
       {headerNote ? (
         <SettingsContent>
           <p className="sg__note">{headerNote}</p>
@@ -1291,47 +1324,23 @@ function ChatCapabilitiesGroup({
       ) : null}
       <SettingsRow
         label="支持图片输入"
-        description={visionHint}
+        description={catalogRow ? '关闭后不再向模型发送图片。' : visionHint}
       >
         <div role="group" aria-label="图片输入能力">
-          <Segmented
-            disabled={saving}
-            options={[
-              { value: 'on', label: '开启' },
-              { value: 'off', label: '关闭' }
-            ]}
-            value={form.vision === false ? 'off' : 'on'}
-            onChange={(value) => onPatch({ vision: value === 'on' })}
-          />
+          {capabilitySwitch('vision')}
         </div>
       </SettingsRow>
       <SettingsRow
         label="思考模式"
-        description={thinkingHint}
+        description={catalogRow ? '按当前连接支持的协议请求推理。' : thinkingHint}
       >
         <div role="group" aria-label="思考能力">
-          <Segmented
-            disabled={saving}
-            options={[
-              { value: 'on', label: '开启' },
-              { value: 'off', label: '关闭' }
-            ]}
-            value={form.thinking === false ? 'off' : 'on'}
-            onChange={(value) => onPatch({ thinking: value === 'on' })}
-          />
+          {capabilitySwitch('thinking')}
         </div>
       </SettingsRow>
-      <SettingsRow label="工具调用" description={toolCallingHint}>
+      <SettingsRow label="工具调用" description={catalogRow ? '关闭后不再向模型下发工具定义。' : toolCallingHint}>
         <div role="group" aria-label="工具调用能力">
-          <Segmented
-            disabled={saving}
-            options={[
-              { value: 'on', label: '开启' },
-              { value: 'off', label: '关闭' }
-            ]}
-            value={form.toolCalling === false ? 'off' : 'on'}
-            onChange={(value) => onPatch({ toolCalling: value === 'on' })}
-          />
+          {capabilitySwitch('toolCalling')}
         </div>
       </SettingsRow>
       <SettingsRow

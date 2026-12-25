@@ -9,6 +9,7 @@ import { isTopOverlay } from '@renderer/ui/overlay'
 import { sessionWorkspaceQuery } from '@renderer/core/workspace/fs-client'
 import { usePickerPointerSelection } from '@renderer/ui/usePickerPointerSelection'
 import { Icon, ResourceIcon } from '@renderer/ui/icons'
+import type { ExtensionSlashCommand } from '@renderer/features/extensions'
 import { ToolkitIcon } from './toolkit-icons'
 import { buildToolkitResourceItems, filterResourceItems, groupResourceItems, type ResourceItem, type ResourceKind } from './picker-boundary'
 import './resource-picker.css'
@@ -16,6 +17,7 @@ import './resource-picker.css'
 export type { ResourceItem, ResourceKind }
 
 const NO_TOOLKITS: readonly string[] = []
+const NO_PLUGIN_COMMANDS: readonly ExtensionSlashCommand[] = []
 
 interface Props {
   query: string
@@ -26,6 +28,7 @@ interface Props {
   source?: number
   selectedKnowledgeBases?: readonly string[]
   selectedToolkits?: readonly string[]
+  pluginCommands?: readonly ExtensionSlashCommand[]
   toolkitSessionId?: string
   toolkitAgentId?: string
   toolkitSelectionReady?: boolean
@@ -46,6 +49,7 @@ export function ResourcePicker({
   source,
   selectedKnowledgeBases,
   selectedToolkits = NO_TOOLKITS,
+  pluginCommands = NO_PLUGIN_COMMANDS,
   toolkitSessionId,
   toolkitAgentId,
   toolkitSelectionReady = true,
@@ -108,10 +112,20 @@ export function ResourcePicker({
     () => includeToolkits ? buildToolkitResourceItems(toolkits.items, toolkitSelectionReady) : [],
     [includeToolkits, toolkits.items, toolkitSelectionReady]
   )
+  const pluginCommandItems = useMemo<ResourceItem[]>(
+    () => pluginCommands.map(cmd => ({
+      kind: 'plugin-command',
+      id: cmd.id,
+      label: cmd.title,
+      description: cmd.description,
+      available: !cmd.disabled,
+    })),
+    [pluginCommands]
+  )
   // Keep item order aligned with RESOURCE_GROUPS so keyboard traversal matches visible groups.
   const items = useMemo(
-    () => [...skillMcpItems, ...toolkitItems, ...kbItems],
-    [skillMcpItems, toolkitItems, kbItems]
+    () => [...skillMcpItems, ...toolkitItems, ...pluginCommandItems, ...kbItems],
+    [skillMcpItems, toolkitItems, pluginCommandItems, kbItems]
   )
 
   const filtered = useMemo(() => filterResourceItems(items, query), [items, query])
@@ -227,7 +241,7 @@ export function ResourcePicker({
               onPointerEnter={event => { if (pointerSelection.canActivate(event)) setActiveKey(itemKey(item)) }}
               onPointerMove={event => { if (pointerSelection.canActivate(event)) setActiveKey(itemKey(item)) }}
               onMouseDown={(event) => { event.preventDefault(); choose(item) }}>
-              <span className="resource-picker__icon" aria-hidden="true">{item.kind === 'toolkit' ? <ToolkitIcon id={item.id} /> : <ResourceIcon kind={item.kind} />}</span>
+              <span className="resource-picker__icon" aria-hidden="true">{item.kind === 'toolkit' ? <ToolkitIcon id={item.id} /> : item.kind === 'plugin-command' ? <Icon name="puzzle" size={14} /> : <ResourceIcon kind={item.kind} />}</span>
               <span className="resource-picker__copy"><strong>{item.label}</strong><small>{description}</small></span>
               {toggleable ? <span className="resource-picker__check" aria-hidden="true">{isSelected ? <Icon name="check" size={14} /> : null}</span> : null}
             </button>

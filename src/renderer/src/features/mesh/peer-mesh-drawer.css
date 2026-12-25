@@ -495,6 +495,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  user-select: none;
 }
 
 .peer-mesh-section-count {
@@ -790,6 +791,7 @@
 .peer-mesh-footer-hint {
   font-size: 11.5px;
   color: var(--fg-muted);
+  user-select: none;
 }
 
 /* ==================== Balanced Apple Empty State ==================== */
@@ -1008,3 +1010,52 @@
   gap: 8px;
   padding-top: 2px;
 }
+
+/* ==================== Role Chooser (Host vs Client) ==================== */
+
+.peer-mesh-role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.peer-mesh-role-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
+}
+
+.peer-mesh-role-card:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-elevated));
+}
+
+.peer-mesh-role-card:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.peer-mesh-role-card__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--fg-strong);
+}
+
+.peer-mesh-role-card__desc {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+

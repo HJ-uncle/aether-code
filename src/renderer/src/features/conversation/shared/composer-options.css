@@ -47,6 +47,7 @@
   color: var(--fg-strong);
   font-size: 13px;
   font-weight: 600;
+  user-select: none;
 }
 .composer-options__header > :is(h2, h3) { margin: 0; font: inherit; }
 .composer-options__close {
@@ -126,6 +127,7 @@
   color: var(--fg-faint);
   font-size: 11px;
   font-weight: 400;
+  user-select: none;
   transition: color var(--duration-fast) var(--ease-out);
 }
 .composer-thinking__reel {
@@ -285,6 +287,7 @@
   line-height: 1.4;
   white-space: normal;
   overflow-wrap: anywhere;
+  user-select: none;
 }
 .composer-options__workspace { flex: none; margin-top: 6px; padding-top: 0; border-top: 0; }
 .composer-options__display-row > .toggle { grid-row: 1; grid-column: 3; justify-self: end; margin-right: 0; }
@@ -351,6 +354,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  user-select: none;
   transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 .composer-options__dd-item:hover:not(:disabled) { background: var(--menu-hover-bg); border-color: transparent; }
@@ -427,6 +431,7 @@
   border-radius: calc(var(--radius-panel) - 3px);
   background: transparent;
   color: var(--fg);
+  user-select: none;
   transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
 .composer-access-menu .select__item:hover,

@@ -2,7 +2,7 @@
 .ui-issue[data-compact='true'] { padding: 3px 0; }
 .ui-issue[data-level='critical'] { color: var(--danger-fg); }
 .ui-issue details { display: inline; margin-inline-start: 8px; color: var(--fg-muted); }
-.ui-issue summary { display: inline; cursor: pointer; }
+.ui-issue summary { display: inline; cursor: pointer; user-select: none; }
 .ui-issue summary:hover { text-decoration: underline; }
 .ui-issue details pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ui-issue .ui-issue__action { padding: 3px 6px; min-height: 26px; color: var(--accent); background: transparent; border: none; border-radius: var(--radius); white-space: nowrap; }

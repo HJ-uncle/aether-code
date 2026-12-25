@@ -8,17 +8,32 @@ export function ComposerPreferences({
   modelId,
   thinkingMode,
   workspacePath,
-  onThinkingChange
+  onThinkingChange,
+  agentId,
+  agentAllowedTools,
+  agentLoading
 }: {
   sessionId: string | null
   modelId: string
   thinkingMode: SessionThinkingMode
   workspacePath?: string
   onThinkingChange: (mode: SessionThinkingMode) => void
+  agentId?: string
+  agentAllowedTools?: readonly string[]
+  agentLoading?: boolean
 }): JSX.Element | null {
   // Security preferences always belong to a concrete session.
   if (!sessionId) return null
   return (
-    <ComposerOptions sessionId={sessionId} workspacePath={workspacePath} modelId={modelId} thinkingMode={thinkingMode} onThinkingChange={onThinkingChange} />
+    <ComposerOptions
+      sessionId={sessionId}
+      workspacePath={workspacePath}
+      modelId={modelId}
+      thinkingMode={thinkingMode}
+      onThinkingChange={onThinkingChange}
+      agentId={agentId}
+      agentAllowedTools={agentAllowedTools}
+      agentLoading={agentLoading}
+    />
   )
 }

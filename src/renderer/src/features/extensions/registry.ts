@@ -14,7 +14,7 @@ export class ExtensionRegistry {
   private readonly pageCache = new Map<string, ExtensionPage>()
   private batchDepth = 0
   private pendingRebuild = false
-  private snapshot: ExtensionSnapshot = { version: 0, pages: [], navigation: [], workspaceTabs: [], commands: [], menus: [], views: [], statusBar: [], settings: [], editorDecorations: [] }
+  private snapshot: ExtensionSnapshot = { version: 0, pages: [], navigation: [], workspaceTabs: [], commands: [], menus: [], views: [], statusBar: [], settings: [], editorDecorations: [], markdownFences: [], toolRenderers: [], diffAnnotations: [] }
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener) }
   readonly getSnapshot = (): ExtensionSnapshot => this.snapshot
   batch<T>(action: () => T): T {
@@ -44,7 +44,7 @@ export class ExtensionRegistry {
       if (command.page && !pageIds.has(command.page)) throw new Error(`插件页面不存在：${command.page}`)
     }
     for (const entry of [...contributes.menus ?? [], ...contributes.statusBar ?? []]) if (!commands.has(entry.command)) throw new Error(`插件命令不存在：${entry.command}`)
-    for (const collection of [contributes.navigation, contributes.workspaceTabs, contributes.services, contributes.commands, contributes.menus, contributes.views, contributes.settings, contributes.statusBar, contributes.editorDecorations, contributes.hooks, contributes.background]) {
+    for (const collection of [contributes.navigation, contributes.workspaceTabs, contributes.services, contributes.commands, contributes.menus, contributes.views, contributes.settings, contributes.statusBar, contributes.editorDecorations, contributes.hooks, contributes.background, contributes.markdownFences, contributes.toolRenderers, contributes.diffAnnotations]) {
       const ids = new Set<string>()
       for (const entry of collection ?? []) { if (ids.has(entry.id)) throw new Error(`插件贡献标识重复：${entry.id}`); ids.add(entry.id) }
     }
@@ -74,7 +74,7 @@ export class ExtensionRegistry {
   private rebuild(): void {
     if (this.batchDepth > 0) { this.pendingRebuild = true; return }
     const pages: ExtensionPage[] = [], navigation: ExtensionSnapshot['navigation'][number][] = [], workspaceTabs: ExtensionSnapshot['workspaceTabs'][number][] = []
-    const extra = { commands: [] as ExtensionSnapshot['commands'][number][], menus: [] as ExtensionSnapshot['menus'][number][], views: [] as ExtensionSnapshot['views'][number][], statusBar: [] as ExtensionSnapshot['statusBar'][number][], settings: [] as ExtensionSnapshot['settings'][number][], editorDecorations: [] as ExtensionSnapshot['editorDecorations'][number][] }
+    const extra = { commands: [] as ExtensionSnapshot['commands'][number][], menus: [] as ExtensionSnapshot['menus'][number][], views: [] as ExtensionSnapshot['views'][number][], statusBar: [] as ExtensionSnapshot['statusBar'][number][], settings: [] as ExtensionSnapshot['settings'][number][], editorDecorations: [] as ExtensionSnapshot['editorDecorations'][number][], markdownFences: [] as ExtensionSnapshot['markdownFences'][number][], toolRenderers: [] as ExtensionSnapshot['toolRenderers'][number][], diffAnnotations: [] as ExtensionSnapshot['diffAnnotations'][number][] }
     const activePageKeys = new Set<string>()
     for (const { registration } of this.registrations.values()) {
       const { identity, contributes, application, components } = registration
@@ -98,7 +98,7 @@ export class ExtensionRegistry {
           icon: entry.icon ?? 'puzzle', order: entry.order ?? 100, scope: entry.scope ?? 'global', when: entry.when, identity })
       }
       const qualify = <T extends { id: string }>(entries: T[] | undefined) => (entries ?? []).map(entry => ({ ...entry, id: extensionId(identity.pluginId, entry.id), localId: entry.id, identity }))
-      extra.commands.push(...qualify(contributes.commands)); extra.menus.push(...qualify(contributes.menus)); extra.views.push(...qualify(contributes.views)); extra.statusBar.push(...qualify(contributes.statusBar)); extra.settings.push(...qualify(contributes.settings)); extra.editorDecorations.push(...qualify(contributes.editorDecorations))
+      extra.commands.push(...qualify(contributes.commands)); extra.menus.push(...qualify(contributes.menus)); extra.views.push(...qualify(contributes.views)); extra.statusBar.push(...qualify(contributes.statusBar)); extra.settings.push(...qualify(contributes.settings)); extra.editorDecorations.push(...qualify(contributes.editorDecorations)); extra.markdownFences.push(...qualify(contributes.markdownFences)); extra.toolRenderers.push(...qualify(contributes.toolRenderers)); extra.diffAnnotations.push(...qualify(contributes.diffAnnotations))
     }
     for (const key of this.pageCache.keys()) if (!activePageKeys.has(key)) this.pageCache.delete(key)
     const sort = (a: { order: number; id: string }, b: { order: number; id: string }): number => a.order - b.order || a.id.localeCompare(b.id)

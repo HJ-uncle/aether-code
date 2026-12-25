@@ -101,6 +101,7 @@ export function ensureWindowWithinDisplays(win: BrowserWindow): boolean {
 // ==================== Running tasks & powerSaveBlocker ====================
 
 const runningTasksByWebContents = new Map<number, number>()
+let backgroundCronActiveCount = 0
 let powerBlockerId: number | null = null
 let systemLocked = false
 let systemSuspended = false
@@ -130,7 +131,7 @@ export function getTotalRunningTaskCount(): number {
 }
 
 function syncPowerSaveBlocker(): void {
-  const running = getTotalRunningTaskCount() > 0
+  const running = getTotalRunningTaskCount() + backgroundCronActiveCount > 0
   if (running && powerBlockerId === null) {
     try {
       powerBlockerId = powerSaveBlocker.start('prevent-app-suspension')
@@ -158,6 +159,12 @@ export function setRunningTaskCountForOwner(ownerId: number, rawCount: number): 
   return getTotalRunningTaskCount()
 }
 
+export function setBackgroundCronActiveCount(rawCount: number): number {
+  backgroundCronActiveCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.min(999, Math.floor(rawCount)) : 0
+  syncPowerSaveBlocker()
+  return backgroundCronActiveCount
+}
+
 export function clearRunningTasksForOwner(ownerId: number): void {
   if (!runningTasksByWebContents.delete(ownerId)) return
   syncPowerSaveBlocker()
@@ -165,6 +172,7 @@ export function clearRunningTasksForOwner(ownerId: number): void {
 
 export function disposeDesktopUx(): void {
   runningTasksByWebContents.clear()
+  backgroundCronActiveCount = 0
   syncPowerSaveBlocker()
   activeNotifications.clear()
   lastNotificationAt.clear()
@@ -214,7 +222,7 @@ export function showDesktopNotification(win: BrowserWindow, input: DesktopNotifi
   const body = input.body.trim().slice(0, 300)
   if (!title) return { shown: false }
 
-  const dedupeKey = `${input.sessionId}:${input.kind}`
+  const dedupeKey = input.dedupeKey?.trim() || `${input.sessionId}:${input.kind}`
   const now = Date.now()
   const previous = lastNotificationAt.get(dedupeKey) ?? 0
   if (now - previous < NOTIFICATION_DEDUPE_WINDOW_MS) return { shown: false }
@@ -239,7 +247,8 @@ export function showDesktopNotification(win: BrowserWindow, input: DesktopNotifi
     win.focus()
     const payload: DesktopNotificationClickPayload = {
       sessionId: input.sessionId,
-      kind: input.kind
+      kind: input.kind,
+      ...(input.automation ? { automation: input.automation } : {})
     }
     try {
       win.webContents.send(IPC.event.desktopNotificationClicked, payload)

@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import { mimeFor } from '../../../core/editor/preview'
 import { classifyChatLink } from './chat-link'
 import { rasterDataUrl, validRasterPrefix } from './tool-image'
@@ -78,7 +79,7 @@ function imageDataSource(value: string): string {
 }
 
 function filePath(value: string): string {
-  const path = value.replace(/^\/(?=[A-Za-z]:[\\/])/, '').replace(/^(?:\.[\\/])+/, '')
+  const path = normalizeRelativeDotSegments(value.replace(/^\/(?=[A-Za-z]:[\\/])/, ''))
   if (!path || path.startsWith('#') || path.startsWith('//') || /[\u0000-\u001f\u007f]/.test(path) ||
       /^[A-Za-z]:(?![\\/])/.test(path) ||
       (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[A-Za-z]:[\\/]/.test(path)) ||

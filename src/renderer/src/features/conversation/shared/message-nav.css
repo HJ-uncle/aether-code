@@ -148,6 +148,7 @@
   min-width: 0;
   height: 28px;
   color: var(--fg-muted);
+  user-select: none;
   transition: background-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
 }
 

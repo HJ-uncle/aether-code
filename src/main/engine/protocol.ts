@@ -194,8 +194,9 @@ const REMOTE_READ_ROUTES = [
   /^\/api\/v1\/command-jobs(?:\/[a-zA-Z0-9_-]+(?:\/output)?)?$/,
   // Scheduled Work tasks are engine-owned and scoped by their stored session.
   /^\/api\/v1\/cron$/,
-  /^\/api\/v1\/cron\/(?:capabilities|notifications)$/,
-  /^\/api\/v1\/cron\/[a-zA-Z0-9_-]+(?:\/runs)?$/,
+  /^\/api\/v1\/cron\/(?:capabilities|notifications|events)$/,
+  /^\/api\/v1\/cron\/runtime\/status$/,
+  /^\/api\/v1\/cron\/[a-zA-Z0-9_-]+(?:\/runs|\/memory)?$/,
   /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+$/,
   /^\/api\/v1\/sessions\/[a-zA-Z0-9_-]+\/binding$/,
   /^\/api\/v1\/memory\/(settings|recall\/[a-zA-Z0-9_.:-]+|list|graph|[a-zA-Z0-9_.:-]+)$/,
@@ -216,13 +217,13 @@ const REMOTE_CHAT_ROUTES = [
   /^\/api\/v1\/chat(?:\/cancel)?$/,
   /^\/api\/v1\/conversation\/search\/stream$/,
   /^\/api\/v1\/utility\/chat$/,
-  /^\/api\/v1\/models(?:\/detect-capabilities|\/[a-zA-Z0-9_-]+\/test)?$/,
+  /^\/api\/v1\/models(?:\/detect-capabilities|\/[a-zA-Z0-9_-]+\/(?:test|discover-capabilities))?$/,
   /^\/api\/v1\/model-gateways\/import$/,
   /^\/api\/v1\/subagent\/cancel$/,
   /^\/api\/v1\/collaboration\/roots\/[^/?#]+\/messages$/,
   /^\/api\/v1\/subagent\/runs\/[a-zA-Z0-9_-]+\/cancel$/,
   /^\/api\/v1\/command-jobs\/[a-zA-Z0-9_-]+\/(?:cancel|restart)$/,
-  /^\/api\/v1\/cron(?:\/[a-zA-Z0-9_-]+(?:\/(?:enable|disable))?)?$/,
+  /^\/api\/v1\/cron(?:\/[a-zA-Z0-9_-]+(?:\/(?:enable|disable|run))?)?$/,
   /^\/api\/v1\/mcp\/servers\/[a-zA-Z0-9_-]+\/test$/,
   /^\/api\/v1\/mcp\/servers(?:\/[a-zA-Z0-9_-]+)?\/(?:enable|disable)$/,
   /^\/api\/v1\/mcp\/elicitations\/[a-zA-Z0-9_-]+\/respond$/,
@@ -284,13 +285,15 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
     return supported ? null : '此插件路径或方法尚未接入远端服务。'
   }
   // Reserved automation endpoints must not fall through as a generic job ID.
-  if (/^\/api\/v1\/cron\/(?:capabilities|preview|notifications|runs)(?:\/|$)/.test(pathname)) {
+  if (/^\/api\/v1\/cron\/(?:capabilities|preview|notifications|runs|runtime|events)(?:\/|$)/.test(pathname)) {
     const supported = method === 'GET' && (
-      /^\/api\/v1\/cron\/(?:capabilities|notifications)$/.test(pathname)
+      /^\/api\/v1\/cron\/(?:capabilities|notifications|events)$/.test(pathname)
+      || pathname === '/api/v1/cron/runtime/status'
       || /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+$/.test(pathname)
     ) || method === 'POST' && (
       pathname === '/api/v1/cron/preview'
-      || /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+\/cancel$/.test(pathname)
+      || pathname === '/api/v1/cron/runtime/nudge'
+      || /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+\/(?:cancel|archive|unarchive|cleanup-worktree)$/.test(pathname)
       || /^\/api\/v1\/cron\/notifications\/[a-zA-Z0-9_-]+\/read$/.test(pathname)
     )
     return supported ? null : '此自动化路径或方法尚未接入远端服务。'
@@ -308,7 +311,8 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   if (method === 'POST' && /^\/api\/v1\/(mcp\/servers|mcp\/config\/import|skills)$/.test(pathname)) return null
   if (method === 'POST' && pathname === '/api/v1/git/action') return null
   if (method === 'POST' && pathname === '/api/v1/cron/preview') return null
-  if (method === 'POST' && /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+\/cancel$/.test(pathname)) return null
+  if (method === 'POST' && pathname === '/api/v1/cron/runtime/nudge') return null
+  if (method === 'POST' && /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+\/(?:cancel|archive|unarchive|cleanup-worktree)$/.test(pathname)) return null
   if (method === 'POST' && /^\/api\/v1\/cron\/notifications\/[a-zA-Z0-9_-]+\/read$/.test(pathname)) return null
   if (method === 'POST' && /^\/api\/v1\/(security\/(?:policies(?:\/reset)?|network-policy\/reset)|changes\/(keep-all|keep-many)|codegraph\/(?:index|activate|auto|sync)|lsp\/diagnose)$/.test(pathname)) return null
   if (method === 'POST' && pathname === '/api/v1/lsp/request') return null
@@ -321,7 +325,7 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   if (method === 'PUT' && /^\/api\/v1\/security\/policies\/[0-9]+$/.test(pathname)) return null
   if (method === 'DELETE' && /^\/api\/v1\/(knowledge\/(documents|bases)|mcp\/servers|skills)\/[a-zA-Z0-9_-]+$/.test(pathname)) return null
   if (method === 'DELETE' && /^\/api\/v1\/memory\/[a-zA-Z0-9_.:-]+$/.test(pathname)) return null
-  if (method === 'DELETE' && /^\/api\/v1\/cron\/[a-zA-Z0-9_-]+$/.test(pathname)) return null
+  if (method === 'DELETE' && /^\/api\/v1\/cron\/[a-zA-Z0-9_-]+(?:\/memory)?$/.test(pathname)) return null
   if (method === 'DELETE' && /^\/api\/v1\/(?:models\/(?!capability-defs$|detect-capabilities$)[a-zA-Z0-9_.-]+|skills\/imports\/[a-zA-Z0-9_.-]+|security\/policies\/[0-9]+)$/.test(pathname)) return null
   if (method === 'DELETE' && /^\/api\/v1\/(?:terminal|command-jobs)\/[a-zA-Z0-9_-]+$/.test(pathname)) return null
   if (method === 'DELETE' && pathname === '/api/v1/lsp/session') return null

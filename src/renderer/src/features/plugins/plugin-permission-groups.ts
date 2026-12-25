@@ -59,6 +59,7 @@ const CAPABILITY_BUCKET: Record<string, PermissionRiskBucket> = {
   'mcp.invoke': 'data-write',
   'ai.run': 'ai-background',
   'agents.manage': 'ai-background',
+  'engine.tools': 'ai-background',
   'events.subscribe': 'ai-background',
   'background.run': 'ai-background',
 }
@@ -71,6 +72,7 @@ const CAPABILITY_LABELS: Record<string, { title: string; summary: string }> = {
   'models.read': { title: '读取模型列表', summary: '查看当前可用的模型配置' },
   'agents.read': { title: '读取 Agent 列表', summary: '查看可用 Agent 与运行状态' },
   'agents.manage': { title: '启动与控制 Agent', summary: '代表你运行子 Agent（可能产生模型费用与工具操作）' },
+  'engine.tools': { title: '使用基础 Agent 工具', summary: '允许插件内置 Agent 调用文件、命令、搜索与技能等基础平台工具' },
   'ai.run': { title: '调用 AI 模型', summary: '直接调用大模型生成内容（可能产生模型费用）' },
   'mcp.read': { title: '读取 MCP 服务', summary: '查看已配置的 MCP 服务及工具目录' },
   'mcp.invoke': { title: '调用 MCP 工具', summary: '向外部 MCP 服务发送请求并执行操作' },

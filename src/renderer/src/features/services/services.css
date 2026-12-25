@@ -37,7 +37,7 @@
 .service-tray__body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 var(--menu-padding) var(--menu-padding); }
 .service-tray--activity .service-tray__body, .service-tray--unified .service-tray__body { padding: 4px 8px 10px; }
 .service-tray__section + .service-tray__section { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
-.service-tray__section-heading { display: flex; align-items: center; justify-content: space-between; min-height: 22px; padding: 0 8px 3px; color: var(--fg-muted); font-size: 10px; font-weight: 600; letter-spacing: .02em; }
+.service-tray__section-heading { display: flex; align-items: center; justify-content: space-between; min-height: 22px; padding: 0 8px 3px; color: var(--fg-muted); font-size: 10px; font-weight: 600; letter-spacing: .02em; user-select: none; }
 .service-tray__section-heading > span:last-child { color: var(--fg-faint); font-variant-numeric: tabular-nums; font-weight: 500; }
 .service-tray__row { display: flex; align-items: center; gap: 2px; border-radius: var(--menu-row-radius); }
 .service-tray__row:hover, .service-tray__row:focus-within { background: var(--bg-hover); }

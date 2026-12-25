@@ -24,13 +24,14 @@ export interface NextStepRecommendationContext {
   previousRounds: NextStepRecommendationRound[]
 }
 
-export const NEXT_STEP_CONTEXT_VERSION = 1
+export const NEXT_STEP_CONTEXT_VERSION = 2
 export const MAX_RECOMMENDATIONS = 3
 export const MAX_LABEL_CHARS = 24
 export const MAX_USER_MESSAGE_CHARS = 180
 const MAX_PROMPT_CHARS = 4000
 const MAX_RESPONSE_CHARS = 12000
 const RESPONSE_HEAD_CHARS = 4000
+const OMITTED_MARKER = '\n\n[中间内容已省略]\n\n'
 const MAX_HISTORY_ROUNDS = 5
 const MAX_HISTORY_CHARS = 8000
 const MAX_HISTORY_USER_CHARS = 1000
@@ -123,6 +124,35 @@ label 不超过 24 个字符。
 userMessage 使用简短自然的中文，不要求最低字数。
 没有合适建议时返回 []，不要凑数。`
 
+export const NEXT_STEP_MANUAL_SYSTEM_PROMPT = `你是 AI 工作与编程会话的下一步建议生成器。
+
+用户刚刚主动点击了「AI 建议」，希望针对指定这轮问答获得可继续推进的延伸方向。
+
+根据指定轮次及此前同一会话历史，生成 2-3 条有价值、互不重复的下一步请求。
+
+一、保持事实边界
+- 只基于对话中真实出现的内容、结论和约束提建议。
+- 不得虚构用户曾经提出、确认、否决或授权过的事项。
+- 不得把助手的方案、推测或示例冒充成用户已有立场。
+
+二、选题方向（按当前场景择优，不必凑满类别）
+- 细化方案、补充细节或拆解可执行步骤
+- 对比替代做法、权衡边界情况或排查潜在风险
+- 若已有明确结论且用户希望继续推进，可建议落地实施或整理成文档/清单
+- 若是历史轮次，建议应围绕该轮话题展开，方便用户分叉追问或回到该处深化讨论
+- 用户只要求分析或比较时，不擅自变成强行修改指令
+
+三、生成请求
+- 使用用户向助手提出下一条请求的自然口吻。
+- 请求简短、直接、自包含，仅保留必要上下文。
+- 不要生成“我打开页面看看”“我先运行验证”这类用户自己执行的动作。
+
+四、输出格式
+只输出 JSON 数组，每项包含 id、label、userMessage。
+label 不超过 24 个字符。
+userMessage 使用简短自然的中文。
+确保建议彼此角度不同、点开即可直接发送。`
+
 function fnv1aHash(input: string, seed: number): string {
   let hash = seed >>> 0
   for (let i = 0; i < input.length; i += 1) {
@@ -137,19 +167,17 @@ function normalizeAnswerKeyText(text: string): string {
 }
 
 export function stableNextStepAnswerKey(
-  previousRounds: readonly NextStepRecommendationRound[],
+  _previousRounds: readonly NextStepRecommendationRound[],
   userPrompt: string,
   assistantResponse: string
 ): string {
-  const normalizedRounds = previousRounds.map(round => ({
-    userPrompt: normalizeAnswerKeyText(round.userPrompt),
-    assistantResponse: normalizeAnswerKeyText(round.assistantResponse)
-  }))
+  // Hash only the bounded current turn so background tail reads (<=3 turns or
+  // byte-trimmed recommendation tails) and foreground views (<=5 history rounds
+  // or cached long sessions) always share the exact same cache key.
   const payload = JSON.stringify([
     NEXT_STEP_CONTEXT_VERSION,
-    normalizedRounds,
-    normalizeAnswerKeyText(userPrompt),
-    normalizeAnswerKeyText(assistantResponse)
+    normalizeAnswerKeyText(boundedText(userPrompt, MAX_PROMPT_CHARS)),
+    normalizeAnswerKeyText(boundedResponse(assistantResponse))
   ])
   return `answer-v${NEXT_STEP_CONTEXT_VERSION}-${fnv1aHash(payload, 0x811c9dc5)}${fnv1aHash(payload, 0x9e3779b1)}`
 }
@@ -157,13 +185,15 @@ export function stableNextStepAnswerKey(
 /** 头尾保留；当前用户请求末尾可能含有最新约束，不能只截头部。 */
 export function boundedText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text
-  const headChars = Math.floor(maxChars / 2)
-  return `${text.slice(0, headChars)}\n\n[中间内容已省略]\n\n${text.slice(-(maxChars - headChars))}`
+  const bodyBudget = maxChars - OMITTED_MARKER.length
+  const headChars = Math.floor(bodyBudget / 2)
+  return `${text.slice(0, headChars)}${OMITTED_MARKER}${text.slice(-(bodyBudget - headChars))}`
 }
 
 export function boundedResponse(response: string): string {
   if (response.length <= MAX_RESPONSE_CHARS) return response
-  return `${response.slice(0, RESPONSE_HEAD_CHARS)}\n\n[中间内容已省略]\n\n${response.slice(-(MAX_RESPONSE_CHARS - RESPONSE_HEAD_CHARS))}`
+  const tailChars = MAX_RESPONSE_CHARS - RESPONSE_HEAD_CHARS - OMITTED_MARKER.length
+  return `${response.slice(0, RESPONSE_HEAD_CHARS)}${OMITTED_MARKER}${response.slice(-tailChars)}`
 }
 
 export function formatPreviousRounds(rounds?: readonly NextStepRecommendationRound[]): string {
@@ -292,6 +322,10 @@ function getCompletedRecommendationAssistant(messages: readonly ChatMessage[]): 
   return last && isAssistantMessageCompleted(last) ? last : undefined
 }
 
+export function canRequestNextStepSuggestions(message: ChatMessage): boolean {
+  return isAssistantMessageCompleted(message)
+}
+
 function isAssistantMessageCompleted(message: ChatMessage): boolean {
   if (!isRecommendationAssistantMessage(message)) return false
   if (sessionMessageRunning(message)) return false
@@ -328,25 +362,23 @@ function extractTurnUserPrompt(messages: readonly ChatMessage[]): string {
   return parts.join('\n\n').trim()
 }
 
-/** 从对话消息流中提取最后一轮已正常完成的问答上下文（纯文本，不含工具输出）。 */
-export function extractCompletedNextStepContext(
-  messages: ChatMessage[],
+function buildNextStepContextAtGroup(
+  groups: ReturnType<typeof sessionConversationGroups>,
+  groupIndex: number,
   sessionId: string
 ): NextStepRecommendationContext | null {
-  if (!messages.length) return null
-  const groups = sessionConversationGroups(messages)
-  const latestGroup = groups.at(-1)
-  if (!latestGroup) return null
+  const targetGroup = groups[groupIndex]
+  if (!targetGroup) return null
 
-  const finalMessage = getCompletedRecommendationAssistant(latestGroup.messages)
+  const finalMessage = getCompletedRecommendationAssistant(targetGroup.messages)
   if (!finalMessage) return null
 
-  const userPrompt = extractTurnUserPrompt(latestGroup.messages)
-  const assistantResponse = extractAssistantReplyText(latestGroup.messages, sessionId)
+  const userPrompt = extractTurnUserPrompt(targetGroup.messages)
+  const assistantResponse = extractAssistantReplyText(targetGroup.messages, sessionId)
   if (!userPrompt || !assistantResponse) return null
 
   const previousRounds: NextStepRecommendationRound[] = []
-  for (let i = Math.max(0, groups.length - 1 - MAX_HISTORY_ROUNDS); i < groups.length - 1; i += 1) {
+  for (let i = Math.max(0, groupIndex - MAX_HISTORY_ROUNDS); i < groupIndex; i += 1) {
     const group = groups[i]
     if (!getCompletedRecommendationAssistant(group.messages)) continue
     const roundUser = extractTurnUserPrompt(group.messages)
@@ -363,4 +395,31 @@ export function extractCompletedNextStepContext(
     assistantResponse,
     previousRounds
   }
+}
+
+/** 从对话消息流中提取最后一轮已正常完成的问答上下文（纯文本，不含工具输出）。 */
+export function extractCompletedNextStepContext(
+  messages: ChatMessage[],
+  sessionId: string
+): NextStepRecommendationContext | null {
+  if (!messages.length) return null
+  const groups = sessionConversationGroups(messages)
+  return buildNextStepContextAtGroup(groups, groups.length - 1, sessionId)
+}
+
+/** 从对话消息流中提取指定已完成助手回复所属轮次的问答上下文（支持历史轮次）。 */
+export function extractNextStepContextForMessage(
+  messages: ChatMessage[],
+  sessionId: string,
+  targetMessageId: string
+): NextStepRecommendationContext | null {
+  if (!messages.length || !targetMessageId) return null
+  const groups = sessionConversationGroups(messages)
+  for (let i = groups.length - 1; i >= 0; i -= 1) {
+    const finalMessage = getCompletedRecommendationAssistant(groups[i].messages)
+    if (finalMessage?.id === targetMessageId) {
+      return buildNextStepContextAtGroup(groups, i, sessionId)
+    }
+  }
+  return null
 }

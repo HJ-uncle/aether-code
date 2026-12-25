@@ -8,6 +8,16 @@ import { executeExtensionCommand } from './interactions'
 import { ExtensionPage } from './ExtensionPage'
 
 export interface ExtensionMenuItem { id: string; label: string; icon?: string; disabled?: boolean; onSelect: () => void; onSelectWithContext?: (context: ExtensionContext) => void }
+export interface ExtensionSlashCommand {
+  id: string
+  localId: string
+  pluginId: string
+  pluginName: string
+  title: string
+  description: string
+  disabled?: boolean
+  onSelect: () => void
+}
 let expandedSlots: readonly string[] = []
 const expansionListeners = new Set<() => void>()
 const subscribeExpansion = (listener: () => void): (() => void) => { expansionListeners.add(listener); return () => expansionListeners.delete(listener) }
@@ -60,4 +70,65 @@ export function ExtensionSlot({ location, context }: { location: PluginViewLocat
 export function useExtensionEditorDecorations(context: ExtensionContext) {
   const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
   return snapshot.editorDecorations.filter(item => extensionVisible(item.scope ?? 'global', item.when, context))
+}
+export function useExtensionMarkdownFences(language: string | undefined, context: ExtensionContext) {
+  const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
+  if (!language || !snapshot.markdownFences.length) return []
+  const normalized = language.trim().toLowerCase()
+  if (!normalized) return []
+  return snapshot.markdownFences.filter(item =>
+    item.languages.includes(normalized) && extensionVisible(item.scope ?? 'global', item.when, context),
+  )
+}
+export function useExtensionToolRenderer(
+  pluginId: string | undefined,
+  revision: number | undefined,
+  localToolName: string | undefined,
+  context: ExtensionContext,
+) {
+  const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
+  if (!pluginId || !localToolName || !snapshot.toolRenderers.length) return undefined
+  return snapshot.toolRenderers.find(item =>
+    item.identity.pluginId === pluginId
+    && (revision === undefined || item.identity.revision === revision)
+    && item.tool === localToolName
+    && extensionVisible(item.scope ?? 'global', item.when, context),
+  )
+}
+export function useExtensionSlashCommands(context: ExtensionContext): ExtensionSlashCommand[] {
+  const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
+  const activeMenus = useSyncExternalStore(subscribeRunningMenus, () => runningMenus)
+  return snapshot.commands.filter(command => command.slash !== false && extensionVisible(command.scope ?? 'global', command.when, context)).flatMap(command => {
+    const registration = extensionRegistry.getRegistration(command.identity.pluginId)
+    if (!registration) return []
+    const pluginName = registration.application?.name ?? command.identity.pluginId
+    const captured = { ...context }
+    const busy = activeMenus.includes(command.id)
+    const onSelect = (): void => {
+      if (runningMenus.includes(command.id)) return
+      setMenuRunning(command.id, true)
+      void executeExtensionCommand(registration, command.localId, captured).then(() => {
+        if (command.tool) toast.success(`已执行「${command.title}」`)
+      }).catch(error => {
+        toast.error(error instanceof Error ? error.message : String(error))
+      }).finally(() => {
+        setMenuRunning(command.id, false)
+      })
+    }
+    return [{
+      id: command.id,
+      localId: command.localId,
+      pluginId: command.identity.pluginId,
+      pluginName,
+      title: command.title,
+      description: `${pluginName} · ${command.page ? '打开插件页面' : '执行插件命令'}`,
+      disabled: busy,
+      onSelect,
+    }]
+  })
+}
+export function useExtensionDiffAnnotations(context: ExtensionContext) {
+  const snapshot = useSyncExternalStore(extensionRegistry.subscribe, extensionRegistry.getSnapshot)
+  if (!snapshot.diffAnnotations.length) return []
+  return snapshot.diffAnnotations.filter(item => extensionVisible(item.scope ?? 'global', item.when, context))
 }

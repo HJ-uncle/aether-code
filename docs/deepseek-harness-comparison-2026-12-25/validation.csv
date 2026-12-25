@@ -1,0 +1,45 @@
+﻿编号,类型,仓库,范围与条件,结果,观测,解释边界,矩阵编号
+A01,定向测试,A,src/main/__tests__/stream-acknowledgement.test.ts,通过,4/4 通过。,只证明本文件覆盖的路径；不是全量测试。,R08
+A02,定向测试,A,src/main/git/__tests__/git-worktree.test.ts,通过,7/7 通过。,真实临时 Git 仓库；不含桌面 UI 操作。,W05
+A03,定向测试,A,src/renderer/src/core/__tests__/model-gateway-import-ui.test.ts,通过,16/16 通过。,只证明本文件覆盖的路径；不是全量测试。,M01
+A04,定向测试,A,src/renderer/src/core/__tests__/steer-queue.test.ts,通过,3/3 通过。,只证明本文件覆盖的路径；不是全量测试。,R06
+A05,定向测试,A,src/renderer/src/core/__tests__/steer-turn-projection.test.ts,通过,2/2 通过。,只证明本文件覆盖的路径；不是全量测试。,R06
+A06,定向测试,A,src/renderer/src/core/engine/__tests__/command-sandbox.test.ts,通过,9/9 通过。,只证明本文件覆盖的路径；不是全量测试。,S02 S03
+E01,定向测试,E,src/core/__tests__/context-budget.test.ts,通过,15/15 通过。,只证明本文件覆盖的路径；不是全量测试。,M04 M05
+E02,定向测试,E,src/tools/__tests__/model-tool-loading.test.ts,通过,15/15 通过。,只证明本文件覆盖的路径；不是全量测试。,T01 T02
+E03,定向测试,E,src/tools/__tests__/tool-exposure.test.ts,通过,70/70 通过。,只证明本文件覆盖的路径；不是全量测试。,T01 T02
+E04,定向测试,E,src/core/agent-loop/__tests__/batch-independent-io.test.ts,通过,7/7 通过。,只证明本文件覆盖的路径；不是全量测试。,T05 T06
+E05,定向测试,E,src/core/agent-loop/__tests__/compaction-progress.test.ts,通过,5/5 通过。,只证明本文件覆盖的路径；不是全量测试。,M06 M07
+E06,定向测试,E,src/core/agent-loop/__tests__/delivery-closeout.test.ts,通过,16/16 通过。,只证明本文件覆盖的路径；不是全量测试。,F01 F02
+E07,定向测试,E,src/core/agent-loop/__tests__/effect-ledger.test.ts,通过,26/26 通过。,只证明本文件覆盖的路径；不是全量测试。,T07
+E08,定向测试,E,src/core/agent-loop/__tests__/loop-detector.test.ts,通过,17/17 通过。,只证明本文件覆盖的路径；不是全量测试。,T07
+E09,定向测试,E,src/core/agent-loop/__tests__/steer-journal.test.ts,通过,5/5 通过。,只证明本文件覆盖的路径；不是全量测试。,R06
+E10,定向测试,E,src/core/agent-loop/__tests__/steer-queue.test.ts,通过,11/11 通过。,只证明本文件覆盖的路径；不是全量测试。,R06
+E11,定向测试,E,src/core/agent-loop/__tests__/tool-batch-settlement.test.ts,通过,50/50 通过。,只证明本文件覆盖的路径；不是全量测试。,T04 T06 F02
+E12,定向测试,E,src/core/subagent/__tests__/concurrency.test.ts,通过,4/4 通过。,只证明本文件覆盖的路径；不是全量测试。,G07
+E13,定向测试,E,src/core/subagent/__tests__/dependency-hooks.test.ts,有失败,34/36 通过；JSONL、SQLite 在同一断言（第 98 行）期望 running，读到 succeeded。,另见 V01、V02；不把状态提前等同于依赖提前。,G03 G09
+K01,会话回放,E,tests/session-replays/01-file-edit-optimistic-lock/scenario.json,通过,原始 LF 夹具通过；archive 副本以 CRLF 取出，16 B 变 18 B，另见 V03。,独立于 318 项；Git 原始 blob、replay 模式，无在线模型调用。,T08
+K02,会话回放,E,tests/session-replays/02-tool-output-spill/scenario.json,通过,大工具结果外置和回取场景。,独立于 318 项；Git 原始 blob、replay 模式，无在线模型调用。,M08
+K03,会话回放,E,tests/session-replays/03-anthropic-thinking-chain/scenario.json,通过,Anthropic 思考链场景，不是在线 DeepSeek 协议实测。,独立于 318 项；Git 原始 blob、replay 模式，无在线模型调用。,M02
+K04,会话回放,E,tests/session-replays/04-output-cap-and-length-recovery/scenario.json,有失败,两次 maxTokens 快照 1390、1149；实际 1301、1059。最终文本相同，差值来源未定。,独立于 318 项；Git 原始 blob、replay 模式，无在线模型调用。,M05 Q04
+K05,会话回放,E,tests/session-replays/05-load-tools-and-mcp-ondemand/scenario.json,通过,工具加载与 MCP 按需可见场景。,独立于 318 项；Git 原始 blob、replay 模式，无在线模型调用。,T01 X05
+K06,会话回放,E,tests/session-replays/06-os-sandbox-and-escalation/scenario.json,未选,包含操作系统沙箱与提权场景，不在本次选集。,独立于 318 项；Git 原始 blob、replay 模式，无在线模型调用。,S02 S04
+K07,会话回放,E,tests/session-replays/07-hard-delete-guard-and-rollback/scenario.json,未选,包含删除与回滚场景，不在本次选集。,独立于 318 项；Git 原始 blob、replay 模式，无在线模型调用。,S04 W06
+K08,会话回放,E,tests/session-replays/08-subagent-plan-wakeup/scenario.json,通过,子代理计划唤醒样本；不覆盖本次两个阻塞点的所有时序。,独立于 318 项；Git 原始 blob、replay 模式，无在线模型调用。,G03 G09
+V01,复查,E,dependency-hooks.test.ts 串行重跑；13 份 Engine 测试按 Git 原始字节复跑,复现,单文件 34/36；原始字节全组选集 275/277，同为 JSONL 与 SQLite 第 98 行状态断言。,去重后仅计原有 277 项；不是又增加了测试总数。,G09
+V02,时序探针,E,onOutcome 后先阻塞执行器，再阻塞历史投影，最后等待完整 completion,观察,两后端三阶段的运行视图均为 succeeded；前两阶段检查报 DEPENDENCY_JOIN_EXECUTOR_UNSETTLED，钩子 armed；最后 ready。,独立观察夹具，不改原用例；只观察 store 和依赖判定，未观察真实桌面渲染。,G03 G09
+V03,复查,E,01 的 archive 副本与 Git blob 对照,已排除,archive 获取的 notes.txt 是 CRLF 18 B；Git 原始字节 LF 16 B 复验通过。,不能作为产品写文件失败；回放总数按原始字节版。,T08 Q04
+V04,调度探针,E,真实 ToolRegistry 和 executeToolBatch；每批 12 个只读桩，共用手控门闩,观察,单批及两个并行批峰值均 8；释放后 12/12 和 24/24 成功。全局池直接调用结果一致。,未指定 TOOL_CONCURRENCY_LIMIT；无真实外部 I/O，编排例外不在此列。,T05 T06
+V05,调度探针,D,真实 executeToolBatch，自建 pipeline，调用同一等候桩，每批 12 个,观察,单批峰值 10；两个独立批合计 20；全部 12、24 个调用随后启动。,是批函数作用域，不是整个 Host 的最大并发或吞吐。,T05
+V06,调度探针,D,五个调用，0、1 并行，2 排他，3、4 并行安全,通过,1 先于 0 完成；2 在前两者完成后开始；随后才到 3、4；返回按 0、1、2、3、4 排列。,使用手控执行体，不是实际写盘。,T06
+V07,调度探针,D,并发上限 2，五个任务，已起两个后中止,通过,2 个已起的受控执行体返回成功；其余 3 个 ABORTED_BEFORE_DISPATCH。,已发起任务自行处理信号；不能推断可以撤销已产生的外部效果。,T06
+V08,队列探针,E,注册活动 run；旧 run 投递，当前 run 同一 clientMessageId 投两次后 drain,通过,旧运行返回 run_mismatch；同一标识只取出一次。,此探针直接测内存队列；journal 另有定向测试。,R06 R07
+V09,队列探针,D,next-turn A、B；next-step S；开轮领取后、开步前中断，6 条事件 JSON 往返并重放两次恢复操作,通过,重号被拒；领取 S、A；恢复后 next-turn 为 S、A、B，未重复。,使用真实投影、Inbox 和模拟事件存储，不是进程级故障注入。,R06 R07 R09
+V10,预算探针,E,"未设全局上限，分别传推断 1,000,000、显式 1,000,000、小窗口 32,000",观察,"有效窗口依次为 268,000、1,000,000、32,000。",effectiveContextWindow；子预算、全局配置仍可能进一步收紧。,M04
+V11,预算探针,E + D,"窗口 268,000，请求上限 65,536，改变剩余空间；格式为余量 → E / D",观察,200000 → 65536 / 65536；32000 → 24000 / 24000；4097 → 3073 / 3072；4096 → 3072 / 3072；1200 → 1024 / 1024；600 → 600 / 1024；0 → 1 / 1024；-100 → 1 / 1024。,fitOutputCap 对 fittedRequestCap，非已发送请求，不证明服务端会拒绝。,M05
+V12,预算探针,D,"基础策略，deepseek-official / deepseek-flash；窗口 1,048,576，改变输出预留",观察,0 → 838860；65536 → 838860；256000 → 727040。,预留是控制变量，不能当成实际路由每次固定预留的数值。,M06
+V13,目录探针,E,先导入 registry-factory；balanced、关闭外部技能与 MCP、global/session 记忆,观察,"listForModel：74 项 / 114,282 B；listForRequest：17 项 / 31,829 B，减少 72.15%。",UTF-8 JSON.stringify 字节；非 token、费用或整次消息缩减。,T01 T02
+V14,目录探针,E,同一 Vitest 夹具，仅改 import 顺序，先导入 ToolRegistry,复现,"68 项 / 105,543 B → 17 项 / 31,734 B。首批名称不变，完整目录少：cron_capabilities、cron_create、cron_delete、cron_list、cron_preview、cron_update。",锁定版隔离测试入口，不等于所有生产启动路径。,T02 F07
+V15,模块探针,E,toolkits、tool-profile、tool-exposure 三个锁定文件以 TS 5.9.3 转 ESNext，三个 Node 子进程各先导入其一,复现,toolkits 先导入触发 AUTOMATION_TOOLS 初始化前读取；另两种顺序均可判定 cron_preview 为默认工具。,仅三模块原生 ESM 入口；不能当成已打包桌面启动故障。,T02 F07
+V16,验证范围,D,官方工作区构建、官方单测、浏览器套件和真实提供方 E2E,未运行,没有在对方仓安装依赖。V05–V07、V09、V11–V12 运行选定源码模块。,探针：Node 24.22.3、esbuild 0.25.12、选定包导出、本地 zod 4.6.5；对方声明 4.6.6。,Q05 Q10
+V17,验证范围,A + E + D,同机同模型的端到端成功率、首字延迟、费用、资源、崩溃恢复及真实权限效果,未运行,没有可比的在线任务实测；未运行实际桌面 GUI 对打。,不能按代码规模、静态配置或两套不同测试推断速度或质量冠军。,Q08 Q10

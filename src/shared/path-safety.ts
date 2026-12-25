@@ -1,4 +1,16 @@
 /**
+ * Collapse harmless `./` current-directory segments inside relative paths
+ * (such as `./dir/file.png`, `././dir/file.png`, or `dir/./file.png`) while
+ * leaving absolute paths, parent traversal (`..`), empty segments (`//`),
+ * control characters, and encoded traversal untouched for downstream guards.
+ */
+export function normalizeRelativeDotSegments(value: string): string {
+  const normalized = value.replace(/\\/g, '/')
+  if (/^(?:[A-Za-z]:\/|\/)/.test(normalized)) return normalized
+  return normalized.replace(/^(?:\.\/)+/, '').replace(/\/(?:\.\/)+/g, '/')
+}
+
+/**
  * Detect path traversal that could be hidden behind one or more percent
  * decoding passes at an HTTP boundary. A request body normally arrives
  * undecoded, while query parsers commonly decode once; checking both the

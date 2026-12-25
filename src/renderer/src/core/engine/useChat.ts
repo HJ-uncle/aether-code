@@ -1,5 +1,5 @@
 import type { CommandJobSnapshot } from '@shared/command-job'
-import { attachCommandJobs } from './command-job-state'
+import { attachCommandJobs, normalizeCommandJob } from './command-job-state'
 import { subscribeCommandJobs, getCommandJobs, ingestCommandJob, refreshCommandJobs, activateCommandSession, deactivateCommandSession } from './command-job-store'
 import type { SubagentRun, SubagentDiscoveryRef } from '@shared/subagent'
 import { normalizeRootRunCompaction, normalizeRootRunRequestConfig, type RootRun, type RootRunCompaction, type RootRunRequestConfig } from '@shared/root-run'
@@ -50,7 +50,7 @@ function shouldRefreshCommandJobsForSubagentEvent(
 import { invalidateHistoryRuntimeCache } from './history-runtime-cache'
 import {
   type CachedViewOptions,
-  shouldSkipCachedView,
+  sanitizeCachedViewForHydration,
   buildVersionFingerprint,
   fingerprintMatchesActivity,
   fingerprintMatchesStatus,
@@ -461,12 +461,15 @@ export function useChat(): {
   hydrateCachedView: (sessionId: string, options?: CachedViewOptions) => boolean
   /** Reconcile a cache-hydrated session against the engine in the background. */
   reconcileCachedView: (sessionId: string, activity?: SessionTaskActivity) => Promise<boolean>
+  /** True while a stale/sanitized cached view is being reconciled against the engine in place. */
+  reconciling: boolean
   /** Detach the active view (e.g. navigating Home or deleting the active session). */
   detachView: (options?: { sessionId?: string; saveSnapshot?: boolean }) => void
 } {
   const renderSource = getEngineSource()
   const sourceRef = useRef(renderSource)
   const [messages, dispatchMessages] = useState<ChatMessage[]>([])
+  const [reconciling, setReconciling] = useState(false)
   const messagesRef = useRef<ChatMessage[]>(messages)
   const commitMessages = useCallback((update: ChatMessage[] | ((previous: ChatMessage[]) => ChatMessage[])): void => {
     if (typeof update === 'function') {
@@ -1004,6 +1007,7 @@ export function useChat(): {
     restoredSessionRef.current = null
     restoredEmptySessionRef.current = null
     viewStaleRef.current = false
+    setReconciling(false)
     setHistoryError(null)
     consumedEventIdRef.current = null
     activeStreamRef.current = null
@@ -1067,7 +1071,9 @@ export function useChat(): {
       return restoredSessionRef.current === sessionId && !historyErrorRef.current
     }
     const cached = sessionViewCache.get(source, storageKey, sessionId)
-    if (!cached || shouldSkipCachedView(cached, opts)) return false
+    const prepared = cached ? sanitizeCachedViewForHydration(cached, opts) : null
+    if (!cached || !prepared) return false
+    const hydrated = prepared.snapshot
     if (viewSessionRef.current) freezeCurrentView(viewSessionRef.current)
     activateCommandSession(sessionId, 'work')
     const oldStream = activeStreamRef.current
@@ -1085,44 +1091,46 @@ export function useChat(): {
     archiveLoadingRef.current = null
     if (opts?.archived !== undefined) cached.archived = opts.archived
     if (opts?.activity && !fingerprintMatchesActivity(cached.versionFingerprint, opts.activity)) cached.stale = true
-    viewStaleRef.current = cached.stale
+    const effectiveStale = prepared.sanitized || cached.stale
+    viewStaleRef.current = effectiveStale
+    setReconciling(effectiveStale)
 
     activeStreamRef.current = null
     settledStreamIdRef.current = null
     viewSessionRef.current = sessionId
     activeSessionRef.current = sessionId
     restoredSessionRef.current = sessionId
-    restoredEmptySessionRef.current = cached.restoredEmpty ? sessionId : null
-    consumedEventIdRef.current = cached.consumedEventId
+    restoredEmptySessionRef.current = hydrated.restoredEmpty ? sessionId : null
+    consumedEventIdRef.current = hydrated.consumedEventId
     rootRunsRef.current.clear()
-    for (const run of cached.rootRuns) rootRunsRef.current.set(run.runId, run)
-    activeRunIdRef.current = cached.activeRunId
-    todoLedgerRef.current.restore(cached.todoLedger)
-    todoToolOwnersRef.current = new Map(cached.todoToolOwners)
-    lastTodoToolRef.current = cached.lastTodoTool
+    for (const run of hydrated.rootRuns) rootRunsRef.current.set(run.runId, run)
+    activeRunIdRef.current = hydrated.activeRunId
+    todoLedgerRef.current.restore(hydrated.todoLedger)
+    todoToolOwnersRef.current = new Map(hydrated.todoToolOwners)
+    lastTodoToolRef.current = hydrated.lastTodoTool
 
     const jobs = getCommandJobs(sessionId)
     const runs = getSubagentRuns(sessionId)
-    const hydratedMessages = attachCommandJobs(attachSubagentRuns(cached.messages, runs), jobs, sessionId)
-    const effectiveStreaming = cached.streaming || opts?.activity?.status === 'running'
+    const hydratedMessages = attachCommandJobs(attachSubagentRuns(hydrated.messages, runs), jobs, sessionId)
+    const effectiveStreaming = prepared.sanitized ? false : (hydrated.streaming || opts?.activity?.status === 'running')
     commitMessages(hydratedMessages)
-    sessionUsageAnchorRef.current = cached.sessionUsageAnchor
-    setSessionUsageAnchor(cached.sessionUsageAnchor)
-    setUsageSyncNotice(cached.usageSyncNotice)
-    setSessionModel(cached.sessionModel)
+    sessionUsageAnchorRef.current = hydrated.sessionUsageAnchor
+    setSessionUsageAnchor(hydrated.sessionUsageAnchor)
+    setUsageSyncNotice(hydrated.usageSyncNotice)
+    setSessionModel(hydrated.sessionModel)
     setCommandJobs(jobs)
-    setTodos(cached.todos)
-    setHistoryCompacted(cached.historyCompacted)
-    setForkOrigin(cached.forkOrigin)
-    setArchiveExpanded(cached.archiveExpanded)
-    archiveWindowRef.current = cached.archiveWindow
-    setArchiveRemaining(cached.archiveRemaining)
-    setArchivePage(cached.archivePage)
+    setTodos(hydrated.todos)
+    setHistoryCompacted(hydrated.historyCompacted)
+    setForkOrigin(hydrated.forkOrigin)
+    setArchiveExpanded(hydrated.archiveExpanded)
+    archiveWindowRef.current = hydrated.archiveWindow
+    setArchiveRemaining(hydrated.archiveRemaining)
+    setArchivePage(hydrated.archivePage)
     setArchiveLoading(false)
     setArchiveError(null)
-    displayHistoryRef.current = cached.displayHistory
-    displayLiveTurnIdsRef.current = new Set(cached.displayLiveTurnIds)
-    displayUnsupportedRef.current = cached.displayUnsupported
+    displayHistoryRef.current = hydrated.displayHistory
+    displayLiveTurnIdsRef.current = new Set(hydrated.displayLiveTurnIds)
+    displayUnsupportedRef.current = hydrated.displayUnsupported
     let hydratedLatestUserId: string | undefined
     for (let index = hydratedMessages.length - 1; index >= 0; index--) {
       if (hydratedMessages[index].role === 'user') {
@@ -1130,14 +1138,14 @@ export function useChat(): {
         break
       }
     }
-    hydratedDisplayKeyRef.current = cached.displayHistory && !cached.stale
+    hydratedDisplayKeyRef.current = hydrated.displayHistory && !effectiveStale
       ? `${sessionId}\0${hydratedLatestUserId ?? ''}\0${effectiveStreaming ? 1 : 0}\0${displayRefreshVersionRef.current}`
       : null
-    publishDisplayHistory(cached.displayHistory)
+    publishDisplayHistory(hydrated.displayHistory)
     setDisplayHistoryLoading(false)
     setDisplayHistoryError(null)
     setHistoryError(null)
-    setRecoveryNoticeState(cached.recoveryNotice)
+    setRecoveryNoticeState(hydrated.recoveryNotice)
     setStreaming(effectiveStreaming)
 
     if (oldStream) void engine.abortStream(oldStream)
@@ -1346,6 +1354,10 @@ export function useChat(): {
           }
           if (normalized.commandJob) ingestCommandJob(normalized.commandJob)
           // Child snapshots carry their own session ownership; ordinary results require the active stream below.
+        }
+        if (event.payload.commandJob) {
+          const liveJob = normalizeCommandJob(event.payload.commandJob)
+          if (liveJob) ingestCommandJob(liveJob)
         }
       }
       // 只处理当前这条流，忽略历史流的迟到事件
@@ -1574,6 +1586,7 @@ export function useChat(): {
       }
       if (
         payload.commandOutputDelta &&
+        !payload.commandJob &&
         !payload.finalResult &&
         !payload.usage &&
         !payload.toolEnd &&
@@ -1613,6 +1626,7 @@ export function useChat(): {
           !payload.content &&
           !payload.thinking &&
           !payload.fileChange &&
+          !payload.commandJob &&
           !payload.commandOutputDelta &&
           !payload.finalResult &&
           !payload.usage &&
@@ -2112,6 +2126,7 @@ export function useChat(): {
       restoredSessionRef.current = sessionId
       restoredEmptySessionRef.current = isEmptySession ? sessionId : null
       viewStaleRef.current = false
+      setReconciling(false)
       hydratedDisplayKeyRef.current = null
       bumpDisplayRefreshVersion()
       const initial = !historyMutationGuard.blocked(scope) && !pendingDeleteRef.current
@@ -2133,6 +2148,7 @@ export function useChat(): {
       if (!current()) return { kind: 'stale' }
       if (cause instanceof PublishedRecoveryCancelledError) return { kind: 'blocked', message: cause.message }
       const message = cause instanceof Error ? cause.message : '无法读取任务历史，正在重新连接'
+      setReconciling(false)
       setHistoryError(message)
       const code = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'number' ? cause.code : 0
       recordFailure(code)
@@ -2301,8 +2317,16 @@ export function useChat(): {
     if (activity && !fingerprintMatchesActivity(fingerprint, activity)) {
       viewStaleRef.current = true
     }
+    const clearReconcilingIfCurrent = (): void => {
+      if (viewSessionRef.current === sessionId) setReconciling(false)
+    }
     if (viewStaleRef.current) {
-      return resumeStream(sessionId)
+      setReconciling(true)
+      try {
+        return await resumeStream(sessionId)
+      } finally {
+        clearReconcilingIfCurrent()
+      }
     }
     try {
       const result = await engine.request<{ running?: boolean; finished?: boolean; run?: unknown; lastEventId?: string | null }>({
@@ -2318,7 +2342,7 @@ export function useChat(): {
           sessionViewCache.invalidate(scope.source, getEngineStorageKey(), sessionId)
           viewStaleRef.current = true
         }
-        return resumeStream(sessionId)
+        return await resumeStream(sessionId)
       }
       const statusRun = normalizeRootRun(result.data.run)
       const statusLastEventId = typeof result.data.lastEventId === 'string' && result.data.lastEventId.trim()
@@ -2354,7 +2378,7 @@ export function useChat(): {
           return false
         }
         viewStaleRef.current = true
-        return resumeStream(sessionId)
+        return await resumeStream(sessionId)
       }
 
       const unchanged = fingerprintMatchesStatus(fingerprint, statusRun, {
@@ -2368,10 +2392,13 @@ export function useChat(): {
         return false
       }
       viewStaleRef.current = true
-      return resumeStream(sessionId)
+      setReconciling(true)
+      return await resumeStream(sessionId)
     } catch {
       if (!stillCurrent()) return false
-      return resumeStream(sessionId)
+      return await resumeStream(sessionId)
+    } finally {
+      clearReconcilingIfCurrent()
     }
   }, [historyMutationGuard, recoveryScope, renderSource, resumeStream, scopeIsCurrent, setStreaming, startResumedStream])
   useEffect(() => { recoveryAttemptRef.current = attemptRecovery; recoverRef.current = resumeStream }, [attemptRecovery, resumeStream])
@@ -3231,6 +3258,7 @@ export function useChat(): {
     resumeStream,
     hydrateCachedView,
     reconcileCachedView,
+    reconciling,
     detachView
   }
 }

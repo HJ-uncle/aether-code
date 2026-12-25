@@ -27,16 +27,28 @@ export function isAutomationSchedule(value: unknown): value is CronSchedule {
 export function isAutomationConfiguration(value: unknown): value is CronConfigurationV2 {
   if (!record(value) || value.version !== 2 || !isAutomationSchedule(value.schedule) || !record(value.target)) return false
   const target = value.target
-  return (target.kind === 'standalone' || target.kind === 'session' && text(target.sessionId) || target.kind === 'workspace' && text(target.sourceSessionId))
-    && ['all_runs', 'on_alert', 'silent'].includes(String(value.notificationPolicy)) && ['general', 'code'].includes(String(value.toolProfile))
+  const validIsolation = target.isolation === undefined || target.isolation === 'direct' || target.isolation === 'worktree'
+  const validWorkspace = target.kind === 'workspace' && validIsolation && maybeText(target.baseRef) && (
+    (text(target.workspacePath) && target.sourceSessionId === undefined)
+    || (text(target.sourceSessionId) && target.workspacePath === undefined)
+  )
+  const validMissed = value.missedRunPolicy === undefined || value.missedRunPolicy === 'skip' || value.missedRunPolicy === 'coalesce'
+  const validAutoArchive = value.autoArchive === undefined || typeof value.autoArchive === 'boolean'
+  return (target.kind === 'standalone' || target.kind === 'session' && text(target.sessionId) || validWorkspace)
+    && ['all_runs', 'on_alert', 'silent'].includes(String(value.notificationPolicy))
+    && validMissed && validAutoArchive
+    && ['general', 'code'].includes(String(value.toolProfile))
 }
 export function validateAutomationCapabilities(value: unknown): CronCapabilities {
   if (!record(value) || value.version !== 2 || typeof value.executionSupported !== 'boolean'
     || !Array.isArray(value.schedules) || !value.schedules.every(item => ['once', 'interval', 'calendar', 'legacy'].includes(item))
     || !Array.isArray(value.targets) || !value.targets.every(item => ['session', 'standalone', 'workspace'].includes(item))
     || !Array.isArray(value.notificationPolicies) || !value.notificationPolicies.every(item => ['all_runs', 'on_alert', 'silent'].includes(item))
-    || value.overlapPolicy !== 'skip' || value.missedRunPolicy !== 'skip' || value.manualRun !== false || value.authEnabledDispatch !== false
-    || ['runHistory', 'ownedCancellation', 'persistentNotifications'].some(key => typeof value[key] !== 'boolean')) invalid('能力')
+    || !text(value.overlapPolicy) || !text(value.missedRunPolicy) || typeof value.manualRun !== 'boolean' || typeof value.authEnabledDispatch !== 'boolean'
+    || ['runHistory', 'ownedCancellation', 'persistentNotifications'].some(key => typeof value[key] !== 'boolean')
+    || (value.missedRunPolicies !== undefined && (!Array.isArray(value.missedRunPolicies) || !value.missedRunPolicies.every(item => item === 'skip' || item === 'coalesce')))
+    || ['workspacePathTarget', 'jobMemory', 'worktreeIsolation', 'autoArchive'].some(key => value[key] !== undefined && typeof value[key] !== 'boolean')
+    || (value.maxConcurrency !== undefined && !positive(value.maxConcurrency))) invalid('能力')
   return value as unknown as CronCapabilities
 }
 export function validateAutomationJob(value: unknown, expectedId?: string): AutomationJob {
@@ -74,8 +86,12 @@ export function validateAutomationPreview(value: unknown, expected: CronSchedule
 export function validateAutomationRun(value: unknown, expectedId?: string, expectedJobId?: string): CronAutomationRun {
   if (!record(value) || !text(value.id) || expectedId !== undefined && value.id !== expectedId || !text(value.tenantId) || !text(value.jobId)
     || expectedJobId !== undefined && value.jobId !== expectedJobId || !positive(value.jobRevision) || !positive(value.scheduleRevision)
-    || !time(value.scheduledAt) || !status(value.status) || !text(value.sessionId) || !maybeText(value.rootRunId) || !maybeText(value.reason)
+    || !time(value.scheduledAt) || (value.triggerKind !== undefined && value.triggerKind !== 'scheduled' && value.triggerKind !== 'manual') || !status(value.status) || !text(value.sessionId) || !maybeText(value.rootRunId) || !maybeText(value.reason)
     || !maybeTime(value.startedAt) || !maybeTime(value.finishedAt) || !maybeTime(value.deadlineAt)
+    || !maybeText(value.worktreePath) || !maybeText(value.worktreeBranch)
+    || (value.worktreeState !== undefined && !['active', 'retained_dirty', 'cleaned', 'cleanup_failed'].includes(String(value.worktreeState)))
+    || !maybeTime(value.archivedAt) || !maybeText(value.archivedReason)
+    || (value.reviewState !== undefined && !['none', 'pending_review', 'accepted', 'archived'].includes(String(value.reviewState)))
     || value.jobDeleted !== undefined && typeof value.jobDeleted !== 'boolean') invalid('运行记录')
   const snapshot = value.snapshot
   if (!record(snapshot) || typeof snapshot.name !== 'string' || typeof snapshot.message !== 'string'

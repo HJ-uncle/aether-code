@@ -6,12 +6,13 @@ import { Select } from '@renderer/ui/Select'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { listMemorySessions, type MemorySessionOption } from '@renderer/core/engine/memory-records'
-import { closePluginDevelopment, invokePluginDevelopment, openPluginDevelopment, refreshPluginDevelopment, subscribePluginDevelopmentEvents, type PluginDevelopmentOpenResult, type PluginDevelopmentSession, type PluginInvocation } from '@renderer/core/engine/plugins'
+import { closePluginDevelopment, invokePluginDevelopment, notifyPluginSettingsChanged, openPluginDevelopment, refreshPluginDevelopment, subscribePluginDevelopmentEvents, type PluginDevelopmentOpenResult, type PluginDevelopmentSession, type PluginInvocation } from '@renderer/core/engine/plugins'
 import { ExtensionWebview } from '@renderer/features/extensions/ExtensionPage'
 import { NativeExtensionPage } from '@renderer/features/extensions/NativeExtensionPage'
 import { getExtensionContext } from '@renderer/features/extensions/host'
 import { extensionId, type ExtensionPage } from '@renderer/features/extensions/types'
 import { PluginDevelopmentPermissions } from './PluginDevelopmentPermissions'
+import { PluginSettingsForm } from './PluginSettingsForm'
 import { openPluginBrowserPage } from '../browser/browser-store'
 
 function resultText(value: unknown): string {
@@ -61,6 +62,15 @@ export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBac
         if (!current()) return
         accept(value, true)
         toast.info(`已自动热重载到 r${value.session.revision}`)
+      },
+      onSettingsChanged: event => {
+        if (!current() || !activeSession.current) return
+        notifyPluginSettingsChanged({
+          pluginId: activeSession.current.manifest.id,
+          settingsVersion: event.settingsVersion,
+          changedKeys: event.changedKeys,
+          hotReload: event.hotReload,
+        })
       },
       onError: message => { if (current()) setWatchError(message) },
       onClosed: () => { if (current()) { activeSession.current = null; setOpened(null); setOutput(null) } },
@@ -141,7 +151,7 @@ export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBac
       <div className="work-plugins__development-bar"><div className="work-plugins__development-identity"><strong>{session.manifest.name}</strong><span title={session.path}>{session.path}</span></div><span className="work-plugins__development-revision" title={session.hash}>r{session.revision} · 自动监听</span></div>
       <div className="work-plugins__development-context"><Select ariaLabel="开发模式绑定会话" disabled={busy || permissionsBusy} value={sessionId} options={[{ value: '', label: '未绑定会话' }, ...sessions.map(item => ({ value: item.sessionId, label: item.title?.trim() || item.sessionId }))]} onChange={setSessionId} /><button className="btn btn--icon btn--ghost" type="button" aria-label="刷新可绑定会话" title="刷新可绑定会话" onClick={() => { void loadSessions() }} disabled={busy || permissionsBusy}><Icon name="refresh" size={14} /></button>{sessionsError ? <span role="alert"><ErrorText message={sessionsError} fallback="暂时无法加载可绑定的会话，请刷新重试。" /></span> : null}</div>
       <div className="work-plugins__segments" role="tablist" aria-label="开发模式视图">{pages.length ? <button type="button" role="tab" disabled={permissionsBusy} aria-selected={tab === 'preview'} onClick={() => setTab('preview')}>界面预览</button> : null}<button type="button" role="tab" disabled={permissionsBusy} aria-selected={tab === 'tools'} onClick={() => setTab('tools')}>工具测试</button><button type="button" role="tab" disabled={busy || permissionsBusy} aria-selected={tab === 'permissions'} onClick={() => setTab('permissions')}>权限</button></div>
-      {tab === 'permissions' ? <div className="work-plugins__development-run" role="tabpanel" aria-label="权限"><PluginDevelopmentPermissions session={session} ready={ready} onBusyChange={setPermissionsBusy} onChanged={value => { activeSession.current = value; setOpened(previous => previous ? { ...previous, session: value } : null) }} /></div> : tab === 'preview' && preview && page ? <div className="work-plugins__development-preview" role="tabpanel" aria-label="界面预览">
+      {tab === 'permissions' ? <div className="work-plugins__development-run" role="tabpanel" aria-label="权限">{session.manifest.settingsSchema ? <PluginSettingsForm key={`dev-settings:${session.devSessionId}:${session.revision}`} pluginId={session.manifest.id} pluginName={session.manifest.name} devSessionId={session.devSessionId} /> : null}<PluginDevelopmentPermissions session={session} ready={ready} onBusyChange={setPermissionsBusy} onChanged={value => { activeSession.current = value; setOpened(previous => previous ? { ...previous, session: value } : null) }} /></div> : tab === 'preview' && preview && page ? <div className="work-plugins__development-preview" role="tabpanel" aria-label="界面预览">
         {pages.length > 1 ? <Select ariaLabel="预览页面" value={page.id} options={pages.map(item => ({ value: item.id, label: item.title }))} onChange={setPageId} /> : null}
         {page.kind === 'webview' ? <ExtensionWebview key={`${session.devSessionId}:${session.hash}:${page.id}:${sessionId}`} page={preview} context={context} onNavigate={navigate} development={session} /> : page.kind === 'native' ? <NativeExtensionPage key={`${session.devSessionId}:${session.hash}:${page.id}:${sessionId}`} page={preview} context={context} onNavigate={navigate} development={session} /> : <p className="work-plugins__note">此页面使用工具表单，可在“工具测试”中运行。</p>}
       </div> : <div className="work-plugins__development-run" role="tabpanel" aria-label="工具测试">

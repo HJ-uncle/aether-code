@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import type { FsEntry } from '@shared/ipc'
 import { fileTreePathKey, isFileTreePathWithin } from './file-tree-memory'
 
@@ -20,10 +21,10 @@ export async function resolveFileTreeReveal({ root, path, readChildren, current 
   current?: () => boolean
 }): Promise<FileTreeReveal | null> {
   const rootSlashes = root.replace(/\\/g, '/')
-  const pathSlashes = path.replace(/\\/g, '/')
+  const pathSlashes = normalizeRelativeDotSegments(path)
   if (!root || !path || !isAbsolutePath(rootSlashes) || !isFileTreePathWithin(root, root)) return null
   // Drive-relative paths depend on process state and cannot identify a file in
-  // this workspace. Dot components are rejected rather than resolved away.
+  // this workspace. Parent traversal and ambiguous dot components stay rejected.
   if (/^[A-Za-z]:/.test(pathSlashes) && !isAbsolutePath(pathSlashes)) return null
   if (pathSlashes.startsWith('//') && !isAbsolutePath(pathSlashes)) return null
   const absolute = isAbsolutePath(pathSlashes) ? pathSlashes : `${rootSlashes.replace(/\/+$/, '')}/${pathSlashes}`

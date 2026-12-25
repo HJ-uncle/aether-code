@@ -119,9 +119,10 @@ function Activity({ tool, fileContext, onOpenChange, revealRevision, turnRunning
   // after completion, with the recorded file accessible inside its disclosure.
   const imageOutput = (displayListing.name === 'generate_image' || displayListing.name === 'generate_video' || displayListing.name === 'generate_audio' || displayListing.name === 'generate_music') && changes.length > 0
   const imageFiles = imageOutput ? changes.map(change => <FileChangeRow key={change.id} change={change} state={fileChangeState} onOpenChange={onOpenChange} />) : undefined
+  const toolMemoryKey = `work-tool:${getEngineSource()}:${fileContext.sessionId}:${tool.id}${previewScope}`
   const details = <CompactToolRow tool={displayTool} deferredStatus={deferredStatus} state={state} summary={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, fileContext.workspaceRoot)}
     summaryDetail={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, undefined, true)}
-    memoryKey={`work-tool:${getEngineSource()}:${fileContext.sessionId}:${tool.id}${previewScope}`} fileContext={fileContext}
+    memoryKey={toolMemoryKey} fileContext={fileContext}
     readRange={readPreview?.range} readFiles={readFiles} recovered={recovered} detailFooter={imageFiles}
     revealRevision={revealRevision} active={active} />
   return <div className="work-tool-activity" data-tool-kind={kind} data-work-tool-id={tool.id}>
@@ -132,7 +133,7 @@ function Activity({ tool, fileContext, onOpenChange, revealRevision, turnRunning
       {details}
       <CommandFileChanges changes={changes} state={fileChangeState} onOpenChange={onOpenChange} />
     </> : kind === 'subagent' && !toolDenial(displayListing) ? <SessionSubagentCompactContext.Provider value><SubagentCard tool={displayListing} fileContext={fileContext} active={active} /></SessionSubagentCompactContext.Provider>
-      : kind === 'command' && displayListing.commandJob && !displayListing.commandJob.background ? <><CommandJobCard job={displayListing.commandJob} sessionId={fileContext.sessionId} active={active} readOnly={readOnly} guardianReview={displayListing.guardianReview} /><CommandFileChanges changes={changes} state={fileChangeState} onOpenChange={onOpenChange} /></>
+      : kind === 'command' && displayListing.commandJob && !displayListing.commandJob.background ? <><CommandJobCard job={displayListing.commandJob} sessionId={fileContext.sessionId} active={active} readOnly={readOnly} guardianReview={displayListing.guardianReview} memoryKey={toolMemoryKey} liveOutput={displayListing.liveOutput} liveOutputTruncated={displayListing.liveOutputTruncated} liveOutputDroppedBytes={displayListing.liveOutputDroppedBytes} /><CommandFileChanges changes={changes} state={fileChangeState} onOpenChange={onOpenChange} /></>
         : kind === 'command' && displayListing.commandJob ? <div className="work-tool-activity__service-row" data-service-job-id={displayListing.commandJob.jobId}>{details}</div>
         : kind === 'file-change' && changes.length ? <div data-tool-id={tool.id}>
           {changes.map(change => <FileChangeRow key={change.id} change={change} state={fileChangeState} onOpenChange={onOpenChange} />)}

@@ -21,6 +21,7 @@
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   overflow-y: hidden;
+  user-select: none;
 }
 .browser-tab {
   display: flex;
@@ -125,6 +126,7 @@
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   overflow-y: hidden;
+  user-select: none;
 }
 .browser-options .select { flex: 0 0 auto; min-width: var(--horizontal-option-min-width); }
 .browser-options .browser-text-tool { min-width: var(--horizontal-option-min-width); }
@@ -229,6 +231,7 @@
   color: var(--fg-muted);
   background: var(--bg-surface);
   font-size: 12px;
+  user-select: none;
 }
 .browser-local-preview__text,
 .browser-local-preview__binary {
@@ -258,6 +261,7 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--border);
+  user-select: none;
 }
 .browser-directory__toolbar .btn { flex-shrink: 0; gap: var(--space-1); }
 .browser-directory__filter { flex: 1; min-width: 60px; height: 28px; font-size: 12px; }
@@ -273,6 +277,7 @@
   color: var(--fg-muted);
   background: var(--bg-surface);
   font-weight: 500;
+  user-select: none;
 }
 .browser-directory__table th:nth-child(2) { width: 84px; }
 .browser-directory__table th:nth-child(3) { width: 160px; }
@@ -416,6 +421,7 @@
   padding: 0 var(--space-2) 0 var(--space-3);
   border-bottom: 1px solid var(--border);
   font-size: 11px;
+  user-select: none;
 }
 .browser-inspector header strong {
   font-weight: 500;
@@ -671,6 +677,7 @@
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-surface));
   color: var(--fg);
   font-size: 11.5px;
+  user-select: none;
 }
 .browser-annotation-status button {
   border: 0;

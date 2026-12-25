@@ -46,6 +46,53 @@ describe('CompactToolRow live command output disclosure', () => {
     const settled: ToolActivity = { ...runningCommand, state: 'done', result: 'ok', liveOutput: undefined }
     const html = renderToStaticMarkup(createElement(CompactToolRow, { tool: settled }))
     expect(html).not.toContain('data-live-output="true"')
+    expect(html).not.toContain('data-running-command-preview="true"')
+  })
+
+  it('allows expanding a running command even before any liveOutput arrives and shows command context + waiting placeholder', () => {
+    const silentRunning: ToolActivity = {
+      id: 'cmd-silent',
+      name: 'execute_cmd',
+      args: JSON.stringify({ command: 'npm', args: ['test', '--', 'mesh.test.ts'], cwd: 'D:\\dev\\aether-code', timeoutMs: 30000, pty: true }),
+      state: 'running',
+      result: ''
+    }
+    mockedMemory = undefined
+    const collapsedHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: silentRunning }))
+    expect(collapsedHtml).toContain('aria-expanded="false"')
+    expect(collapsedHtml).not.toContain('disabled=""')
+    expect(collapsedHtml).not.toContain('logline--static')
+    expect(collapsedHtml).not.toContain('data-running-command-preview="true"')
+
+    mockedMemory = true
+    const expandedHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: silentRunning }))
+    expect(expandedHtml).toContain('aria-expanded="true"')
+    expect(expandedHtml).toContain('data-running-command-preview="true"')
+    expect(expandedHtml).toContain('npm test -- mesh.test.ts')
+    expect(expandedHtml).toContain('工作目录：D:\\dev\\aether-code')
+    expect(expandedHtml).toContain('超时 30s')
+    expect(expandedHtml).toContain('PTY')
+    expect(expandedHtml).toContain('命令正在运行，暂未收到输出')
+
+    // Incomplete streaming JSON args must not crash and should fall back to summary
+    const partialArgsRunning: ToolActivity = {
+      id: 'cmd-partial',
+      name: 'execute_cmd',
+      args: '{"command":"npm","args":["te',
+      state: 'running',
+      result: ''
+    }
+    const partialHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: partialArgsRunning, summary: 'npm test' }))
+    expect(partialHtml).toContain('data-running-command-preview="true"')
+    expect(partialHtml).toContain('npm test')
+
+    // Waiting and Guardian reviewing states show matching status copy
+    const waitingHtml = renderToStaticMarkup(createElement(CompactToolRow, { tool: { ...silentRunning, state: 'waiting' } }))
+    expect(waitingHtml).toContain('等待确认后开始执行')
+    const reviewingHtml = renderToStaticMarkup(createElement(CompactToolRow, {
+      tool: { ...silentRunning, guardianReview: { phase: 'started', startedAt: 1700000000000 } }
+    }))
+    expect(reviewingHtml).toContain('Guardian 正在进行安全评估')
   })
 
   it('renders Guardian reviewing pill while started and transitions to approved badge on completion', () => {

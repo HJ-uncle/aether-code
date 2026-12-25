@@ -44,6 +44,7 @@
   font-weight: 600;
   letter-spacing: 0.02em;
   flex-shrink: 0;
+  user-select: none;
 }
 
 .mcp-elicit-card__server {
@@ -60,6 +61,7 @@
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+  user-select: none;
 }
 
 .mcp-elicit-card__countdown.is-urgent {
@@ -113,6 +115,7 @@
 
 .mcp-elicit-field__check-label {
   cursor: pointer;
+  user-select: none;
 }
 
 .mcp-elicit-field__req {

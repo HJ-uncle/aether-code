@@ -91,6 +91,7 @@ export const PRODUCT_SURFACE_GROUPS = [
       'engine/src/core/model-kind.ts',
       'engine/src/shared/direct-media-contract.ts',
       'engine/src/core/model-capabilities/index.ts',
+      'engine/src/core/model-capabilities/discovery.ts',
       'engine/src/core/llm-adapter/protocol.ts',
       'engine/src/core/llm-adapter/factory.ts',
       'engine/src/core/llm-adapter/resolve-model.ts',

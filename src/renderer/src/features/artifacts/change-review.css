@@ -1,7 +1,7 @@
 .work-change-review { min-width: 0; color: var(--fg); font: 12px/1.5 var(--font-ui); }
 .work-change-review__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); min-height: var(--control-h); }
 .work-change-review__count { margin-right: auto; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
-.work-change-review__hint { color: var(--fg-muted); }
+.work-change-review__hint { color: var(--fg-muted); user-select: none; }
 .work-change-review__actions button { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--control-h); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius); background: var(--bg-elevated); box-shadow: inset 0 0 0 1px var(--border); color: inherit; font: inherit; cursor: pointer; transition: background var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
 .work-change-review__actions button > svg { color: var(--fg-muted); }
 .work-change-review__actions button:hover:not(:disabled) { background: var(--bg-hover); }

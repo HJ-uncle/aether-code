@@ -1,4 +1,5 @@
 import { resolve } from 'path'
+import { readFileSync } from 'node:fs'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import { createHash } from 'node:crypto'
@@ -129,6 +130,9 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()]
   },
   renderer: {
+    define: {
+      __AETHER_APP_VERSION__: JSON.stringify((JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { version?: string }).version ?? '1.2.6'),
+    },
     optimizeDeps: { exclude: ['@jvmr/pptx-to-html'] },
     server: {
       port: 5180,

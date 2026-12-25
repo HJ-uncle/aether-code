@@ -52,6 +52,11 @@ export interface ModelCapabilities {
 export type CapabilityOverridePatch = {
   [Key in keyof ModelCapabilities]?: ModelCapabilities[Key] | null
 }
+export type CatalogCapabilities = Pick<ModelCapabilities, 'vision' | 'thinking' | 'toolCalling' | 'contextWindow' | 'maxOutputTokens'>
+export interface CapabilityDiscovery {
+  status: 'updated' | 'undeclared' | 'unavailable' | 'unsupported'
+  discoveredCapabilities?: CatalogCapabilities
+}
 export type ModelApiFormat = 'auto' | 'openai' | 'anthropic' | 'openai-responses' | 'google'
 
 export type UpdateModelInput = Partial<
@@ -88,6 +93,8 @@ export interface EngineModel {
   /** Effective read alias used by chat consumers. */
   capabilities?: ModelCapabilities | null
   resolvedCapabilities?: ModelCapabilities
+  supportsCatalogDiscovery?: boolean
+  discoveredCapabilities?: CatalogCapabilities
   /** Read-only runtime window, bounded by policy and the real model capability. */
   effectiveContextWindow?: number
   capabilityOverrides?: ModelCapabilities | null
@@ -115,6 +122,7 @@ export interface CreateModelInput {
   apiFormat?: ModelApiFormat
   displayName?: string
   capabilityOverrides?: ModelCapabilities
+  discoverCapabilities?: boolean
   /** 由引擎复制该模型已保存的密钥与请求头；密钥不会下发到渲染进程 */
   copyFromId?: string
 }
@@ -253,6 +261,15 @@ export async function testModel(
   // 该接口固定返回 code 200，成功与否在 data.success 里
   if (!result.ok) return { success: false, error: result.message }
   return (result.data as TestResult) ?? { success: false, error: '无返回内容' }
+}
+
+/** Use the saved identity only. Never send draft credentials to a different endpoint. */
+export async function refreshCatalogCapabilities(id: string): Promise<CapabilityDiscovery> {
+  const result = await request<CapabilityDiscovery>({
+    method: 'POST', path: `/models/${encodeURIComponent(id)}/discover-capabilities`, expectedEngine: getExpectedEngine()
+  })
+  if (!result.ok || !result.data) throw new Error(result.message || '无法刷新模型目录')
+  return result.data
 }
 
 /** 依据内置规则推断模型能力（用于表单预填/预览） */

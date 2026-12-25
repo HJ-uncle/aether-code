@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import { Marked, type Token, type Tokens } from 'marked'
 import { isGeneratedImageOutput, type FinalResult } from '../../../../shared/final-result'
 import { classifyChatLink, type ChatFileContext } from './shared/chat-link'
@@ -48,11 +49,11 @@ export function sessionDeliveryProse(text: string, result: FinalResult | undefin
     if (!link || link.title) return false
     const target = classifyChatLink(link.href, context.sessionId, engineBaseUrl)
     if (target.kind !== 'artifact' && target.kind !== 'file') return false
-    const path = target.path.replace(/\\/g, '/')
+    const path = normalizeRelativeDotSegments(target.path)
     const delivery = paths.get(sessionChangePathKey(path, context.workspaceRoot))
     if (!delivery) return false
     const label = plainLabel(link.tokens)
-    return label === delivery.name || label === delivery.path || label === path
+    return label === delivery.name || label === delivery.path || label === path || (label !== undefined && normalizeRelativeDotSegments(label) === path)
   }
   // Marked normalizes Windows line endings. Keep source offsets separate so
   // exported/replayed CRLF answers match without rewriting retained prose.

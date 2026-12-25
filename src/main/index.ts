@@ -45,7 +45,6 @@ import {
   bindSystemPowerMonitor,
   clampWindowBoundsToWorkArea,
   clearRunningTasksForOwner,
-  confirmCloseWithRunningTasks,
   disposeDesktopUx,
   ensureWindowWithinDisplays,
   hasVisibleDisplayOverlap,
@@ -349,12 +348,6 @@ function createWindow(): void {
   }
   screen.on('display-removed', keepWindowOnScreen)
   screen.on('display-metrics-changed', keepWindowOnScreen)
-
-  mainWindow.on('close', (event) => {
-    if (!confirmCloseWithRunningTasks(mainWindow, appQuitting)) {
-      event.preventDefault()
-    }
-  })
 
   mainWindow.on('closed', () => {
     clearUnresponsiveTimer()

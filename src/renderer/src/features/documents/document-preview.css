@@ -13,14 +13,14 @@
   font-family: var(--font-ui);
 }
 .document-preview__content { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-.document-preview__toolbar { display: flex; align-items: center; gap: 8px; min-height: var(--chrome-h); padding: 0 12px; flex-wrap: wrap; }
+.document-preview__toolbar { display: flex; align-items: center; gap: 8px; min-height: var(--chrome-h); padding: 0 12px; flex-wrap: wrap; user-select: none; }
 .document-preview__toolbar button {
   min-width: 30px; min-height: 28px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); cursor: pointer;
 }
 .document-preview__toolbar button { font-size: 22px; line-height: 1; }
 .document-preview__toolbar button:hover { background: var(--bg-hover); }
 .document-preview__toolbar button:disabled { color: var(--fg-faint); opacity: 0.5; cursor: default; }
-.document-preview__toolbar input { min-height: 28px; border: 1px solid var(--border); border-radius: var(--radius); padding: 2px var(--input-pad-x-compact); color: var(--fg); background: var(--bg-input); font: inherit; }
+.document-preview__toolbar input { min-height: 28px; border: 1px solid var(--border); border-radius: var(--radius); padding: 2px var(--input-pad-x-compact); color: var(--fg); background: var(--bg-input); font: inherit; user-select: text; }
 .document-preview__zoom-select { min-width: 0; max-width: min(260px, 60vw); }
 :root .document-preview__toolbar .document-preview__zoom-select .select__trigger { width: auto; min-width: 0; height: var(--control-h); min-height: var(--control-h); padding: 0 var(--space-1); border: 0; border-radius: var(--radius); background: transparent; box-shadow: none; color: var(--fg-muted); font: 12px/16px var(--font-ui); }
 :root .document-preview__toolbar .document-preview__zoom-select .select__trigger:is(:hover, [aria-expanded='true']) { color: var(--fg); }
@@ -36,7 +36,7 @@
 .document-preview__message[role='alert'] { color: var(--fg); }
 .document-preview__message button { min-height: 28px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--fg); cursor: pointer; }
 .document-preview__message button:hover { background: var(--bg-hover); }
-.document-preview__toolbar--sheets { flex-wrap: nowrap; gap: 12px; min-height: var(--chrome-h); padding: 0 12px; border-top: 1px solid var(--border); font-size: 12px; }
+.document-preview__toolbar--sheets { flex-wrap: nowrap; gap: 12px; min-height: var(--chrome-h); padding: 0 12px; border-top: 1px solid var(--border); font-size: 12px; user-select: none; }
 .document-preview__sheet-tabs { display: flex; flex: 1; align-self: stretch; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; }
 /* 工作表只有文字，按内容展开；短名称无需预留文件标签的图标/关闭按钮空间。 */
 .document-preview__toolbar--sheets .document-preview__sheet-tabs button { flex: none; min-width: var(--horizontal-option-min-width); min-height: var(--control-h); max-width: 180px; margin-block: 0; padding: 3px 12px; border-bottom: 2px solid transparent; border-radius: 0; overflow: hidden; color: var(--fg-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -83,9 +83,9 @@
 .document-preview__pdf-text[data-main-rotation='90'] { transform: rotate(90deg) translateY(-100%); }
 .document-preview__pdf-text[data-main-rotation='180'] { transform: rotate(180deg) translate(-100%, -100%); }
 .document-preview__pdf-text[data-main-rotation='270'] { transform: rotate(270deg) translateX(-100%); }
-.document-preview__pdf-text-notice { position: absolute; right: 8px; bottom: 8px; z-index: 2; padding: 3px 6px; border-radius: var(--radius); background: var(--bg-surface); color: var(--fg-muted); font-size: 12px; pointer-events: none; }
+.document-preview__pdf-text-notice { position: absolute; right: 8px; bottom: 8px; z-index: 2; padding: 3px 6px; border-radius: var(--radius); background: var(--bg-surface); color: var(--fg-muted); font-size: 12px; pointer-events: none; user-select: none; }
 .document-preview__toolbar--zoom { justify-content: flex-end; min-height: var(--chrome-h); padding-block: 0; }
-.document-preview__header { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--space-2); min-width: 0; min-height: var(--chrome-h); padding: 0 var(--space-3); border-bottom: 0.5px solid var(--border); background: var(--bg-surface); }
+.document-preview__header { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--space-2); min-width: 0; min-height: var(--chrome-h); padding: 0 var(--space-3); border-bottom: 0.5px solid var(--border); background: var(--bg-surface); user-select: none; }
 .document-preview__header > .document-preview__toolbar--zoom { flex: 0 0 auto; min-height: var(--control-h); padding: 0; }
 /* Reserve the scrollbar before pages arrive so fit width does not shrink a
    second time when the document first becomes scrollable. */
@@ -119,7 +119,7 @@
 .document-preview__search-btn:focus-visible, .document-preview__search-scope:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .document-preview__annotate-trigger { display: inline-flex; align-items: center; gap: 4px; height: var(--control-h); padding: 0 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-muted); font: 12px/1 var(--font-ui); cursor: pointer; }
 .document-preview__annotate-trigger:hover, .document-preview__annotate-trigger[aria-pressed='true'] { background: var(--bg-hover); color: var(--accent); }
-.document-preview__annotation-toast { margin: 0; padding: 4px 12px; border-bottom: 1px solid var(--border); background: var(--bg-surface); color: var(--accent); font-size: 11px; }
+.document-preview__annotation-toast { margin: 0; padding: 4px 12px; border-bottom: 1px solid var(--border); background: var(--bg-surface); color: var(--accent); font-size: 11px; user-select: none; }
 .document-preview__annotation-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-surface); font-size: 12px; }
 .document-preview__annotation-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--fg-muted); }
 .document-preview__annotation-head button { border: 0; background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; }

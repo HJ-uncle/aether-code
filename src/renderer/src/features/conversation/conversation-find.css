@@ -121,6 +121,7 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
   white-space: nowrap;
+  user-select: none;
 }
 
 .work-conversation-find__count.is-empty {

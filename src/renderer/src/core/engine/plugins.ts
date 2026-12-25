@@ -12,12 +12,60 @@ export interface PluginTool {
   exportName?: string
   executionMode?: 'ephemeral' | 'persistent'
 }
+export interface PluginSettingPropertyMeta {
+  type: 'string' | 'number' | 'integer' | 'boolean'
+  title?: string
+  description?: string
+  default?: string | number | boolean
+  enum?: Array<string | number>
+  minimum?: number
+  maximum?: number
+  minLength?: number
+  maxLength?: number
+  'x-secret'?: boolean
+  'x-hotReload'?: boolean
+  'x-placeholder'?: string
+  'x-multiline'?: boolean
+}
+export interface PluginSettingsSchema {
+  type: 'object'
+  properties: Record<string, PluginSettingPropertyMeta>
+  required?: string[]
+  additionalProperties?: false
+}
+export interface PluginSettingsSnapshot {
+  pluginId: string
+  revision: number
+  settingsVersion: number
+  schema: PluginSettingsSchema | null
+  values: Record<string, unknown>
+  secretKeysConfigured: string[]
+}
+export interface UpdatePluginSettingsInput {
+  expectedSettingsVersion?: number
+  mode?: 'patch' | 'replace'
+  values?: Record<string, unknown>
+  secrets?: Record<string, string>
+  clearSecrets?: string[]
+}
+export interface UpdatePluginSettingsResult extends PluginSettingsSnapshot {
+  changedKeys: string[]
+  hotReloaded: boolean
+  restartedKeys: string[]
+}
+export interface PluginSettingsChangeEvent {
+  pluginId: string
+  settingsVersion: number
+  changedKeys: string[]
+  hotReload: boolean
+}
 export interface PluginManifest {
   apiVersion: 1; id: string; name: string; version: string; description: string; runtime: 'node'
   executionMode?: 'ephemeral' | 'persistent'
   engines?: { aether?: string }
   network?: { allowHosts?: string[] }
   tools: PluginTool[]; contributes?: PluginContributions
+  settingsSchema?: PluginSettingsSchema
   permissions?: { requested: string[] }
 }
 export interface PluginPermissionDiff { retained: string[]; added: string[]; removed: string[] }
@@ -100,6 +148,7 @@ export function subscribePluginDevelopmentEvents(
   devSessionId: string,
   handlers: {
     onReloaded: (value: PluginDevelopmentOpenResult) => void
+    onSettingsChanged?: (event: { settingsVersion: number; changedKeys: string[]; hotReload: boolean }) => void
     onError?: (message: string) => void
     onClosed?: () => void
   },
@@ -117,10 +166,16 @@ export function subscribePluginDevelopmentEvents(
     if (event.type !== 'payload' || !event.payload || typeof event.payload !== 'object' || !('devPluginEvent' in event.payload)) return
     const payload = (event.payload as { devPluginEvent?: unknown }).devPluginEvent
     if (!payload || typeof payload !== 'object' || !('type' in payload)) return
-    const item = payload as { type: string; message?: unknown; session?: unknown; examples?: unknown; application?: unknown }
+    const item = payload as { type: string; message?: unknown; session?: unknown; examples?: unknown; application?: unknown; settingsVersion?: unknown; changedKeys?: unknown; hotReload?: unknown }
     if (item.type === 'reloaded') {
       try { handlers.onReloaded(validatePluginDevelopment(item as unknown as PluginDevelopmentOpenResult)) }
       catch (cause) { handlers.onError?.(cause instanceof Error ? cause.message : String(cause)) }
+    } else if (item.type === 'settings-changed') {
+      handlers.onSettingsChanged?.({
+        settingsVersion: typeof item.settingsVersion === 'number' ? item.settingsVersion : 0,
+        changedKeys: Array.isArray(item.changedKeys) ? item.changedKeys.filter((k): k is string => typeof k === 'string') : [],
+        hotReload: item.hotReload !== false,
+      })
     } else if (item.type === 'error' && typeof item.message === 'string') {
       handlers.onError?.(item.message)
     } else if (item.type === 'closed') {
@@ -356,7 +411,7 @@ export async function exportPluginArchiveZip(pluginId: string, revision?: number
   const query = revision ? `?revision=${revision}` : ''
   const data = await requestOrThrow<{ archive: PluginExportArchive }>({
     method: 'GET',
-    path: `${pluginPath(pluginId)}/export${query}`,
+    path: `/plugins/project/exports/${encodeURIComponent(pluginId)}${query}`,
   })
   return data.archive
 }
@@ -556,6 +611,32 @@ export function subscribePluginHostEvents(
     }
   })
   return stop
+}
+const settingsChangeListeners = new Set<(event: PluginSettingsChangeEvent) => void>()
+export function subscribePluginSettingsChanges(listener: (event: PluginSettingsChangeEvent) => void): () => void {
+  settingsChangeListeners.add(listener)
+  return () => { settingsChangeListeners.delete(listener) }
+}
+export function notifyPluginSettingsChanged(event: PluginSettingsChangeEvent): void {
+  for (const listener of [...settingsChangeListeners]) {
+    try { listener(event) } catch { /* Isolate listener errors */ }
+  }
+}
+export async function getPluginSettings(pluginId: string): Promise<PluginSettingsSnapshot> {
+  const data = await requestOrThrow<{ settings: PluginSettingsSnapshot }>({ method: 'GET', path: `${pluginPath(pluginId)}/settings` })
+  return data.settings
+}
+export async function updatePluginSettings(pluginId: string, input: UpdatePluginSettingsInput): Promise<UpdatePluginSettingsResult> {
+  const data = await requestOrThrow<{ settings: UpdatePluginSettingsResult }>({ method: 'PUT', path: `${pluginPath(pluginId)}/settings`, body: input })
+  return data.settings
+}
+export async function getDevPluginSettings(devSessionId: string): Promise<PluginSettingsSnapshot> {
+  const data = await requestOrThrow<{ settings: PluginSettingsSnapshot }>({ method: 'GET', path: `${pluginDevelopmentPath(devSessionId)}/settings` })
+  return data.settings
+}
+export async function updateDevPluginSettings(devSessionId: string, input: UpdatePluginSettingsInput): Promise<UpdatePluginSettingsResult> {
+  const data = await requestOrThrow<{ settings: UpdatePluginSettingsResult }>({ method: 'PUT', path: `${pluginDevelopmentPath(devSessionId)}/settings`, body: input })
+  return data.settings
 }
 export async function listPlugins(): Promise<PluginRecord[]> {
   const data = await requestOrThrow<{ plugins: PluginRecord[] }>({ method: 'GET', path: '/plugins' })

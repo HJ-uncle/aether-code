@@ -1,7 +1,13 @@
 import { expect, test } from 'vitest'
-import { backgroundNextStepContext, recommendationVersion } from '../sessions/background-next-step'
+import {
+  backgroundNextStepContext,
+  backgroundNextStepQuery,
+  isRetryableBackgroundNextStepError,
+  nextBackgroundNextStepDelayMs,
+  recommendationVersion
+} from '../sessions/background-next-step'
 import type { SessionTask } from '../sessions/state'
-import { stableNextStepAnswerKey } from '../conversation/next-step-recommendations'
+import { boundedResponse, boundedText, stableNextStepAnswerKey } from '../conversation/next-step-recommendations'
 
 const task: SessionTask = { id: 'work-completed', draft: '', title: '已完成', status: 'done', createdAt: 1, updatedAt: 2,
   workspacePath: null, modelId: 'fixture', attachments: [], sources: [], activity: {
@@ -38,5 +44,47 @@ test('do not recommend an older turn on a missing, unrelated, superseded or medi
   for (const change of [{ sessionId: 'other' }, { attemptId: 'other' }, { seq: 76 }, { version: 4 },
     { userMessageId: 'prev' }, { status: 'waiting' }, { requestConfig: { modelKind: 'image' } }]) {
     expect(backgroundNextStepContext({ ...page, rootRuns: [{ ...run, ...change }] }, task)).toBeNull()
+  }
+})
+
+test('background query requests recommendationTail and keeps answerKey aligned across history windows and oversized compaction', () => {
+  expect(backgroundNextStepQuery('work-completed').recommendationTail).toBe('1')
+  const twoRounds = [
+    { userPrompt: 'r1', assistantResponse: 'a1' },
+    { userPrompt: 'r2', assistantResponse: 'a2' }
+  ]
+  const fiveRounds = [
+    { userPrompt: 'old-1', assistantResponse: 'old-a1' },
+    { userPrompt: 'old-2', assistantResponse: 'old-a2' },
+    { userPrompt: 'old-3', assistantResponse: 'old-a3' },
+    ...twoRounds
+  ]
+  const hugePrompt = 'P'.repeat(2000) + 'MID-P'.repeat(600) + 'Q'.repeat(2000)
+  const hugeReply = 'HEAD-'.repeat(1000) + 'MID-R'.repeat(80000) + '-TAIL'.repeat(2000)
+  const boundedP = boundedText(hugePrompt, 4000)
+  const boundedR = boundedResponse(hugeReply)
+  expect(boundedP).toHaveLength(4000)
+  expect(boundedR).toHaveLength(12000)
+  expect(boundedText(boundedP, 4000)).toBe(boundedP)
+  expect(boundedResponse(boundedR)).toBe(boundedR)
+  expect(stableNextStepAnswerKey([], hugePrompt, hugeReply)).toBe(
+    stableNextStepAnswerKey(fiveRounds, boundedP, boundedR)
+  )
+  expect(stableNextStepAnswerKey(twoRounds, '最新', '最终结论')).toBe(
+    stableNextStepAnswerKey(fiveRounds, '最新', '最终结论')
+  )
+})
+
+test('background retry policy retries transient conflicts/errors and stops on permanent codes or exhaustion', () => {
+  expect(nextBackgroundNextStepDelayMs(0)).toBe(350)
+  expect(nextBackgroundNextStepDelayMs(1)).toBe(1500)
+  expect(nextBackgroundNextStepDelayMs(2)).toBe(4000)
+  expect(nextBackgroundNextStepDelayMs(3)).toBe(10000)
+  expect(nextBackgroundNextStepDelayMs(4)).toBeNull()
+  for (const err of [{ code: 409 }, { code: 40901 }, { code: 408 }, { code: 429 }, { code: 500 }, { code: 503 }, new Error('network')]) {
+    expect(isRetryableBackgroundNextStepError(err)).toBe(true)
+  }
+  for (const err of [{ code: 400 }, { code: 40001 }, { code: 401 }, { code: 403 }, { code: 404 }, { code: 413 }, { code: 41301 }, { code: 501 }, { code: 50101 }]) {
+    expect(isRetryableBackgroundNextStepError(err)).toBe(false)
   }
 })

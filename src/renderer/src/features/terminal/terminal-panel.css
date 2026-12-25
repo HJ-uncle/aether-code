@@ -2,7 +2,7 @@
 .work-terminal-panel button { font: inherit; }
 .work-terminal-panel button:disabled { cursor: default; opacity: .45; }
 .work-terminal-panel button:focus-visible, .work-terminal-panel__output:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.work-terminal-panel__tabs { display: flex; align-items: center; flex: 0 0 auto; gap: var(--space-1); min-height: var(--chrome-h); padding: 0 var(--space-2); border-bottom: 1px solid var(--border); background: var(--bg-sidebar); }
+.work-terminal-panel__tabs { display: flex; align-items: center; flex: 0 0 auto; gap: var(--space-1); min-height: var(--chrome-h); padding: 0 var(--space-2); border-bottom: 1px solid var(--border); background: var(--bg-sidebar); user-select: none; }
 .work-terminal-panel__tabs > button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-height: 28px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-muted); cursor: pointer; transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out); }
 .work-terminal-panel__tabs > button:hover { background: var(--bg-hover); color: var(--fg); }
 .work-terminal-panel__tabs > button[aria-selected="true"] { background: var(--bg-elevated); color: var(--fg-strong); box-shadow: inset 0 0 0 1px var(--border), var(--shadow-control); }
@@ -24,7 +24,7 @@
 .work-terminal-panel__detail { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .work-terminal-panel__job-header { display: flex; align-items: center; flex: 0 0 auto; min-width: 0; min-height: var(--chrome-h); gap: var(--space-1); padding: 0 var(--space-2); border-bottom: 1px solid var(--border); }
 .work-terminal-panel__job-header > code { flex: 1; min-width: 0; overflow: hidden; font: 11px/1.5 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
-.work-terminal-panel__status { flex: 0 0 auto; padding: 0 var(--space-1); color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
+.work-terminal-panel__status { flex: 0 0 auto; padding: 0 var(--space-1); color: var(--fg-muted); font-size: 11px; white-space: nowrap; user-select: none; }
 .work-terminal-panel__job[data-status="running"] small, .work-terminal-panel__detail[data-status="running"] .work-terminal-panel__status { color: var(--ok-fg); }
 .work-terminal-panel__job[data-status="failed"] small, .work-terminal-panel__job[data-status="timed_out"] small, .work-terminal-panel__detail[data-status="failed"] .work-terminal-panel__status, .work-terminal-panel__detail[data-status="timed_out"] .work-terminal-panel__status { color: var(--danger); }
 .work-terminal-panel__job-header .popover__trigger { display: flex; flex: 0 0 auto; }
@@ -41,7 +41,7 @@
 .work-terminal-panel__notice { color: var(--fg-muted); }
 .work-terminal-panel__latest { position: absolute; right: var(--space-3); bottom: var(--space-3); display: inline-flex; align-items: center; gap: var(--space-1); min-height: 28px; padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--fg); box-shadow: var(--shadow-control); cursor: pointer; }
 .work-terminal-panel__latest:hover { background: var(--bg-hover); }
-.work-terminal-panel__empty { display: flex; align-items: center; justify-content: center; flex-direction: column; min-width: 0; min-height: 0; gap: var(--space-2); padding: var(--space-4); color: var(--fg-muted); text-align: center; }
+.work-terminal-panel__empty { display: flex; align-items: center; justify-content: center; flex-direction: column; min-width: 0; min-height: 0; gap: var(--space-2); padding: var(--space-4); color: var(--fg-muted); text-align: center; user-select: none; }
 .work-terminal-panel__empty p { margin: 0; }
 .work-terminal-panel__terminal { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .work-terminal-panel__terminal > .terminal-view { flex: 1; }

@@ -83,6 +83,8 @@ export interface MentionInputHandle {
   dismissMentionQuery: () => void
   /** Replace the active slash query with an atomic resource label. */
   completeSlash: (mention: Mention) => boolean
+  /** Consume only the active slash query for an immediate command action, without inserting a label. */
+  dismissSlashQuery: () => boolean
   /** Consume the active slash query and remove this resource's unsent labels together. */
   removeSlashResource: (mention: Mention) => boolean
   /** 删除遗留的手工资源 token（兼容旧草稿），同时保留其它 @ 引用 chip */
@@ -1279,6 +1281,18 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
       return insertMention(mention)
     }, [insertMention, closeCompletion])
 
+    const dismissSlashQuery = useCallback((): boolean => {
+      if (disabledRef.current || composingRef.current) return false
+      const box = boxRef.current, selection = window.getSelection(), query = detectSlashQuery()
+      if (!box || !selection?.rangeCount || query === null) { closeCompletion(); return false }
+      const range = selection.getRangeAt(0).cloneRange()
+      range.setStart(range.startContainer, range.startOffset - query.length - 1)
+      range.deleteContents(); range.collapse(true)
+      box.focus(); selection.removeAllRanges(); selection.addRange(range)
+      emitChange(); closeCompletion()
+      return true
+    }, [detectSlashQuery, emitChange, closeCompletion])
+
     const removeSlashResource = useCallback((mention: Mention): boolean => {
       if (disabledRef.current || composingRef.current || (!isResourceSource(mention.source) && mention.source !== 'toolkit')) return false
       const box = boxRef.current, selection = window.getSelection(), query = detectSlashQuery()
@@ -1345,6 +1359,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         completeMention,
         dismissMentionQuery,
         completeSlash,
+        dismissSlashQuery,
         removeSlashResource,
         removeTextToken,
         removeAttachmentReferences,
@@ -1373,7 +1388,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           }
         }
       }),
-      [insertMention, closeCompletion, completeMention, dismissMentionQuery, completeSlash, removeSlashResource, removeTextToken, removeAttachmentReferences, rebuildFromText, restoreDraft, emitChange, invalidateInsertions]
+      [insertMention, closeCompletion, completeMention, dismissMentionQuery, completeSlash, dismissSlashQuery, removeSlashResource, removeTextToken, removeAttachmentReferences, rebuildFromText, restoreDraft, emitChange, invalidateInsertions]
     )
 
     // Native input also queues selectionchange. Keep its recorded caret, but

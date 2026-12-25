@@ -44,6 +44,7 @@ button {
   background: none;
   border: none;
   cursor: pointer;
+  user-select: none;
   -webkit-tap-highlight-color: transparent;
   transition:
     color var(--duration-fast) var(--ease-out),

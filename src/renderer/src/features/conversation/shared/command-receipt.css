@@ -1,7 +1,7 @@
 .command-receipts { display: grid; gap: 16px; min-width: 0; }
 .command-receipt { min-width: 0; color: var(--fg); font-size: 12px; line-height: 1.6; }
 .command-receipt__status, .command-receipt__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.command-receipt__status { color: var(--fg-muted); font-size: 11px; }
+.command-receipt__status { color: var(--fg-muted); font-size: 11px; user-select: none; }
 .command-receipt__command { margin: 8px 0; }
 .command-receipt__command > summary { width: fit-content; padding: 2px 0; color: var(--fg-muted); cursor: pointer; }
 .command-receipt__command > pre, .command-receipt__log { margin: 8px 0; padding: 10px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; border-radius: var(--radius); background: var(--bg-inset); color: var(--fg); }
@@ -11,6 +11,11 @@
 .command-receipt__actions > button:hover:not(:disabled) { background: var(--bg-hover); }
 .command-receipt__actions > button:disabled { opacity: .5; cursor: default; }
 .command-receipt__actions > button:focus-visible, .command-receipt__command > summary:focus-visible, .command-receipt__log:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.command-live-preview { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.command-live-preview__command { min-width: 0; padding: 2px 0; font-family: var(--font-mono); font-size: 12px; color: var(--fg); overflow-wrap: anywhere; }
+.command-live-preview__command code { display: block; min-width: 0; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.command-live-preview__meta { color: var(--fg-faint); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.command-live-preview__empty { margin: 2px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-inset); color: var(--fg-muted); font-size: 11.5px; line-height: 1.5; }
 .command-live-output { margin: 4px 0 2px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-inset); overflow: hidden; }
 .command-live-output__notice { padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); color: var(--fg-muted); font-size: 11px; line-height: 1.4; }
 .command-live-output .command-live-output__log { margin: 0; max-height: 220px; overflow-y: auto; padding: 8px 10px; border-radius: 0; background: var(--bg-inset); color: var(--fg); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }

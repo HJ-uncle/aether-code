@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import { classifyChatLink, type ChatLinkTarget } from './shared/chat-link'
 
 /** Share literal-path handling between left click and the file context menu. */
@@ -14,7 +15,7 @@ export function conversationFileLink(element: EventTarget | null, sessionId: str
   const target = literal ? { kind: 'file' as const, path: literal }
     : classifyChatLink(href, sessionId, engineUrl)
   if (target.kind === 'file' || target.kind === 'artifact') {
-    const normalized = target.path.replace(/\\/g, '/')
+    const normalized = normalizeRelativeDotSegments(target.path)
     if (literal) return { anchor, target: { ...target, path: normalized } }
     const locMatch = normalized.match(/:(\d+)(?::(\d+))?$/)
     const line = locMatch ? Number.parseInt(locMatch[1], 10) : undefined

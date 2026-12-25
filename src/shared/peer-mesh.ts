@@ -1,4 +1,5 @@
 export type DeviceClass = 'desktop' | 'server' | 'iot-edge'
+export type MeshNodeRole = 'host' | 'client'
 export type PeerTrustLevel = 'view' | 'sync' | 'dispatch'
 export type MeshWorkspaceSyncMode = 'none' | 'delta' | 'full'
 export type MeshSyncDirection = 'pull' | 'push'
@@ -23,26 +24,39 @@ export interface NodeCapabilityProfile {
   deviceClass: DeviceClass
   platform: string
   arch: string
-  hostname: string
+  hostname?: string
   engineVersion: string
   publicKeyFingerprint: string
+  resources?: {
+    cpuCores: number
+    freeMemMB: number
+    totalMemMB: number
+  }
   capabilities: {
     /** Only explicit support counts: older nodes may only echo the prompt. */
     taskExecution?: boolean
-    cpuCores: number
-    freeMemoryMB: number
-    totalMemoryMB: number
+    repoRemotes?: string[]
+    cpuCores?: number
+    freeMemoryMB?: number
+    totalMemoryMB?: number
     tags: string[]
     powerSource?: 'ac' | 'battery' | 'unknown'
-    supportsDirectHttp: boolean
+    supportsDirectHttp?: boolean
   }
-  activeRuns: number
-  timestamp: number
+  runtime?: {
+    status: 'idle' | 'busy'
+    activeRuns: number
+    maxConcurrency: number
+  }
+  activeRuns?: number
+  timestamp?: number
 }
 
 export interface PeerMeshStatus {
   enabled: boolean
   running: boolean
+  role?: MeshNodeRole
+  engineProxyAvailable?: boolean
   nodeId: string
   displayName: string
   deviceClass: DeviceClass
@@ -54,12 +68,15 @@ export interface PeerMeshStatus {
   mdnsActive: boolean
   tags: string[]
   defaultTrustLevel: PeerTrustLevel
-  activePairing: {
+  /** Authoritative engine field for active one-time pairing ticket. */
+  activePairingTicket?: PairingTicket | null
+  /** Legacy alias kept for compatibility with older mocks/engines. */
+  activePairing?: {
     code: string
     endpoint: string
     pairUrl: string
     expiresAt: number
-    trustLevel: PeerTrustLevel
+    trustLevel?: PeerTrustLevel
   } | null
   trustedPeerCount: number
   discoveredPeerCount: number
@@ -73,6 +90,7 @@ export interface PeerMeshStatus {
 
 export interface PeerMeshConfigPatch {
   enabled?: boolean
+  role?: MeshNodeRole
   displayName?: string
   deviceClass?: DeviceClass
   listenHost?: string
@@ -97,6 +115,7 @@ export interface TrustedPeerRecord {
   nodeId: string
   displayName: string
   deviceClass: DeviceClass
+  relation?: MeshNodeRole
   publicKey: string
   publicKeyFingerprint: string
   trustLevel: PeerTrustLevel
@@ -112,6 +131,7 @@ export interface DiscoveredPeerRecord {
   nodeId: string
   displayName: string
   deviceClass: DeviceClass
+  role?: MeshNodeRole
   publicKeyFingerprint: string
   endpoint: string
   host: string
@@ -125,19 +145,22 @@ export interface PairingTicket {
   code: string
   nodeId: string
   displayName: string
+  deviceClass?: DeviceClass
   publicKeyFingerprint: string
   endpoint: string
   pairUrl: string
-  trustLevel: PeerTrustLevel
+  trustLevel?: PeerTrustLevel
   createdAt: number
   expiresAt: number
 }
 
 export interface MeshSessionCatalogItem {
   sessionId: string
+  tenantId?: string
   title: string
   mode: 'managed-scratch' | 'bound-project'
   agentId: string | null
+  modelId?: string
   createdAt: number
   updatedAt: number
   turnCount: number
@@ -149,7 +172,7 @@ export interface MeshSessionCatalogItem {
     contentHash: string
     lamportSeq: number
   }
-  workspace: {
+  workspace?: {
     mode: 'managed-scratch' | 'bound-project'
     originalPath?: string
     normalizedName?: string
@@ -165,6 +188,7 @@ export interface CatalogDiffEntry {
   sessionId: string
   title: string
   status: CatalogDiffStatus
+  recommendedDirection?: 'pull' | 'push' | 'none' | 'conflict'
   local?: MeshSessionCatalogItem
   remote?: MeshSessionCatalogItem
   workspaceAffinity: WorkspaceAffinityKind
@@ -175,7 +199,10 @@ export interface CatalogDiffSummary {
   peerNodeId: string
   peerDisplayName: string
   peerOnline: boolean
-  comparedAt: number
+  peerError?: string
+  peerErrorCode?: string
+  generatedAt?: number
+  comparedAt?: number
   entries: CatalogDiffEntry[]
   counts: {
     total: number
@@ -186,6 +213,31 @@ export interface CatalogDiffSummary {
     localAhead: number
     diverged: number
   }
+}
+
+export type PeerMeshLocalEventKind =
+  | 'snapshot'
+  | 'status_changed'
+  | 'pairing_changed'
+  | 'peer_paired'
+  | 'peer_updated'
+  | 'peer_removed'
+  | 'discovery_changed'
+  | 'session_synced'
+
+export interface PeerMeshLocalEvent {
+  kind: PeerMeshLocalEventKind
+  timestamp: number
+  status?: PeerMeshStatus
+  trusted?: TrustedPeerRecord[]
+  discovered?: DiscoveredPeerRecord[]
+  peer?: TrustedPeerRecord
+  peerNodeId?: string
+  peerDisplayName?: string
+  role?: 'initiator' | 'responder'
+  direction?: MeshSyncDirection
+  sessionIds?: string[]
+  reason?: string
 }
 
 export interface PeerProbeResult {

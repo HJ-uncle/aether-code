@@ -118,8 +118,10 @@
 <p><code>version: 2</code> 在保持纯 JSON、零脚本执行边界的同时，补齐动态列表、状态回填与挂载自动取数能力：</p>
 <ul>
   <li><strong>生命周期与状态</strong>：支持 <code>initialState</code>、<code>onMount</code> 自动加载、动作 <code>resultTarget</code> 回填状态与 <code>visibleWhen</code> 条件显隐。</li>
-  <li><strong>新增 8 类轻量组件</strong>：<code>list</code>（搜索列表与 <code>itemAction</code>）、<code>table</code>、<code>detail</code>、<code>tabs</code>、<code>badge</code>、<code>progress</code>、<code>actionPanel</code> 与 <code>streamMarkdown</code>。</li>
+  <li><strong>新增 8 类轻量组件</strong>：<code>list</code>（搜索列表与 <code>itemAction</code>）、<code>table</code>、<code>detail</code>、<code>tabs</code>、<code>badge</code>、<code>progress</code>、<code>actionPanel</code> 与 <code>streamMarkdown</code>（支持 <code>statusFrom</code> 状态条与 <code>cancellable</code> 宿主「停止生成」按钮）。</li>
+  <li><strong>受控真流式动作（<code>action.stream</code>）</strong>：<code>action</code> 新增 <code>{ &quot;stream&quot;: &quot;ai.run&quot; | &quot;agents.manage&quot;, &quot;args&quot;?: {...}, &quot;target&quot;: &quot;...&quot;, &quot;statusTarget&quot;?: &quot;...&quot;, &quot;finalTarget&quot;?: &quot;...&quot;, &quot;append&quot;?: boolean }</code>，复用引擎流式背压、JIT 授权与沙箱外可信审批卡片；必须在 <code>permissions.requested</code> 中声明对应能力，且禁止在 <code>onMount</code> 中直接触发流式能力。</li>
   <li><strong>安全数据路径</strong>：参数支持 <code>$field</code>、<code>$state</code> 与 <code>$item</code> 安全路径读取（禁止原型链保留字段）；默认官方模板 <code>native-dashboard</code> 展示了完整用法。</li>
 </ul>
 <h2 id="limits">限制</h2>
 <p><code>version: 1</code> 保持原有静态表单行为完全兼容；<code>version: 2</code> 节点上限 512 个，列表与表格单屏默认展示前 100 条。两者均不支持任意 React 模块、JSX、脚本或 HTML 注入。</p>
+<p>用于 <code>markdownFences</code> 与 <code>toolRenderers</code> 的紧凑只读子集（<code>NativeFragment</code>）进一步收敛为最多 64 个节点、深度 ≤ 8，禁用 <code>onMount</code>、<code>action.stream</code> 与表单输入控件，失败时自动无感降级为宿主原生视图。</p>

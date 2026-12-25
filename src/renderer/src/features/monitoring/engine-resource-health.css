@@ -208,6 +208,7 @@
   background: var(--bg-elevated);
   font-size: 10px;
   font-weight: 500;
+  user-select: none;
 }
 .engine-resource__process-table th:first-child,
 .engine-resource__process-table td:first-child {
@@ -449,6 +450,7 @@
   color: var(--fg);
   font-size: 12px;
   padding: var(--space-2) 0;
+  user-select: none;
 }
 .engine-resource__sqlite > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .engine-resource__sqlite-facts {
@@ -565,7 +567,7 @@
 .engine-processes__table-wrap { overflow-x: auto; overflow-y: hidden; }
 .engine-processes__table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .engine-processes__table th, .engine-processes__table td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
-.engine-processes__table thead th { padding: 0; color: var(--fg-muted); font-size: 11px; font-weight: 500; }
+.engine-processes__table thead th { padding: 0; color: var(--fg-muted); font-size: 11px; font-weight: 500; user-select: none; }
 .engine-processes__table thead button { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; color: inherit; background: transparent; font: inherit; cursor: pointer; }
 .engine-processes__table thead button:hover { color: var(--fg); background: var(--bg-hover); }
 .engine-processes__table thead button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

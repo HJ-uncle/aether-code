@@ -26,7 +26,7 @@ function initialThemeStyle(theme?: ExtensionWebviewTheme): string {
 export function extensionWebviewDocument(html: string, channel: string, initialTheme?: ExtensionWebviewTheme): string {
   const token = JSON.stringify(channel).replace(/</g, '\\u003c')
   const bridge = `(() => {
-    const channel = ${token}, pending = new Map(), listeners = new Set(), eventListeners = new Map(), visibilityListeners = new Set(), contextListeners = new Set(); let sequence = 0;
+    const channel = ${token}, pending = new Map(), listeners = new Set(), eventListeners = new Map(), visibilityListeners = new Set(), contextListeners = new Set(), settingsListeners = new Set(); let sequence = 0;
     // DOM load precedes the opaque frame's first compositor surface. Keep the host's
     // loading cover until a frame has had an opportunity to paint before accepting input.
     addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -44,7 +44,7 @@ export function extensionWebviewDocument(html: string, channel: string, initialT
       signal?.addEventListener('abort', cancel, { once: true });
       try { parent.postMessage({ aetherPlugin: 1, channel, id, method, params }, '*'); } catch (error) { finish(error); }
     });
-    addEventListener('pagehide', () => { for (const entry of [...pending.values()]) entry.streaming ? entry.cancel() : entry.finish(new Error('插件页面已关闭。')); listeners.clear(); eventListeners.clear(); });
+    addEventListener('pagehide', () => { for (const entry of [...pending.values()]) entry.streaming ? entry.cancel() : entry.finish(new Error('插件页面已关闭。')); listeners.clear(); eventListeners.clear(); settingsListeners.clear(); });
     addEventListener('message', event => {
       if (event.source !== parent || event.data?.aetherPlugin !== 1 || event.data.channel !== channel) return;
       if (event.data.event === 'theme') {
@@ -60,6 +60,7 @@ export function extensionWebviewDocument(html: string, channel: string, initialT
       }
       if (event.data.event === 'visibility') { for (const listener of visibilityListeners) listener(Boolean(event.data.visible)); return; }
       if (event.data.event === 'context') { for (const listener of contextListeners) listener(event.data.value); return; }
+      if (event.data.event === 'settings') { for (const listener of settingsListeners) listener(event.data.value); return; }
       if (event.data.event === 'services') { for (const listener of listeners) listener(event.data.value); return; }
       if (event.data.event === 'host-event') { eventListeners.get(event.data.subscription)?.(event.data.value); return; }
       const entry = pending.get(event.data.id); if (!entry) return;
@@ -115,7 +116,7 @@ export function extensionWebviewDocument(html: string, channel: string, initialT
       mcp: Object.freeze({ list: method('mcp.read', 'list'), tools: method('mcp.read', 'tools'), call: method('mcp.invoke', 'call') }),
       knowledge: Object.freeze({ list: method('knowledge.read', 'list'), search: method('knowledge.read', 'search'), get: method('knowledge.read', 'get'), create: method('knowledge.write', 'create'), update: method('knowledge.write', 'update') }),
       workspace: Object.freeze({ list: method('workspace.read', 'list'), read: method('workspace.read', 'read'), write: method('workspace.write', 'write') }),
-      settings: Object.freeze({ get: method('settings.read', 'get'), set: method('settings.write', 'set') })
+      settings: Object.freeze({ get: method('settings.read', 'get'), set: method('settings.write', 'set'), onChange: listener => { if (typeof listener !== 'function') throw new Error('需要回调函数'); settingsListeners.add(listener); return () => settingsListeners.delete(listener); } })
     }), writable: false, configurable: false });
   })();`
   const appearance = initialTheme?.appearance === 'dark' ? 'dark' : 'light'

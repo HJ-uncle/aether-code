@@ -29,6 +29,7 @@
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
+  user-select: none;
 }
 
 .settings-view .sg__card {
@@ -56,6 +57,7 @@
   color: var(--fg-strong);
   font-size: 13px;
   font-weight: 500;
+  user-select: none;
 }
 
 .settings-view .sg__row-desc {
@@ -348,6 +350,7 @@
   min-inline-size: 6em;
   justify-content: flex-end;
   white-space: nowrap;
+  user-select: none;
 }
 
 .settings-view--models .model-row__radio {
@@ -392,6 +395,7 @@
   min-width: 0;
   font-weight: 400;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .settings-view--models .model-row__test-result {
@@ -402,6 +406,7 @@
   font-size: 11px;
   line-height: 1.45;
   font-weight: 500;
+  user-select: text;
 }
 
 .settings-view--models .model-row__test-result > svg {
@@ -513,6 +518,7 @@
   position: relative;
   display: flex;
   align-items: center;
+  user-select: none;
 }
 
 .settings-view--models .model-row-sortable + .model-row-sortable {
@@ -569,6 +575,7 @@
   color: var(--fg-muted);
   opacity: 0.45;
   transition: opacity 0.12s ease, color 0.12s ease;
+  user-select: none;
 }
 
 .settings-view--models .model-row-sortable:hover .model-row__drag-handle {
@@ -839,6 +846,7 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  user-select: none;
 }
 
 .keybindings__list {

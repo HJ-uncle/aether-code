@@ -6,6 +6,7 @@ import { resolveUtilityChatModel } from '@renderer/core/engine/model-selection'
 import type { EngineRequestInput, NextStepCacheItem, NextStepCacheReadResult, NextStepCacheTarget } from '@shared/ipc'
 import {
   buildNextStepUserPrompt,
+  NEXT_STEP_MANUAL_SYSTEM_PROMPT,
   NEXT_STEP_SYSTEM_PROMPT,
   parseNextStepRecommendationsStrict,
   type NextStepRecommendation,
@@ -66,7 +67,21 @@ export interface NextStepCacheBridge {
 
 const LOADING_REVEAL_MS = 300
 const EMPTY_NOTICE = '暂时没有下一步建议'
+const MANUAL_EMPTY_NOTICE = '暂未生成合适建议，可重新生成'
 const FAILED_NOTICE = '下一步建议暂未生成'
+const MANUAL_FAILED_NOTICE = 'AI 建议生成失败'
+const MANUAL_TEMPERATURE = 0.4
+
+interface ManualRecommendationEntry {
+  revision: number
+  phase: NextStepRecommendationPhase
+  loadingVisible: boolean
+  messageId: string
+  answerKey: string
+  items: readonly NextStepRecommendation[]
+  notice: string
+  snapshot: NextStepRecommendationSnapshot
+}
 
 const EMPTY_SNAPSHOT: NextStepRecommendationSnapshot = Object.freeze({
   phase: 'idle',
@@ -78,6 +93,8 @@ const EMPTY_SNAPSHOT: NextStepRecommendationSnapshot = Object.freeze({
 })
 
 const entries = new Map<string, SessionRecommendationEntry>()
+const manualEntries = new Map<string, ManualRecommendationEntry>()
+const manualInFlight = new Map<string, Promise<void>>()
 const inFlight = new Map<string, Promise<void>>()
 const hydrating = new Map<string, Promise<void>>()
 const listeners = new Set<() => void>()
@@ -245,14 +262,41 @@ export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: 
   emit()
 }
 
+function manualEntryKey(scopeKey: string, messageId: string): string {
+  return `${scopeKey}\0${messageId}`
+}
+
+export function getManualNextStepSnapshot(scopeKey: string, messageId: string): NextStepRecommendationSnapshot {
+  return manualEntries.get(manualEntryKey(scopeKey, messageId))?.snapshot ?? EMPTY_SNAPSHOT
+}
+
+export function useManualNextStepRecommendations(scopeKey: string | null, messageId: string | null): NextStepRecommendationSnapshot {
+  return useSyncExternalStore(
+    subscribeNextStepRecommendations,
+    () => (scopeKey && messageId ? getManualNextStepSnapshot(scopeKey, messageId) : EMPTY_SNAPSHOT),
+    () => EMPTY_SNAPSHOT
+  )
+}
+
 export function deleteNextStepRecommendations(scopeKey: string): void {
+  let changed = false
   const existing = entries.get(scopeKey)
   if (existing) {
     clearPendingTimer(existing)
     existing.revision += 1
     entries.delete(scopeKey)
-    emit()
+    changed = true
   }
+  const manualPrefix = `${scopeKey}\0`
+  for (const [key, entry] of manualEntries) {
+    if (key.startsWith(manualPrefix)) {
+      entry.revision += 1
+      manualEntries.delete(key)
+      manualInFlight.delete(key)
+      changed = true
+    }
+  }
+  if (changed) emit()
   const bridge = getCacheBridge()
   const session = resolveCacheSession(scopeKey)
   if (bridge && session) void bridge.deleteSession(session.engineScope, session.sessionId).catch(() => undefined)
@@ -315,6 +359,9 @@ export function hydrateNextStepRecommendations(
 export function clearAllNextStepRecommendations(): void {
   for (const entry of entries.values()) clearPendingTimer(entry)
   entries.clear()
+  for (const entry of manualEntries.values()) entry.revision += 1
+  manualEntries.clear()
+  manualInFlight.clear()
   inFlight.clear()
   hydrating.clear()
   emit()
@@ -327,9 +374,10 @@ subscribeEngineSource(() => {
 export function requestNextStepRecommendations(
   scopeKey: string,
   params: RequestParams,
-  options?: { forceRetry?: boolean }
+  options?: { forceRetry?: boolean; manual?: boolean }
 ): Promise<void> {
   const forceRetry = options?.forceRetry === true
+  const manual = options?.manual === true
   const entry = getOrCreateEntry(scopeKey)
   const { context } = params
   const { answerKey, messageId } = context
@@ -432,9 +480,9 @@ export function requestNextStepRecommendations(
       }
       const response = await generator({
         model,
-        systemPrompt: NEXT_STEP_SYSTEM_PROMPT,
+        systemPrompt: manual ? NEXT_STEP_MANUAL_SYSTEM_PROMPT : NEXT_STEP_SYSTEM_PROMPT,
         userPrompt,
-        temperature: 0,
+        temperature: manual ? MANUAL_TEMPERATURE : 0,
         maxTokens: 2048,
         expectedEngine: params.expectedEngine ?? getExpectedEngine()
       })
@@ -444,7 +492,7 @@ export function requestNextStepRecommendations(
       entry.loadingVisible = false
       entry.items = Object.freeze(items)
       entry.phase = items.length > 0 ? 'ready' : 'empty'
-      entry.notice = items.length > 0 ? '' : EMPTY_NOTICE
+      entry.notice = items.length > 0 ? '' : (manual ? MANUAL_EMPTY_NOTICE : EMPTY_NOTICE)
       refreshSnapshot(entry)
       emit()
       if (bridge && cacheTarget) void bridge.write(cacheTarget, items).catch(() => undefined)
@@ -459,7 +507,7 @@ export function requestNextStepRecommendations(
       entry.requestedAnchor = null
       entry.items = Object.freeze([])
       entry.phase = 'error'
-      entry.notice = FAILED_NOTICE
+      entry.notice = manual ? MANUAL_FAILED_NOTICE : FAILED_NOTICE
       refreshSnapshot(entry)
       emit()
     }
@@ -472,12 +520,124 @@ export function requestNextStepRecommendations(
   return run
 }
 
-export function retryNextStepRecommendations(scopeKey: string, messageId: string): Promise<void> {
+function refreshManualSnapshot(entry: ManualRecommendationEntry): void {
+  entry.snapshot = Object.freeze({
+    phase: entry.phase,
+    loadingVisible: entry.loadingVisible,
+    messageId: entry.messageId,
+    answerKey: entry.answerKey,
+    items: entry.items,
+    notice: entry.notice
+  })
+}
+
+/** 针对任意已完成回复（含历史轮次）按需手动生成 AI 建议，不干扰最新轮次的自动建议条。 */
+export function requestManualNextStepRecommendations(
+  scopeKey: string,
+  params: RequestParams,
+  options?: { force?: boolean }
+): Promise<void> {
+  const force = options?.force === true
+  const { context } = params
+  const { messageId, answerKey } = context
+  const key = manualEntryKey(scopeKey, messageId)
+  const existing = manualEntries.get(key)
+
+  if (!force && existing && existing.answerKey === answerKey) {
+    if (existing.phase === 'pending') {
+      return manualInFlight.get(key) ?? Promise.resolve()
+    }
+    if (existing.phase === 'ready' || existing.phase === 'empty') {
+      return Promise.resolve()
+    }
+  }
+
+  const entry: ManualRecommendationEntry = existing ?? {
+    revision: 0,
+    phase: 'idle',
+    loadingVisible: true,
+    messageId,
+    answerKey,
+    items: Object.freeze([]),
+    notice: '',
+    snapshot: EMPTY_SNAPSHOT
+  }
+  const revision = entry.revision + 1
+  entry.revision = revision
+  entry.phase = 'pending'
+  entry.loadingVisible = true
+  entry.messageId = messageId
+  entry.answerKey = answerKey
+  entry.items = Object.freeze([])
+  entry.notice = ''
+  refreshManualSnapshot(entry)
+  manualEntries.set(key, entry)
+  emit()
+
+  const run = (async () => {
+    const requestEpoch = getEngineSource()
+    const model = resolveUtilityChatModel(getModelState(), [
+      params.utilityModel,
+      params.sessionModel,
+      params.defaultModel
+    ])
+    const userPrompt = buildNextStepUserPrompt({
+      previousRounds: context.previousRounds,
+      userPrompt: context.userPrompt,
+      assistantResponse: context.assistantResponse
+    })
+    try {
+      const response = await generator({
+        model,
+        systemPrompt: NEXT_STEP_MANUAL_SYSTEM_PROMPT,
+        userPrompt,
+        temperature: MANUAL_TEMPERATURE,
+        maxTokens: 2048,
+        expectedEngine: params.expectedEngine ?? getExpectedEngine()
+      })
+      const items = parseNextStepRecommendationsStrict(response.text)
+      if (manualEntries.get(key) !== entry || entry.revision !== revision || requestEpoch !== getEngineSource()) return
+      entry.loadingVisible = false
+      entry.items = Object.freeze(items)
+      entry.phase = items.length > 0 ? 'ready' : 'empty'
+      entry.notice = items.length > 0 ? '' : MANUAL_EMPTY_NOTICE
+      refreshManualSnapshot(entry)
+      emit()
+    } catch (error) {
+      console.warn('[next-step-recommendations] 手动 AI 建议生成失败:', {
+        answerKey,
+        messageId,
+        message: error instanceof Error ? error.message : String(error)
+      })
+      if (manualEntries.get(key) !== entry || entry.revision !== revision || requestEpoch !== getEngineSource()) return
+      entry.loadingVisible = false
+      entry.items = Object.freeze([])
+      entry.phase = 'error'
+      entry.notice = MANUAL_FAILED_NOTICE
+      refreshManualSnapshot(entry)
+      emit()
+    }
+  })()
+
+  manualInFlight.set(key, run)
+  void run.finally(() => {
+    if (manualInFlight.get(key) === run) manualInFlight.delete(key)
+  })
+  return run
+}
+
+export function retryNextStepRecommendations(
+  scopeKey: string,
+  messageId: string,
+  fallbackParams?: RequestParams
+): Promise<void> {
   const entry = entries.get(scopeKey)
-  if (!entry || entry.messageId !== messageId || entry.phase === 'pending' || !entry.lastParams) {
+  if (!entry || entry.messageId !== messageId || entry.phase === 'pending') {
     return Promise.resolve()
   }
-  return requestNextStepRecommendations(scopeKey, entry.lastParams, { forceRetry: true })
+  const params = entry.lastParams ?? fallbackParams
+  if (!params) return Promise.resolve()
+  return requestNextStepRecommendations(scopeKey, params, { forceRetry: true })
 }
 
 /** 仅供单测注入 mock 生成器，生产环境不调用。 */

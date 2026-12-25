@@ -1,7 +1,7 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type JSX, type ReactNode } from 'react'
 import { PluginRunner } from '@renderer/features/plugins/PluginRunner'
-import { getPluginUiDocument, invokePluginCapability, invokePluginDevelopment, respondPluginAgent, streamPluginCapability, subscribePluginHostEvents, type PluginCapabilityStreamEvent, type PluginDevelopmentSession } from '@renderer/core/engine/plugins'
+import { getPluginUiDocument, invokePluginCapability, invokePluginDevelopment, respondPluginAgent, streamPluginCapability, subscribePluginHostEvents, subscribePluginSettingsChanges, type PluginCapabilityStreamEvent, type PluginDevelopmentSession } from '@renderer/core/engine/plugins'
 import { getEngineSource, isEngineReady } from '@renderer/core/engine/source'
 import { currentAppearance, watchTheme } from '@renderer/core/theme/palette'
 import { PLUGIN_UI_THEME_TOKENS } from '@shared/plugin-ui'
@@ -114,6 +114,31 @@ export function ExtensionWebview({ page, context, onNavigate, development, visib
   const snapshots = (): unknown => serviceHost.getSnapshot().filter(service => service.instanceId === page.identity.instanceId && (!service.sessionId || service.sessionId === scopedContext.current.sessionId))
     .map(({ open: _open, stop: _stop, ...value }) => value)
   useEffect(() => { frame.current?.contentWindow?.postMessage({ aetherPlugin: 1, channel, event: 'services', value: snapshots() }, '*') }, [services, context.sessionId, channel])
+  useEffect(() => {
+    if (!ready) return
+    return subscribePluginSettingsChanges(event => {
+      if (event.pluginId !== page.identity.pluginId || !active()) return
+      // Re-fetch through capability endpoint so settings.read permission and secret stripping are strictly enforced.
+      void invokePluginCapability({
+        pluginId: page.identity.pluginId,
+        revision: page.identity.revision,
+        hash: page.identity.hash,
+        devSessionId: development?.devSessionId,
+        sessionId: scopedContext.current.sessionId,
+        capability: 'settings.read',
+        method: 'get',
+        args: {},
+      }).then(values => {
+        if (!active()) return
+        frame.current?.contentWindow?.postMessage({
+          aetherPlugin: 1,
+          channel,
+          event: 'settings',
+          value: { values, changedKeys: event.changedKeys, settingsVersion: event.settingsVersion },
+        }, '*')
+      }).catch(() => { /* Unprivileged or stale webview silently skips hot push without JIT popup */ })
+    })
+  }, [ready, channel, page.identity.pluginId, page.identity.revision, page.identity.hash, development?.devSessionId])
   useEffect(() => {
     current.current = true
     const scope = { active: true }
@@ -376,6 +401,7 @@ export function ExtensionPage({ contributionId, context, onNavigate }: { contrib
         >
           <ExtensionBoundary onRetry={() => { evictPooledWebview(entry.poolKey); setAttempt(value => value + 1) }}>
             <section className="extension-page" data-extension-id={entry.page.identity.pluginId} data-extension-page={entry.page.localId} data-extension-session={(isActive ? context.sessionId : entry.context.sessionId) ?? undefined}>
+              <div className="extension-page__toolbar"><button type="button" className="btn btn--icon btn--ghost" aria-label="在浏览器中打开插件" title="在浏览器中打开" onClick={() => browserAction(() => openPluginBrowserPage(isActive ? page : entry.page, isActive ? context : entry.context))}><Icon name="globe" size={16} /></button></div>
               <ExtensionWebview page={isActive ? page : entry.page} context={isActive ? context : entry.context} onNavigate={navigate} visible={isActive} />
             </section>
           </ExtensionBoundary>

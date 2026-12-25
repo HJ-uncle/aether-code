@@ -108,7 +108,7 @@
   margin-inline: 0;
 }
 
-.model-gateway-import label:has(input[type='checkbox']:enabled) { cursor: pointer; }
+.model-gateway-import label:has(input[type='checkbox']:enabled) { cursor: pointer; user-select: none; }
 .model-gateway-import input[type='checkbox']:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .model-gateway-import__header {
@@ -158,6 +158,7 @@
   color: var(--fg-strong);
   font-size: 13px;
   font-weight: 600;
+  user-select: none;
 }
 
 .model-gateway-import__choice {
@@ -182,7 +183,7 @@
   padding: 6px 12px;
 }
 
-.model-gateway-import__choice span { min-width: 0; overflow-wrap: anywhere; }
+.model-gateway-import__choice span { min-width: 0; overflow-wrap: anywhere; user-select: text; }
 .model-gateway-import__context { width: 8.5rem; }
 .model-gateway-import__context .context-window-input { width: 100%; }
 .model-gateway-import__context .context-window-input__value { min-width: 0; width: 100%; }
@@ -256,6 +257,7 @@
   color: var(--fg-muted);
   font-size: 12px;
   font-weight: 600;
+  user-select: none;
 }
 
 .model-gateway-import__group-title span {

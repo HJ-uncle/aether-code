@@ -1,7 +1,8 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import type { SessionArtifact } from '../sessions/state'
 
 function cleanPath(value: string): string {
-  return value.replace(/\\/g, '/').replace(/:\d+(?::\d+)?$/, '').replace(/^\.\//, '').replace(/\/+$/, '')
+  return normalizeRelativeDotSegments(value.replace(/:\d+(?::\d+)?$/, '')).replace(/\/+$/, '')
 }
 
 /** Prefer a rooted exact match; basename/suffix matches must be unambiguous. */

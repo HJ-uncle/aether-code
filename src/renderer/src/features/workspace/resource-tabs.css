@@ -13,6 +13,7 @@
   padding-inline: var(--space-2);
   border-bottom: 1px solid var(--border);
   background: var(--bg-surface);
+  user-select: none;
 }
 .work-workspace__more {
   display: flex;
@@ -84,6 +85,7 @@
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--fg-muted);
+  user-select: none;
 }
 .work-workspace__tab.is-active,
 .work-workspace__tab:has([aria-selected='true']) {

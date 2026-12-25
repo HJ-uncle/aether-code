@@ -83,7 +83,7 @@ import { draftToolkitIds } from './toolkit-mentions'
 import { draftResourceBindings, hasNonResourceContent, resourceMention, sameResourceBindings } from '../conversation/shared/resource-mentions'
 import { useResourceMentions } from '../conversation/shared/useResourceMentions'
 import { sessionResourceFollowupChanges, sessionResourceSelection } from '../workspace/resource-selection'
-import { ExtensionSlot, publishExtensionEvent, registerExtensionTarget, useExtensionMenuItems } from '../extensions'
+import { ExtensionSlot, publishExtensionEvent, registerExtensionTarget, useExtensionMenuItems, useExtensionSlashCommands } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
 import type { MaterialCard, MaterialMedia } from '@shared/project-material-contract'
 import { assertMaterialTarget, currentMaterialTarget, materialError, NO_PROJECT, receiveCanvasMaterial, receiveOpenMaterialLibrary, sameMaterialTarget, useMaterialCatalogue, verifyMaterialTarget, type MaterialChoice, type MaterialTarget } from '../materials/material-ui-scope'
@@ -536,6 +536,7 @@ function ComposerView({
     engineReady: controller.ready, targetId: `composer:${controller.draftSource}:${controller.activeTask?.id ?? 'home'}` }),
   [controller.activeTask?.id, controller.workspacePath, controller.ready, controller.draftSource])
   const pluginActions = useExtensionMenuItems('composer.toolbar', extensionContext)
+  const pluginSlashCommands = useExtensionSlashCommands(extensionContext)
   const extensionHandler = useRef<(action: string, args: Record<string, unknown>) => unknown>(() => undefined)
   useEffect(() => registerExtensionTarget('composer', extensionContext, (action, args) => extensionHandler.current(action, args)), [extensionContext])
   const observedDraft = useRef({ target: extensionContext.targetId, text: draft })
@@ -1243,6 +1244,13 @@ function ComposerView({
     }
   }
   const selectResource = (item: ResourceItem): void => {
+    if (item.kind === 'plugin-command') {
+      const command = pluginSlashCommands.find(entry => entry.id === item.id)
+      inputRef.current?.dismissSlashQuery()
+      setResourceQuery(null)
+      command?.onSelect()
+      return
+    }
     if (item.kind === 'toolkit') {
       if (!inputRef.current) return
       if (selectedToolkits.includes(item.id)) {
@@ -1646,6 +1654,9 @@ function ComposerView({
                 modelId={controller.modelId || controller.defaultModelId}
                 thinkingMode={controller.thinkingMode}
                 onThinkingChange={controller.setThinkingMode}
+                agentId={controller.agentId}
+                agentAllowedTools={controller.agentIdentity.allowedTools}
+                agentLoading={controller.agentIdentity.loading}
               /> : null}
             </>
           }
@@ -1814,6 +1825,7 @@ function ComposerView({
               toolkitAgentId={controller.agentId || undefined}
               toolkitSelectionReady={controller.resources.toolkits !== undefined}
               selectedToolkits={selectedToolkits}
+              pluginCommands={pluginSlashCommands}
               selectedKnowledgeBases={controller.resources.knowledgeBases}
               onSelect={selectResource}
               onClose={() => {

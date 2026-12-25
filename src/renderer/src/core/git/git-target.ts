@@ -1,3 +1,4 @@
+import { hasEncodedPathTraversal, normalizeRelativeDotSegments } from '@shared/path-safety'
 import type { EngineRequestInput } from '@shared/ipc'
 import { request, requestOrThrow } from '../engine/client'
 import type { GitResult } from '@shared/git-types'
@@ -114,7 +115,8 @@ function relative(root: string, path: string, rootAllowed = false): string {
   return result
 }
 export function gitFilePath(path: string): string {
-  const candidate = path.replace(/\\/g, '/')
+  if (hasEncodedPathTraversal(path)) throw new Error('Git 文件必须是工作区内相对路径')
+  const candidate = normalizeRelativeDotSegments(path)
   if (
     /^(?:[A-Za-z]:|\/)/.test(candidate) ||
     !candidate ||

@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import type { CommandJobSnapshot } from '@shared/command-job'
 import type { EngineTodo, McpElicitationWireEvent } from '@shared/ipc'
 import { EMPTY_MCP_EVENT_STATE } from '@renderer/core/engine/mcp-elicitation-state'
@@ -62,7 +63,8 @@ import {
 } from '@renderer/core/engine/client'
 import { invalidateHistoryRuntimeCache } from '@renderer/core/engine/history-runtime-cache'
 import { forgetCommandSession } from '@renderer/core/engine/command-job-store'
-import { fingerprintMatchesActivity, sessionViewCache } from '@renderer/core/engine/session-view-cache'
+import { fingerprintMatchesActivity, sessionViewCache, shouldSkipCachedView } from '@renderer/core/engine/session-view-cache'
+import { prewarmCompletedSessionView } from '@renderer/core/engine/session-view-prewarm'
 import { clearKnowledgeBinding, loadKnowledgeBinding, saveKnowledgeBinding } from '@renderer/core/engine/knowledge'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { forgetCanvasBoard } from '../canvas/canvas-board'
@@ -96,7 +98,13 @@ import { cancelSessionTask } from './task-cancel'
 import { recoverSessionTurn } from '../conversation/turn-recovery'
 import { continuationTarget, continuationObserved } from './task-restart'
 import { restoreMessageDraft } from '../conversation/shared/message-draft-merge'
-import { backgroundNextStepContext, backgroundNextStepQuery, recommendationVersion } from './background-next-step'
+import {
+  backgroundNextStepContext,
+  backgroundNextStepQuery,
+  isRetryableBackgroundNextStepError,
+  nextBackgroundNextStepDelayMs,
+  recommendationVersion
+} from './background-next-step'
 import { extractCompletedNextStepContext } from '../conversation/next-step-recommendations'
 import {
   deleteNextStepRecommendations,
@@ -725,10 +733,23 @@ export function useSessionController(options?: SessionControllerOptions) {
   const retryToolkitSelection = useCallback(() => setToolkitSelectionAttempt(value => value + 1), [])
   const [draftFocusRequest, setDraftFocusRequest] = useState<{ source: string; taskId: string | null; token: number; collapseToEnd?: boolean } | null>(null)
   const observedRunningRecommendationsRef = useRef(new Set<string>())
-  const backgroundRecommendationAttemptedRef = useRef(new Map<string, string>())
+  const backgroundRecommendationStateRef = useRef(new Map<string, { versionKey: string; attempts: number; inFlight: boolean; done: boolean }>())
+  const backgroundRecommendationTimersRef = useRef(new Map<string, { versionKey: string; timer: ReturnType<typeof setTimeout> }>())
+  const cancelBackgroundRecommendationTimer = useCallback((scopeKey: string): void => {
+    const scheduled = backgroundRecommendationTimersRef.current.get(scopeKey)
+    if (scheduled) {
+      clearTimeout(scheduled.timer)
+      backgroundRecommendationTimersRef.current.delete(scopeKey)
+    }
+  }, [])
   useEffect(() => {
-    const attempts = backgroundRecommendationAttemptedRef.current
-    return () => attempts.clear()
+    const states = backgroundRecommendationStateRef.current
+    const timers = backgroundRecommendationTimersRef.current
+    return () => {
+      for (const entry of timers.values()) clearTimeout(entry.timer)
+      timers.clear()
+      states.clear()
+    }
   }, [source, epoch, engineReady, settings.showNextStepRecommendations])
   const messageActionRef = useRef<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const [messageAction, setMessageAction] = useState<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
@@ -1758,7 +1779,8 @@ export function useSessionController(options?: SessionControllerOptions) {
       pending.length > 0 || hasQueuedNextTurns || ['running', 'waiting'].includes(activeTask.status)
     if (busy) {
       observedRunningRecommendationsRef.current.add(scopeKey)
-      backgroundRecommendationAttemptedRef.current.delete(scopeKey)
+      cancelBackgroundRecommendationTimer(scopeKey)
+      backgroundRecommendationStateRef.current.delete(scopeKey)
       invalidateNextStepRecommendations(scopeKey, undefined, { resumePending: true })
       return
     }
@@ -1772,7 +1794,10 @@ export function useSessionController(options?: SessionControllerOptions) {
     if (!context) return
     // Navigating away after a foreground completion must not fetch the same answer again.
     const version = recommendationVersion(activeTask)
-    if (version) backgroundRecommendationAttemptedRef.current.set(scopeKey, version)
+    cancelBackgroundRecommendationTimer(scopeKey)
+    if (version) {
+      backgroundRecommendationStateRef.current.set(scopeKey, { versionKey: version, attempts: 0, inFlight: false, done: true })
+    }
     void requestNextStepRecommendations(scopeKey, {
       context,
       utilityModel: settings.utilityModelId,
@@ -1800,68 +1825,132 @@ export function useSessionController(options?: SessionControllerOptions) {
     resolvedModelId,
     modelId,
     agentIdentity.model,
-    canonicalModelId
+    canonicalModelId,
+    cancelBackgroundRecommendationTimer
   ])
 
   // Give a click on the completion indicator priority. The foreground already
   // has the answer; only tasks left in the background need a separate tail read.
+  // Keep timers per-task across unrelated state.tasks updates so streaming in
+  // one session cannot starve pre-generation for another completed session.
   useEffect(() => {
     if (!engineReady || !restored) return
     const activeId = activeTask?.id
-    const timers: ReturnType<typeof setTimeout>[] = []
-    const attempts = backgroundRecommendationAttemptedRef.current
-    for (const task of state.tasks) {
-      if (task.id === activeId || task.archived) continue
-      const scopeKey = nextStepScopeKey(source, task.id, epoch)
-      if (['running', 'waiting'].includes(task.status)) {
-        observedRunningRecommendationsRef.current.add(scopeKey)
-        backgroundRecommendationAttemptedRef.current.delete(scopeKey)
-        invalidateNextStepRecommendations(scopeKey, undefined, { resumePending: true })
-        continue
+    const states = backgroundRecommendationStateRef.current
+    const timers = backgroundRecommendationTimersRef.current
+    const eligibleScopes = new Set<string>()
+    const scheduleBackgroundAttempt = (taskId: string, scopeKey: string, versionKey: string, modelId: string | undefined): void => {
+      const existingState = states.get(scopeKey)
+      if (existingState && existingState.versionKey === versionKey) {
+        if (existingState.done || existingState.inFlight) return
       }
-      if (!settings.showNextStepRecommendations) continue
-      if (task.status !== 'done') continue
-      if (!observedRunningRecommendationsRef.current.has(scopeKey)) continue
-      if (
-        stoppingTaskIdsRef.current.has(task.id) ||
-        deletingTaskKeysRef.current.has(`${source}\0${task.id}`) ||
-        (pendingStart.current?.source === source && pendingStart.current.id === task.id)
-      ) {
-        continue
+      const existingTimer = timers.get(scopeKey)
+      if (existingTimer && existingTimer.versionKey === versionKey) return
+      cancelBackgroundRecommendationTimer(scopeKey)
+      const currentState = existingState && existingState.versionKey === versionKey
+        ? existingState
+        : { versionKey, attempts: 0, inFlight: false, done: false }
+      const delay = nextBackgroundNextStepDelayMs(currentState.attempts)
+      if (delay === null) {
+        currentState.done = true
+        states.set(scopeKey, currentState)
+        return
       }
-      const versionKey = recommendationVersion(task)
-      if (!versionKey || attempts.get(scopeKey) === versionKey) continue
-      const taskId = task.id
+      states.set(scopeKey, currentState)
       const stillBackground = (): boolean => {
         if (epoch !== getEngineSource() || !isEngineReady() || stoppingTaskIdsRef.current.has(taskId) ||
           deletingTaskKeysRef.current.has(`${source}\0${taskId}`) || pendingStart.current?.id === taskId) return false
         const latest = getSessionState(source)
         return latest.activeTaskId !== taskId && recommendationVersion(latest.tasks.find(item => item.id === taskId)) === versionKey
       }
-      timers.push(setTimeout(async () => {
-        if (!stillBackground() || attempts.get(scopeKey) === versionKey) return
-        attempts.set(scopeKey, versionKey)
+      const timer = setTimeout(async () => {
+        timers.delete(scopeKey)
+        const state = states.get(scopeKey)
+        if (!state || state.versionKey !== versionKey || state.done || state.inFlight) return
+        if (!stillBackground()) return
+        state.attempts += 1
+        state.inFlight = true
+        let shouldRetry = false
+        let terminal = false
         try {
           const page = await requestOrThrow<unknown>({
             method: 'GET', path: '/conversation/display', query: backgroundNextStepQuery(taskId)
           })
-          if (attempts.get(scopeKey) !== versionKey || !stillBackground()) return
-          const context = backgroundNextStepContext(page, task)
-          if (!context) return
+          if (states.get(scopeKey) !== state || state.versionKey !== versionKey || !stillBackground()) return
+          const latestTask = getSessionState(source).tasks.find(item => item.id === taskId)
+          const context = latestTask ? backgroundNextStepContext(page, latestTask) : null
+          if (!context) {
+            shouldRetry = true
+            return
+          }
+          terminal = true
           await requestNextStepRecommendations(scopeKey, {
             context,
             utilityModel: settings.utilityModelId,
-            sessionModel: canonicalModelId(task.modelId),
+            sessionModel: canonicalModelId(latestTask?.modelId ?? modelId ?? ''),
             defaultModel: canonicalModelId(settings.lastModelId || agentIdentity.model),
             expectedEngine: getExpectedEngine()
           })
-        } catch {
-          // A missing/unsupported page is not a reason to read the whole session.
-          // The foreground will generate suggestions from its authoritative view.
+        } catch (error) {
+          shouldRetry = isRetryableBackgroundNextStepError(error)
+          terminal = !shouldRetry
+        } finally {
+          state.inFlight = false
+          if (states.get(scopeKey) === state && state.versionKey === versionKey) {
+            if (terminal) {
+              state.done = true
+            } else if (shouldRetry && stillBackground()) {
+              if (nextBackgroundNextStepDelayMs(state.attempts) !== null) {
+                scheduleBackgroundAttempt(taskId, scopeKey, versionKey, modelId)
+              } else {
+                state.done = true
+              }
+            }
+          }
         }
-      }, 350))
+      }, delay)
+      timers.set(scopeKey, { versionKey, timer })
     }
-    return () => { for (const timer of timers) clearTimeout(timer) }
+    for (const task of state.tasks) {
+      const scopeKey = nextStepScopeKey(source, task.id, epoch)
+      if (task.id === activeId || task.archived) {
+        cancelBackgroundRecommendationTimer(scopeKey)
+        continue
+      }
+      if (['running', 'waiting'].includes(task.status)) {
+        observedRunningRecommendationsRef.current.add(scopeKey)
+        cancelBackgroundRecommendationTimer(scopeKey)
+        states.delete(scopeKey)
+        invalidateNextStepRecommendations(scopeKey, undefined, { resumePending: true })
+        continue
+      }
+      if (!settings.showNextStepRecommendations || task.status !== 'done') {
+        cancelBackgroundRecommendationTimer(scopeKey)
+        continue
+      }
+      if (!observedRunningRecommendationsRef.current.has(scopeKey)) {
+        cancelBackgroundRecommendationTimer(scopeKey)
+        continue
+      }
+      if (
+        stoppingTaskIdsRef.current.has(task.id) ||
+        deletingTaskKeysRef.current.has(`${source}\0${task.id}`) ||
+        (pendingStart.current?.source === source && pendingStart.current.id === task.id)
+      ) {
+        cancelBackgroundRecommendationTimer(scopeKey)
+        continue
+      }
+      const versionKey = recommendationVersion(task)
+      if (!versionKey) {
+        cancelBackgroundRecommendationTimer(scopeKey)
+        continue
+      }
+      eligibleScopes.add(scopeKey)
+      scheduleBackgroundAttempt(task.id, scopeKey, versionKey, task.modelId)
+    }
+    for (const scopeKey of [...timers.keys()]) {
+      if (!eligibleScopes.has(scopeKey)) cancelBackgroundRecommendationTimer(scopeKey)
+    }
   }, [
     state.tasks,
     activeTask?.id,
@@ -1873,8 +1962,126 @@ export function useSessionController(options?: SessionControllerOptions) {
     settings.utilityModelId,
     settings.lastModelId,
     agentIdentity.model,
-    canonicalModelId
+    canonicalModelId,
+    cancelBackgroundRecommendationTimer
   ])
+
+  const completedPrewarmAttemptedRef = useRef(new Map<string, string>())
+  const completedPrewarmTimersRef = useRef(new Map<string, { versionKey: string; timer: ReturnType<typeof setTimeout> }>())
+  useEffect(() => {
+    const attempts = completedPrewarmAttemptedRef.current
+    const timers = completedPrewarmTimersRef.current
+    return () => {
+      for (const entry of timers.values()) clearTimeout(entry.timer)
+      timers.clear()
+      attempts.clear()
+    }
+  }, [source, epoch, engineReady])
+
+  // Prewarm newly completed unread background sessions into the LRU view cache
+  // so clicking their purple unread dot swaps synchronously in one frame.
+  useEffect(() => {
+    if (!engineReady) return
+    const currentActiveId = activeTask?.id
+    const attempts = completedPrewarmAttemptedRef.current
+    const timers = completedPrewarmTimersRef.current
+    const eligibleKeys = new Set<string>()
+
+    const cancelPrewarmTimer = (key: string): void => {
+      const existing = timers.get(key)
+      if (!existing) return
+      clearTimeout(existing.timer)
+      timers.delete(key)
+    }
+
+    const completedVersionKey = (task: SessionTask): string => {
+      const activity = task.activity
+      if (activity) {
+        return JSON.stringify([activity.runId, activity.attemptId, activity.seq, activity.version, activity.status])
+      }
+      return `done:${task.updatedAt}`
+    }
+
+    for (const task of state.tasks) {
+      const key = `${source}\0${task.id}`
+      if (
+        task.id === currentActiveId ||
+        task.archived ||
+        task.status !== 'done' ||
+        !task.completionUnread ||
+        stoppingTaskIdsRef.current.has(task.id) ||
+        deletingTaskKeysRef.current.has(key) ||
+        (pendingStart.current?.source === source && pendingStart.current.id === task.id)
+      ) {
+        cancelPrewarmTimer(key)
+        continue
+      }
+
+      const cached = sessionViewCache.peek(epoch, source, task.id)
+      if (
+        cached &&
+        !cached.stale &&
+        fingerprintMatchesActivity(cached.versionFingerprint, task.activity) &&
+        !shouldSkipCachedView(cached, { activity: task.activity, status: task.status, archived: task.archived })
+      ) {
+        cancelPrewarmTimer(key)
+        continue
+      }
+
+      const versionKey = completedVersionKey(task)
+      eligibleKeys.add(key)
+      if (attempts.get(key) === versionKey) continue
+      const scheduled = timers.get(key)
+      if (scheduled && scheduled.versionKey === versionKey) continue
+      cancelPrewarmTimer(key)
+
+      const taskId = task.id
+      const taskActivity = task.activity
+      const taskStatus = task.status
+      const taskArchived = task.archived
+      const stillEligible = (): boolean => {
+        if (
+          epoch !== getEngineSource() ||
+          !isEngineReady() ||
+          stoppingTaskIdsRef.current.has(taskId) ||
+          deletingTaskKeysRef.current.has(key) ||
+          pendingStart.current?.id === taskId
+        ) {
+          return false
+        }
+        const latestState = getSessionState(source)
+        if (latestState.activeTaskId === taskId) return false
+        const latestTask = latestState.tasks.find(item => item.id === taskId)
+        return Boolean(
+          latestTask &&
+          !latestTask.archived &&
+          latestTask.status === 'done' &&
+          latestTask.completionUnread &&
+          completedVersionKey(latestTask) === versionKey
+        )
+      }
+
+      const timer = setTimeout(() => {
+        timers.delete(key)
+        if (!stillEligible() || attempts.get(key) === versionKey) return
+        attempts.set(key, versionKey)
+        void prewarmCompletedSessionView({
+          sessionId: taskId,
+          engineSource: epoch,
+          storageKey: source,
+          activity: taskActivity,
+          status: taskStatus,
+          archived: taskArchived,
+          isStillEligible: stillEligible
+        })
+      }, 120)
+      timers.set(key, { versionKey, timer })
+    }
+
+    for (const key of [...timers.keys()]) {
+      if (!eligibleKeys.has(key)) cancelPrewarmTimer(key)
+    }
+  }, [state.tasks, activeTask?.id, engineReady, source, epoch])
 
   const createTask = useCallback(
     async (text?: string, mentions: Mention[] = [], projectPath?: string, draftId?: string): Promise<string | undefined> => {
@@ -2380,7 +2587,8 @@ export function useSessionController(options?: SessionControllerOptions) {
       removeSessionTask(source, id)
       const deletedScope = nextStepScopeKey(source, id, epoch)
       observedRunningRecommendationsRef.current.delete(deletedScope)
-      backgroundRecommendationAttemptedRef.current.delete(deletedScope)
+      cancelBackgroundRecommendationTimer(deletedScope)
+      backgroundRecommendationStateRef.current.delete(deletedScope)
       deleteNextStepRecommendations(deletedScope)
       try { forgetCanvasBoard(localStorage, source, id, window.aether.canvasBoard) } catch { /* task deletion is authoritative; storage may be unavailable */ }
       forgetSessionTaskPreferences(id, source)
@@ -3833,7 +4041,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     const sourceIds: string[] = []
     for (const entry of files) {
       assertEngineSource(epoch)
-      const relativePath = resolvedRoot ? workspaceTransferRelativePath(resolvedRoot, entry.file.path) : entry.file.path
+      const relativePath = resolvedRoot ? workspaceTransferRelativePath(resolvedRoot, entry.file.path) : normalizeRelativeDotSegments(entry.file.path)
       const data = await window.aether.engine.readWorkspaceAttachment({
         sessionId: sourceSessionId,
         path: relativePath,
@@ -4206,6 +4414,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     ready: engineReady,
     modelReady: !activeId || sessionModelReady,
     loading: Boolean(activeId && engineReady && !restored && !previewReady),
+    reconciling: Boolean(activeId && restored && chat.reconciling),
     preserveConversationOnSwitch,
     historyReady: !activeId || (restored && isHistoryReady(activeId)),
     historyRecovery: activeId && chat.connection.scope?.source === epoch && chat.connection.scope.sessionId === activeId

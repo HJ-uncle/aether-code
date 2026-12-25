@@ -28,6 +28,11 @@ import {
 } from '@renderer/core/engine/agent-catalogue'
 import { groupAgentTools, selectAgentToolGroup } from './agent-tool-groups'
 import {
+  AGENT_TOOL_PRESETS,
+  matchesToolSelection,
+  resolveAgentToolPreset
+} from './agent-tool-presets'
+import {
   SESSION_AGENT_TEMPLATES,
   hasAgentTemplateEdits,
   type AgentTemplateContent
@@ -59,6 +64,7 @@ interface ResourceChoice {
   unavailable?: boolean
 }
 type ResourceKey = 'skills' | 'mcpServers' | 'knowledgeBases' | 'allowedTools'
+type BindingResourceKey = 'skills' | 'mcpServers' | 'knowledgeBases'
 type EditorTab = 'basics' | 'resources' | 'tools'
 interface ResourceState {
   options: ResourceChoice[]
@@ -71,7 +77,8 @@ const resourceLabels: Record<ResourceKey, string> = {
   knowledgeBases: '知识库',
   allowedTools: '工具权限'
 }
-const resourceKeys: ResourceKey[] = ['skills', 'mcpServers', 'knowledgeBases', 'allowedTools']
+const bindingResourceKeys: BindingResourceKey[] = ['skills', 'mcpServers', 'knowledgeBases']
+const resourceKeys: ResourceKey[] = [...bindingResourceKeys, 'allowedTools']
 const emptyResource = (): ResourceState => ({ options: [], loading: false, error: '' })
 const resourceState = (): Record<ResourceKey, ResourceState> => ({
   skills: emptyResource(),
@@ -503,6 +510,7 @@ export function AgentManager({
   const [resourceReload, setResourceReload] = useState(0)
   const [resources, setResources] = useState(resourceState)
   const [tab, setTab] = useState<EditorTab>('basics')
+  const [resourceTab, setResourceTab] = useState<BindingResourceKey>('skills')
   const [templateId, setTemplateId] = useState('blank')
   const loadedOnce = useRef(false)
   const templateBaseline = useRef<AgentTemplateContent>(SESSION_AGENT_TEMPLATES[0])
@@ -552,6 +560,7 @@ export function AgentManager({
     initialDraft.current = next
     setDraft(next)
     setTab('basics')
+    setResourceTab('skills')
     setError(null)
   }
   useEffect(() => { if (newRequest > 0 && !busy && !draft) beginDraft() }, [newRequest])
@@ -801,6 +810,7 @@ export function AgentManager({
         editorGeneration.current++
         setDraft(next)
         setTab('basics')
+        setResourceTab('skills')
       }
     } catch (cause) {
       if (current()) setError(cause instanceof Error ? cause.message : '无法读取 Agent 配置')
@@ -966,7 +976,7 @@ export function AgentManager({
             ) : null}
             {(
               key === 'resources'
-                ? resourceKeys.slice(0, 3).some((resource) => resources[resource].error)
+                ? bindingResourceKeys.some((resource) => resources[resource].error)
                 : key === 'tools' && resources.allowedTools.error
             ) ? (
               <span
@@ -1113,78 +1123,179 @@ export function AgentManager({
             </section>
           </div>
         ) : tab === 'resources' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <>
             <div className="work-agent-manager__section-title">
               <h2>工作资源</h2>
               <p>为 Agent 绑定技能、服务和知识。</p>
             </div>
-            {(['skills', 'mcpServers', 'knowledgeBases'] as const).map((key) => (
+            <div
+              className="work-agent-manager__resource-nav"
+              role="tablist"
+              aria-label="资源分类"
+              onKeyDown={(event) => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+                event.preventDefault()
+                const count = bindingResourceKeys.length
+                const index =
+                  event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? count - 1
+                      : (bindingResourceKeys.indexOf(resourceTab) +
+                          (event.key === 'ArrowRight' ? 1 : count - 1)) %
+                        count
+                setResourceTab(bindingResourceKeys[index])
+                event.currentTarget
+                  .querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                  [index]?.focus()
+              }}
+            >
+              {bindingResourceKeys.map((key) => {
+                const selectedCount = draft[key].length
+                const totalCount =
+                  resources[key].options.length +
+                  draft[key].filter(
+                    (id) => !resources[key].options.some((option) => option.id === id)
+                  ).length
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    id={`${editorId}-resource-${key}-tab`}
+                    role="tab"
+                    aria-selected={resourceTab === key}
+                    aria-controls={`${editorId}-resource-panel`}
+                    tabIndex={resourceTab === key ? 0 : -1}
+                    className={resourceTab === key ? 'is-selected' : ''}
+                    onClick={() => setResourceTab(key)}
+                  >
+                    {resourceLabels[key]}
+                    <small>
+                      {selectedCount}/{totalCount}
+                    </small>
+                    {resources[key].error ? (
+                      <span
+                        className="work-agent-manager__tab-warning"
+                        title={`${resourceLabels[key]}加载失败`}
+                        aria-label={`${resourceLabels[key]}加载失败`}
+                      >
+                        <Icon name="alert-circle" size={12} />
+                      </span>
+                    ) : null}
+                  </button>
+                )
+              })}
+            </div>
+            <div
+              className="work-agent-manager__resource-panel"
+              role="tabpanel"
+              id={`${editorId}-resource-panel`}
+              aria-labelledby={`${editorId}-resource-${resourceTab}-tab`}
+            >
               <BindingGroup
-                key={key}
-                title={resourceLabels[key]}
-                options={resources[key].options}
-                selected={draft[key]}
-                onToggle={(id) => updateDraft({ [key]: toggle(draft[key], id) })}
-                state={resources[key]}
+                key={resourceTab}
+                title={resourceLabels[resourceTab]}
+                options={resources[resourceTab].options}
+                selected={draft[resourceTab]}
+                onToggle={(id) => updateDraft({ [resourceTab]: toggle(draft[resourceTab], id) })}
+                state={resources[resourceTab]}
                 onRetry={() => setResourceReload((value) => value + 1)}
                 disabled={busy}
               />
-            ))}
-          </div>
+            </div>
+          </>
         ) : (
           <BindingGroup
             title="工具权限"
             actions={
-              <div className="work-agent-manager__tool-actions" aria-label="工具批量操作">
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  aria-label="使用 Aether Work 工具"
-                  title="恢复 Aether Work 的工具选择"
-                  disabled={
-                    busy ||
-                    resources.allowedTools.loading ||
-                    Boolean(resources.allowedTools.error) ||
-                    !resources.allowedTools.options.length
-                  }
-                  onClick={() =>
-                    updateDraft({
-                      allowedTools: defaultAgentTools(resources.allowedTools.options),
-                      toolsInitialized: true
-                    })
-                  }
-                >
-                  Aether Work
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  disabled={
-                    busy || resources.allowedTools.loading || !resources.allowedTools.options.length
-                  }
-                  onClick={() =>
-                    updateDraft({
-                      allowedTools: [
-                        ...new Set([
-                          ...draft.allowedTools,
-                          ...resources.allowedTools.options.map((option) => option.id)
-                        ])
-                      ],
-                      toolsInitialized: true
-                    })
-                  }
-                >
-                  全选工具
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  disabled={busy}
-                  onClick={() => updateDraft({ allowedTools: [], toolsInitialized: true })}
-                >
-                  仅对话
-                </button>
-              </div>
+              (() => {
+                const availableIds = resources.allowedTools.options.map((option) => option.id)
+                const workTools = defaultAgentTools(resources.allowedTools.options)
+                const canApplyPreset =
+                  !busy &&
+                  !resources.allowedTools.loading &&
+                  !resources.allowedTools.error &&
+                  availableIds.length > 0
+                const isWorkActive =
+                  canApplyPreset && matchesToolSelection(draft.allowedTools, workTools)
+                const isAllActive =
+                  !busy &&
+                  !resources.allowedTools.loading &&
+                  availableIds.length > 0 &&
+                  availableIds.every((id) => draft.allowedTools.includes(id))
+                const isChatOnlyActive = draft.allowedTools.length === 0
+                return (
+                  <div className="work-agent-manager__tool-actions" aria-label="工具配置推荐与批量操作">
+                    <button
+                      type="button"
+                      className={`btn btn--sm${isWorkActive ? ' is-active' : ''}`}
+                      aria-label="使用 Aether Work 工具"
+                      aria-pressed={isWorkActive}
+                      title={`恢复 Aether Work 默认工具配置（${workTools.length} 项）`}
+                      disabled={!canApplyPreset}
+                      onClick={() =>
+                        updateDraft({
+                          allowedTools: workTools,
+                          toolsInitialized: true
+                        })
+                      }
+                    >
+                      Aether Work
+                    </button>
+                    {AGENT_TOOL_PRESETS.map((preset) => {
+                      const presetTools = resolveAgentToolPreset(preset, availableIds)
+                      const isPresetActive =
+                        canApplyPreset &&
+                        presetTools.length > 0 &&
+                        matchesToolSelection(draft.allowedTools, presetTools)
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={`btn btn--sm${isPresetActive ? ' is-active' : ''}`}
+                          aria-pressed={isPresetActive}
+                          title={`${preset.label}（${presetTools.length} 项）：${preset.description}`}
+                          disabled={!canApplyPreset || presetTools.length === 0}
+                          onClick={() =>
+                            updateDraft({
+                              allowedTools: presetTools,
+                              toolsInitialized: true
+                            })
+                          }
+                        >
+                          {preset.label}
+                        </button>
+                      )
+                    })}
+                    <span className="work-agent-manager__tool-divider" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className={`btn btn--sm${isAllActive ? ' is-active' : ''}`}
+                      aria-pressed={isAllActive}
+                      disabled={
+                        busy || resources.allowedTools.loading || !availableIds.length
+                      }
+                      onClick={() =>
+                        updateDraft({
+                          allowedTools: [...new Set([...draft.allowedTools, ...availableIds])],
+                          toolsInitialized: true
+                        })
+                      }
+                    >
+                      全选工具
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn--sm${isChatOnlyActive ? ' is-active' : ''}`}
+                      aria-pressed={isChatOnlyActive}
+                      disabled={busy}
+                      onClick={() => updateDraft({ allowedTools: [], toolsInitialized: true })}
+                    >
+                      仅对话
+                    </button>
+                  </div>
+                )
+              })()
             }
             options={resources.allowedTools.options}
             selected={draft.allowedTools}

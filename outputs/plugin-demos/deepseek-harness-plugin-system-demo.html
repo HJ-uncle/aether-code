@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>DeepSeek Harness 插件体系全景与机制演示</title>
+<style>
+  :root {
+    --bg: #0a0c14;
+    --bg-elev: #111524;
+    --bg-card: #161b2e;
+    --bg-hover: #1e253d;
+    --border: rgba(148, 163, 184, 0.16);
+    --border-strong: rgba(148, 163, 184, 0.3);
+    --fg: #edf0f7;
+    --fg-muted: #98a2b8;
+    --fg-faint: #64708a;
+    --accent: #6366f1;
+    --accent-soft: rgba(99, 102, 241, 0.16);
+    --accent-2: #38bdf8;
+    --accent-2-soft: rgba(56, 189, 248, 0.14);
+    --violet: #a855f7;
+    --violet-soft: rgba(168, 85, 247, 0.15);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.15);
+    --danger: #f43f5e;
+    --danger-soft: rgba(244, 63, 94, 0.15);
+    --ok: #22c55e;
+    --ok-soft: rgba(34, 197, 94, 0.14);
+    --radius: 12px;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  [data-theme="light"] {
+    --bg: #f4f6fb;
+    --bg-elev: #ffffff;
+    --bg-card: #ffffff;
+    --bg-hover: #edf1f9;
+    --border: rgba(15, 23, 42, 0.11);
+    --border-strong: rgba(15, 23, 42, 0.22);
+    --fg: #0f172a;
+    --fg-muted: #475569;
+    --fg-faint: #64748b;
+    --accent: #4f46e5;
+    --accent-soft: rgba(79, 70, 229, 0.11);
+    --accent-2: #0284c7;
+    --accent-2-soft: rgba(2, 132, 199, 0.11);
+    --violet: #7e22ce;
+    --violet-soft: rgba(126, 34, 206, 0.1);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.11);
+    --danger: #e11d48;
+    --danger-soft: rgba(225, 29, 72, 0.11);
+    --ok: #16a34a;
+    --ok-soft: rgba(22, 163, 74, 0.11);
+    --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.55; }
+  header.topbar {
+    position: sticky; top: 0; z-index: 40;
+    background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+    backdrop-filter: blur(12px); border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner { max-width: 1280px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, var(--accent), var(--violet)); display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 15px; box-shadow: 0 4px 14px rgba(99,102,241,.4); }
+  .brand h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+  .brand p { margin: 0; font-size: 12px; color: var(--fg-muted); }
+  .pill-btn { border: 1px solid var(--border); background: var(--bg-card); color: var(--fg); padding: 6px 12px; border-radius: 8px; font-size: 12.5px; cursor: pointer; }
+  .pill-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+  .tabs { max-width: 1280px; margin: 0 auto; padding: 0 24px; display: flex; gap: 6px; overflow-x: auto; }
+  .tab { background: none; border: none; color: var(--fg-muted); padding: 10px 14px; font-size: 13px; font-weight: 500; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
+  .tab:hover { color: var(--fg); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  main { max-width: 1280px; margin: 0 auto; padding: 24px; }
+  .panel { display: none; animation: fadeIn .18s ease; }
+  .panel.active { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .hero {
+    background: radial-gradient(circle at 85% 20%, var(--accent-soft), transparent 45%),
+                radial-gradient(circle at 12% 85%, var(--violet-soft), transparent 45%),
+                var(--bg-card);
+    border: 1px solid var(--border); border-radius: 16px; padding: 26px 28px; margin-bottom: 20px; box-shadow: var(--shadow);
+  }
+  .hero-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; margin-bottom: 10px; }
+  .hero h2 { margin: 0 0 8px; font-size: 24px; letter-spacing: -0.02em; }
+  .hero p { margin: 0; color: var(--fg-muted); max-width: 860px; font-size: 14px; }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 22px; }
+  .kpi { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+  .kpi .num { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi .lbl { font-size: 12px; color: var(--fg-muted); margin-top: 2px; }
+  .kpi .sub { font-size: 11px; color: var(--accent-2); margin-top: 4px; font-family: var(--font-mono); }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 20px; }
+  .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
+  .card h3 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600; background: var(--accent-soft); color: var(--accent); display: inline-block; }
+  .tag.sky { background: var(--accent-2-soft); color: var(--accent-2); }
+  .tag.violet { background: var(--violet-soft); color: var(--violet); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .tag.danger { background: var(--danger-soft); color: var(--danger); }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); }
+
+  .bar-row { margin-bottom: 10px; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+  .bar-head span:last-child { font-family: var(--font-mono); font-weight: 600; color: var(--accent-2); }
+  .bar-track { height: 8px; background: var(--bg-hover); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+
+  .btn { border: 1px solid var(--border-strong); background: var(--bg-elev); color: var(--fg); padding: 7px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+  .btn:hover { background: var(--bg-hover); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  .btn.danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(244,63,94,.35); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .input, select { background: var(--bg-elev); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none; }
+  .input:focus, select:focus { border-color: var(--accent); }
+  .console { background: #070a12; color: #c7d2fe; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-family: var(--font-mono); font-size: 12px; min-height: 170px; max-height: 300px; overflow-y: auto; white-space: pre-wrap; }
+  [data-theme="light"] .console { background: #0f172a; color: #c7d2fe; }
+
+  .fiber-node { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg-elev); transition: .2s; }
+  .fiber-node.live { border-color: var(--ok); background: var(--ok-soft); }
+  .fiber-node.waiting { border-color: var(--warn); background: var(--warn-soft); }
+  .fiber-node.disposed { opacity: .45; border-style: dashed; }
+
+  .table-wrap { max-height: 480px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--fg-muted); font-weight: 600; background: var(--bg-elev); position: sticky; top: 0; z-index: 2; }
+  td code { font-family: var(--font-mono); font-size: 11.5px; color: var(--accent-2); }
+
+  .bundle-chip { padding: 4px 8px; border-radius: 6px; font-family: var(--font-mono); font-size: 11.5px; background: var(--bg-elev); border: 1px solid var(--border); color: var(--fg-muted); }
+  .muted { color: var(--fg-muted); font-size: 12.5px; }
+  footer { max-width: 1280px; margin: 24px auto 40px; padding: 0 24px; font-size: 12px; color: var(--fg-faint); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  .cmp-bar { display: grid; grid-template-columns: 150px 1fr 1fr; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+  .cmp-cell { height: 22px; background: var(--bg-hover); border-radius: 6px; position: relative; overflow: hidden; display: flex; align-items: center; padding: 0 8px; font-size: 11px; font-family: var(--font-mono); }
+  .cmp-fill-dsh { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--accent), var(--violet)); opacity: .38; }
+  .cmp-fill-aether { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #10b981, #06b6d4); opacity: .38; }
+  .cmp-cell span { position: relative; z-index: 1; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark">DH</div>
+      <div>
+        <h1>DeepSeek Harness 插件体系全景与机制演示</h1>
+        <p>基于 D:\dev\deepseek\deepseek-harness @ e018ed8b99 真实源码 · 离线可运行</p>
+      </div>
+    </div>
+    <div class="row">
+      <span class="tag violet">Cordis 4.2.2-alpha.3 · 一切皆插件</span>
+      <button class="pill-btn" id="themeToggle" type="button">切换浅色 / 深色</button>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="overview">1. 全景架构与体量</button>
+    <button class="tab" data-tab="cordis">2. Cordis 内核与生命周期演练</button>
+    <button class="tab" data-tab="slots">3. 160 个真实 Client Slot 浏览器</button>
+    <button class="tab" data-tab="bundles">4. 双端 Runner / Bundles / 市场</button>
+    <button class="tab" data-tab="compare">5. 与 Aether 架构取舍对比</button>
+  </nav>
+</header>
+
+<main>
+  <!-- TAB 1: OVERVIEW -->
+  <section class="panel active" id="panel-overview">
+    <div class="hero">
+      <div class="hero-badge">源码实测盘点 · commit e018ed8b99</div>
+      <h2>极致可组合的「一切皆插件」微内核体系（Cordis + Loader + HMR + 160 Slot）</h2>
+      <p>DeepSeek Harness 把整个 IDE / Agent 宿主建立在自维护的 <strong>Cordis IoC / Fiber 微内核</strong> 之上：从 LLM、Tool、Session、AgentLoop 到 68 个前端 <code>ui-*</code> 包全部作为插件挂载、拦截与热替换。以下所有数字与 160 个 Slot 均直接解析自本地检出仓库。</p>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi"><div class="num">441</div><div class="lbl">Workspace 包总数</div><div class="sub">55 顶层包组</div></div>
+      <div class="kpi"><div class="num">4,142</div><div class="lbl">TS / TSX 源码文件</div><div class="sub">packages/**</div></div>
+      <div class="kpi"><div class="num">82</div><div class="lbl">Client 客户端包</div><div class="sub">含 68 个 ui-*</div></div>
+      <div class="kpi"><div class="num">160</div><div class="lbl">编译期 Client Slot</div><div class="sub">slot-catalog.ts</div></div>
+      <div class="kpi"><div class="num">7</div><div class="lbl">Profile 组合模板</div><div class="sub">web/headless/sdk…</div></div>
+      <div class="kpi"><div class="num">18</div><div class="lbl">Optional Bundles</div><div class="sub">随包内置按需开关</div></div>
+      <div class="kpi"><div class="num">7</div><div class="lbl">Official Connectors</div><div class="sub">飞书/企微/Linear…</div></div>
+      <div class="kpi"><div class="num">41</div><div class="lbl">根级架构文档</div><div class="sub">docs/*.md</div></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>160 个 Slot 分布（按领域 Top 10）</h3>
+        <div id="domainBars"></div>
+      </div>
+
+      <div class="card">
+        <h3>Vendor 核心底座版本（<code>vendor/*/package.json</code>）</h3>
+        <table>
+          <thead><tr><th>内核包</th><th>版本</th><th>核心职责</th></tr></thead>
+          <tbody>
+            <tr><td><code>@deepseek-ai/cordis</code></td><td><code>4.2.2-alpha.3</code></td><td>Context / Fiber / Service / Events / Registry 微内核</td></tr>
+            <tr><td><code>@deepseek-ai/cordis-plugin-loader</code></td><td><code>1.2.2-alpha.3</code></td><td>YAML 配置驱动插件加载、热配置 <code>Volatile</code> 更新</td></tr>
+            <tr><td><code>@deepseek-ai/cordis-plugin-hmr</code></td><td><code>1.2.2-alpha.3</code></td><td>模块级热重载（不重启进程刷新插件图）</td></tr>
+            <tr><td><code>@deepseek-ai/schemastery</code></td><td><code>3.20.2-alpha.3</code></td><td>运行时配置 Schema 校验与 UI 自动生成底座</td></tr>
+            <tr><td><code>@deepseek-ai/cordis-plugin-include</code></td><td><code>1.2.2-alpha.3</code></td><td>组合式 Overlay Patch 与 Bundle 分层叠加</td></tr>
+          </tbody>
+        </table>
+        <div class="row" style="margin-top:12px">
+          <span class="tag">list: 62</span>
+          <span class="tag sky">single: 55</span>
+          <span class="tag violet">keyed: 34</span>
+          <span class="tag warn">chain: 5</span>
+          <span class="tag danger">hoc: 4</span>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <span class="tag ok">none (追加): 82</span>
+          <span class="tag danger">shadows-shipped-ui: 74</span>
+          <span class="tag warn">wraps-owner-content: 4</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <h3>Host 微内核与插件管理</h3>
+        <p class="muted" style="margin:0">核心位于 <code>packages/boot/plugin-manager/</code>（21 文件）、<code>plugin-market/</code>（12 文件）、<code>app-boot/</code> 与 <code>packages/host/plugin-inventory/</code>。真实执行 <code>pnpm</code> 包安装、构建脚本审批（<code>build-approval.ts</code>）、Git 双协议探测与版本豁免。</p>
+      </div>
+      <div class="card">
+        <h3>双端动态插件 Runner</h3>
+        <p class="muted" style="margin:0"><code>cordis-host-runner</code>（10 文件）负责不可变包定义、沙箱 precheck、单活跃 Run 与检查注册表；<code>cordis-client-runner</code>（9 客户端文件）通过 <code>api-catalog</code> / <code>slot-catalog</code> 让 AI 编写浏览器端插件并经人类审批后热挂载。</p>
+      </div>
+      <div class="card">
+        <h3>推荐与生态连接器</h3>
+        <p class="muted" style="margin:0"><code>packages/extensions/plugin-recommendations/</code> 串联 <code>connectors.ts</code> + <code>skill.ts</code>；<code>ui-plugin-market</code> / <code>ui-plugin-manager</code> 提供完整发现、详情图代理、版本列表与客户端同步提示。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: CORDIS KERNEL SIM -->
+  <section class="panel" id="panel-cordis">
+    <div class="grid-2">
+      <div class="card">
+        <h3>Cordis Fiber 生命周期与依赖注入演练</h3>
+        <p class="muted" style="margin-top:0">点击控制按钮观察 <code>inject</code> 依赖等待、<code>waterfall</code> 拦截链以及卸载时的自动 Fiber 级联回收（无需手动清理事件监听器）。</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
+          <div class="fiber-node live" id="f-core"><strong>ctx.llm (核心服务)</strong><div class="muted" style="font-size:11.5px">状态: ACTIVE · 提供 chat()</div></div>
+          <div class="fiber-node live" id="f-slots"><strong>ctx.slots (UI 槽位注册表)</strong><div class="muted" style="font-size:11.5px">状态: ACTIVE · 160 seats</div></div>
+          <div class="fiber-node waiting" id="f-my"><strong>plugin: my-reviewer</strong><div class="muted" style="font-size:11.5px">inject: ['llm','slots']</div></div>
+          <div class="fiber-node disposed" id="f-hmr"><strong>hmr watcher</strong><div class="muted" style="font-size:11.5px">等待热更新事件…</div></div>
+        </div>
+        <div class="row">
+          <button class="btn primary" onclick="cordisAct('mount')">挂载 my-reviewer</button>
+          <button class="btn" onclick="cordisAct('waterfall')">触发 waterfall 拦截链</button>
+          <button class="btn" onclick="cordisAct('hmr')">模拟 HMR 热替换</button>
+          <button class="btn danger" onclick="cordisAct('toggleLlm')">切换卸载/恢复 ctx.llm</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Cordis 运行时事件总线日志</h3>
+        <div class="console" id="cordisLog">[Boot] Loader 读入 cordis.yml + overlay patches → 已挂载 core/llm 与 client/ui-slots
+[Registry] my-reviewer 等待激活…</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Cordis 4 类事件调度语义与 5 类 Slot 组合语义</h3>
+      <div class="grid-2" style="margin-bottom:0">
+        <div>
+          <h3 style="font-size:13.5px;margin-bottom:8px">事件分发（<code>ctx.emit / serial / parallel / waterfall / bail</code>）</h3>
+          <ul class="muted" style="margin:0;padding-left:18px;font-size:12.5px">
+            <li><code>serial</code>：串行等待所有监听器完成</li>
+            <li><code>parallel</code>：并行派发所有监听器</li>
+            <li><code>waterfall</code>：洋葱模型链式改写返回值（可拦截 LLM/Tool 调用）</li>
+            <li><code>bail</code>：首个返回非空值的监听器短路后续执行</li>
+          </ul>
+        </div>
+        <div>
+          <h3 style="font-size:13.5px;margin-bottom:8px">5 种 Slot 基数（<code>ui-slots</code>）</h3>
+          <ul class="muted" style="margin:0;padding-left:18px;font-size:12.5px">
+            <li><code>list</code>（62）：多项追加渲染（菜单、工具栏、消息操作）</li>
+            <li><code>single</code>（55）：单一席位（后注册高/低优先级可替换官方 UI）</li>
+            <li><code>keyed</code>（34）：按 key 精确分发（如 markdown.fence、设置页）</li>
+            <li><code>chain</code>（5）：链式过滤/转换渲染管线</li>
+            <li><code>hoc</code>（4）：高阶包裹组件（<code>wraps-owner-content</code>）</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: 160 REAL SLOTS EXPLORER -->
+  <section class="panel" id="panel-slots">
+    <div class="card">
+      <h3>真实 160 个 Client Slot 交互浏览器（直接提取自 <code>slot-catalog.ts</code>） <span class="tag sky" id="slotCountBadge">160 / 160</span></h3>
+      <div class="row" style="margin-bottom:12px">
+        <input class="input" id="slotSearch" placeholder="搜索 Slot key、声明方或摘要…" oninput="renderSlots()" style="flex:1;min-width:220px" />
+        <select id="slotDomain" onchange="renderSlots()"><option value="all">全部领域</option></select>
+        <select id="slotKind" onchange="renderSlots()">
+          <option value="all">全部 kind</option>
+          <option value="list">list (62)</option>
+          <option value="single">single (55)</option>
+          <option value="keyed">keyed (34)</option>
+          <option value="chain">chain (5)</option>
+          <option value="hoc">hoc (4)</option>
+        </select>
+        <select id="slotScope" onchange="renderSlots()">
+          <option value="all">全部 scope</option>
+          <option value="root">root (76)</option>
+          <option value="session">session (79)</option>
+          <option value="session-maybe">session-maybe (5)</option>
+        </select>
+        <select id="slotRisk" onchange="renderSlots()">
+          <option value="all">全部替换风险</option>
+          <option value="none">none (82)</option>
+          <option value="shadows-shipped-ui">shadows-shipped-ui (74)</option>
+          <option value="wraps-owner-content">wraps-owner-content (4)</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Slot Key</th><th>Kind</th><th>Scope</th><th>替换风险</th><th>摘要与声明方</th></tr></thead>
+          <tbody id="slotBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: BUNDLES & MARKET -->
+  <section class="panel" id="panel-bundles">
+    <div class="grid-2">
+      <div class="card">
+        <h3>Profile 组合模板（<code>PROFILE_TEMPLATES</code> · 7 套）</h3>
+        <table>
+          <thead><tr><th>Profile</th><th>叠加 Bundle 层</th></tr></thead>
+          <tbody>
+            <tr><td><code>web</code></td><td><code>dsh-base</code> + <code>dsh-web-app</code></td></tr>
+            <tr><td><code>acp</code></td><td><code>dsh-base</code> + <code>dsh-acp-app</code></td></tr>
+            <tr><td><code>headless</code></td><td><code>dsh-base</code> + <code>dsh-headless</code></td></tr>
+            <tr><td><code>sdk</code></td><td><code>dsh-base</code> + <code>dsh-sdk-app</code></td></tr>
+            <tr><td><code>sdk-preset</code></td><td><code>dsh-base</code> + <code>dsh-sdk-app</code> + <code>dsh-sdk-preset</code></td></tr>
+            <tr><td><code>sdk-minimal</code></td><td><code>dsh-sdk-minimal</code></td></tr>
+            <tr><td><code>cua-mcp</code></td><td><code>dsh-cua-mcp</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3><code>plugin-market</code>（12 文件）与 <code>plugin-manager</code>（21 文件）</h3>
+        <ul class="muted" style="margin:0;padding-left:18px;font-size:12.5px">
+          <li><strong>Format 1 静态索引</strong>：支持 HTTPS JSON / Git 仓库索引，独立 Worker 线程（<code>parse-thread.ts</code>）解析防主线程卡顿；</li>
+          <li><strong>Git 部分克隆缓存</strong>：<code>repository-cache.ts</code> 按 LRU 淘汰管理插件详情图与 README 拉取；</li>
+          <li><strong>真实 <code>pnpm</code> 包管理</strong>：支持多 Registry 自动回退（npmjs / npmmirror）、<code>build-approval.ts</code> 审批构建脚本、Git HTTP(S)/SSH 双传输探测与 <code>Version Exemption</code>；</li>
+          <li><strong>详情与图片代理</strong>：<code>/api/plugin-market/detail-file</code> 配合 npm CDN 回退读取包内 README 与图片。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Optional Bundles（随包内置 · 按需开关 · 18 项）</h3>
+        <div class="row" style="gap:6px">
+          <span class="bundle-chip">dsh-timeline</span>
+          <span class="bundle-chip">dsh-office-frame-forwarding-bundle</span>
+          <span class="bundle-chip">dsh-experimental-session-search</span>
+          <span class="bundle-chip">dsh-experimental-terminal-bundle</span>
+          <span class="bundle-chip">dsh-experimental-badge-skill-bundle</span>
+          <span class="bundle-chip">dsh-experimental-session-titles-bundle</span>
+          <span class="bundle-chip">dsh-experimental-voice-input-bundle</span>
+          <span class="bundle-chip">dsh-read-aloud-bundle</span>
+          <span class="bundle-chip">dsh-experimental-cot-translation-bundle</span>
+          <span class="bundle-chip">dsh-experimental-auto-review</span>
+          <span class="bundle-chip">dsh-experimental-inspector-profile</span>
+          <span class="bundle-chip">dsh-experimental-liveshare</span>
+          <span class="bundle-chip">dsh-experimental-plugin-market-bundle</span>
+          <span class="bundle-chip">dsh-experimental-tool-worktree</span>
+          <span class="bundle-chip">dsh-experimental-forge-bundle</span>
+          <span class="bundle-chip">dsh-session-auto-resume</span>
+          <span class="bundle-chip">dsh-client-ui-connectors</span>
+          <span class="bundle-chip">dsh-client-ui-exec-host</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Official Connector &amp; On-Demand &amp; Retired Bundles</h3>
+        <p class="muted" style="margin:0 0 6px"><strong>CONNECTOR_BUNDLES（7 项 · 独立按需安装）：</strong></p>
+        <div class="row" style="gap:6px;margin-bottom:10px">
+          <span class="bundle-chip">dsh-feishu</span>
+          <span class="bundle-chip">dsh-wecom</span>
+          <span class="bundle-chip">dsh-dingtalk</span>
+          <span class="bundle-chip">dsh-tencent-meeting</span>
+          <span class="bundle-chip">dsh-notion</span>
+          <span class="bundle-chip">dsh-tencent-docs</span>
+          <span class="bundle-chip">dsh-linear</span>
+        </div>
+        <p class="muted" style="margin:0 0 6px"><strong>ON_DEMAND_BUNDLES（2 项）：</strong> <code>dsh-subagent-claude-code</code>、<code>dsh-subagent-codex</code></p>
+        <p class="muted" style="margin:0"><strong>RETIRED_BUNDLES（5 项）：</strong> 旧版 schedule / agent-team-profile / ralph / personalized-recommendations / deepseek-chat-import（启动时自动迁移清理）</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: COMPARE -->
+  <section class="panel" id="panel-compare">
+    <div class="card">
+      <h3>DeepSeek Harness vs Aether 插件体系维度对比（核心取舍一目了然）</h3>
+      <div class="cmp-bar" style="font-weight:600;color:var(--fg-muted)">
+        <span>对比维度</span><span>DeepSeek Harness (e018ed8b99)</span><span>Aether (当前工作区)</span>
+      </div>
+      <div class="cmp-bar">
+        <span>架构内核</span>
+        <div class="cmp-cell"><div class="cmp-fill-dsh" style="width:96%"></div><span>Cordis 微内核 / 同进程一切皆插件</span></div>
+        <div class="cmp-cell"><div class="cmp-fill-aether" style="width:92%"></div><span>独立宿主 + 声明式 Native/Worker</span></div>
+      </div>
+      <div class="cmp-bar">
+        <span>UI 扩展上限</span>
+        <div class="cmp-cell"><div class="cmp-fill-dsh" style="width:98%"></div><span>160 React Slots (含替换/HOC)</span></div>
+        <div class="cmp-cell"><div class="cmp-fill-aether" style="width:74%"></div><span>16 贡献点 + Native v2 + 3 轻量 Slot</span></div>
+      </div>
+      <div class="cmp-bar">
+        <span>安全隔离与零信任</span>
+        <div class="cmp-cell"><div class="cmp-fill-dsh" style="width:62%"></div><span>同进程信任 / 构建脚本审批</span></div>
+        <div class="cmp-cell"><div class="cmp-fill-aether" style="width:97%"></div><span>22 项默认拒绝 / 不可变 SHA / 防劫持</span></div>
+      </div>
+      <div class="cmp-bar">
+        <span>轻量与启动速度</span>
+        <div class="cmp-cell"><div class="cmp-fill-dsh" style="width:52%"></div><span>441 包 / 依赖 pnpm 生态</span></div>
+        <div class="cmp-cell"><div class="cmp-fill-aether" style="width:96%"></div><span>零 npm 安装 / 自包含极速加载</span></div>
+      </div>
+      <div class="cmp-bar">
+        <span>第三方开放生态互通</span>
+        <div class="cmp-cell"><div class="cmp-fill-dsh" style="width:82%"></div><span>npm / Git / DSH Format 1 市场</span></div>
+        <div class="cmp-cell"><div class="cmp-fill-aether" style="width:56%"></div><span>精简聚焦：本地 / ZIP / GitHub（暂缓市场）</span></div>
+      </div>
+      <div class="cmp-bar" style="border-bottom:none">
+        <span>动态热替换 (HMR)</span>
+        <div class="cmp-cell"><div class="cmp-fill-dsh" style="width:95%"></div><span>模块级 Cordis HMR</span></div>
+        <div class="cmp-cell"><div class="cmp-fill-aether" style="width:80%"></div><span>dev-session 刷新 + settings 热同步</span></div>
+      </div>
+      <p class="muted" style="margin-top:14px">结论：<strong>DeepSeek Harness 赢在「可塑性天花板与内部微内核一致性」</strong>，适合当成可深度魔改的平台底座；<strong>Aether 赢在「安全边界、轻量化、跟手体验与开箱即用零依赖分发」</strong>；现阶段先精简聚焦核心闭环，等插件生态成熟后再按需接入第三方市场。</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>DeepSeek Harness 插件体系全景演示 · 数据提取自 <code>D:\dev\deepseek\deepseek-harness</code> @ <code>e018ed8b99</code></span>
+  <span>单文件纯静态 HTML · 零外部依赖 · 内嵌 160 条真实 Slot 目录</span>
+</footer>
+
+<script>
+const DSH_SLOTS = [{"key":"app-cast.overlay","kind":"keyed","scope":"root","summary":"A provider renders its latest snapshot in the preview, above video and below panel controls.","replaceRisk":"shadows-shipped-ui"},{"key":"connectors.custom","kind":"single","scope":"root","summary":"Detail renderer for custom MCP servers inside the Connectors section detail pane; this plugin registers the custom MCP server editor there once the manager's Remote exists.","replaceRisk":"shadows-shipped-ui"},{"key":"contextMenu.content","kind":"keyed","scope":"root","summary":"Optional React rows for existing extension positions; data contributions need no renderer.","replaceRisk":"shadows-shipped-ui"},{"key":"contextMenu.icon","kind":"keyed","scope":"root","summary":"Business-owned glyph or image selected by the action's icon key.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.approval.detail","kind":"single","scope":"session","summary":"Optional detail for the Tool call correlated with an approval request.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.aside","kind":"single","scope":"session","summary":"One Session-level occupant beside the transcript, such as a summary panel.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.assistant-actions","kind":"list","scope":"session","summary":"Ordered actions for one finalized assistant message.","replaceRisk":"none"},{"key":"conversation.chat.commandview","kind":"keyed","scope":"session","summary":"Command row keyed by the command name.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.flow","kind":"single","scope":"session","summary":"Ordered Chat rows and local echoes with viewport-bound visibility hooks.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.markdown.fence","kind":"hoc","scope":"session","summary":"Language-keyed layers around one Markdown fence in the Chat flow; the content is the plain code block.","replaceRisk":"wraps-owner-content"},{"key":"conversation.chat.message.images","kind":"single","scope":"session","summary":"Renderer for one consecutive group of durable message images.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.node","kind":"keyed","scope":"session","summary":"Final Chat node renderer, keyed by `ChatNodeKind`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.reasoning.body","kind":"single","scope":"session","summary":"Expanded reasoning body with raw and display-ready text.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.selection-actions","kind":"list","scope":"session","summary":"Secondary actions rendered after Quote text inside the floating selection pill.","replaceRisk":"none"},{"key":"conversation.chat.text-interaction","kind":"keyed","scope":"session","summary":"Area-local text gestures and surfaces; each consumer registers its own synchronous admission.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.chat.turnTail","kind":"list","scope":"session","summary":"Ordered feature contributions before a completed Turn's action row.","replaceRisk":"none"},{"key":"conversation.chat.user-actions","kind":"list","scope":"session","summary":"Ordered actions for one durable user message.","replaceRisk":"none"},{"key":"conversation.chat.user.before","kind":"chain","scope":"session","summary":"Message-source decoration owned and rendered by the user Node entry.","replaceRisk":"none"},{"key":"conversation.chat.user.images","kind":"single","scope":"session","summary":"User-message images, including pending and local-echo previews, independently replaceable from output images.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.composer","kind":"chain","scope":"session","summary":"Selector-routed replacements for the current Session's resident composer; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.composer.bar","kind":"single","scope":"session-maybe","summary":"Resident composer body, including the no-Session inert state; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.composer.dock","kind":"list","scope":"session","summary":"Ambient entries below the composer card; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.header","kind":"single","scope":"session-maybe","summary":"Resident navigation container, including when no Session is selected.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.header.leading","kind":"single","scope":"root","summary":"Global navigation before the Session title, available without a Session.","replaceRisk":"none"},{"key":"conversation.hero.agentPreset","kind":"single","scope":"session-maybe","summary":"Agent-preset control staged for a New Session.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.hero.brand.mark","kind":"single","scope":"root","summary":"Brand mark shown before the blank-session headline.","replaceRisk":"none"},{"key":"conversation.hero.frame","kind":"hoc","scope":"root","summary":"Layers wrapping the Conversation scroll body; `hero` reports a blank, standalone home.","replaceRisk":"wraps-owner-content"},{"key":"conversation.hero.headline","kind":"hoc","scope":"root","summary":"Layers wrapping the default headline text of the standalone blank home; a layer that omits `children` replaces that text, and the preview badge still follows it.","replaceRisk":"wraps-owner-content"},{"key":"conversation.hero.options","kind":"list","scope":"session","summary":"Compact options right-aligned in the New Session row after the workspace and preset controls; rendered only with a Session.","replaceRisk":"none"},{"key":"conversation.hero.workspace","kind":"single","scope":"root","summary":"Workspace picker shown by the blank-session Hero.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.hero.workspace.directoryFlow","kind":"single","scope":"root","summary":"Directory-flow hole under the conversation empty-state picker (declared by the WorkspacePicker entry).","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.hero.workspace.mark","kind":"list","scope":"session","summary":"Marks inside the New Session workspace control, before its folder icon: what a plugin adds to the workspace's name for this Session, such as the machine its tool calls run on.","replaceRisk":"none"},{"key":"conversation.input.activity","kind":"single","scope":"session","summary":"Compact action after the model selector; it can expand across the toolbar while retaining the editor and submit action, and fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.attachments","kind":"single","scope":"session-maybe","summary":"Optional draft-attachment rail and drop target; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.dock","kind":"list","scope":"session","summary":"Full-width entries above the composer card; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.input.left","kind":"list","scope":"session","summary":"Compact controls at the left of the composer tool row; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.input.model","kind":"single","scope":"session","summary":"Model selector inside the composer tool row.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.model.label","kind":"single","scope":"session","summary":"Non-interactive inline model label; selection controls remain owner-managed.","replaceRisk":"none"},{"key":"conversation.input.model.options","kind":"list","scope":"session","summary":"Session options appended after model and reasoning controls in the root menu.","replaceRisk":"none"},{"key":"conversation.input.model.pane","kind":"keyed","scope":"session","summary":"Plugin-owned content displayed as a model-menu detail pane.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.model.teamIcon","kind":"single","scope":"session","summary":"Inline Team indicator shown before the trigger's effort caption, and as the compact trigger icon when the composer collapses the text.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.overlay","kind":"list","scope":"session","summary":"Floating entries rendered inside the resident composer card; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.input.permission","kind":"single","scope":"session","summary":"Current-session permission control inside the composer tool row; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.placeholder","kind":"chain","scope":"session","summary":"Select by Session id to show noninteractive inline guidance in the built-in empty editor.","replaceRisk":"none"},{"key":"conversation.input.plan","kind":"single","scope":"session","summary":"Plan control inside the composer tool row; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.input.right","kind":"list","scope":"session","summary":"Compact controls before the composer submit action; fixed overlays must portal to the document body because the docked composer contains them.","replaceRisk":"none"},{"key":"conversation.plan-review.actions","kind":"list","scope":"session","summary":"Actions for the exact plan under review; approval remains with the question composer.","replaceRisk":"none"},{"key":"conversation.session","kind":"single","scope":"session","summary":"Strict per-Session Conversation body.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.header","kind":"single","scope":"session","summary":"Strict per-Session title, actions, and View navigation.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.header.actions","kind":"list","scope":"session","summary":"Title-adjacent Session actions in ascending order; overflow is clipped and faded before the utilities, so overlays must portal.","replaceRisk":"none"},{"key":"conversation.session.header.corner","kind":"single","scope":"session","summary":"The header's far-right corner, past the utilities' edge and into the header's own padding, for one control.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.header.lineage","kind":"single","scope":"session","summary":"Optional replacement for one Session breadcrumb title; overlays must portal because the title area clips overflow.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.header.utilities","kind":"list","scope":"session","summary":"Right-aligned Session utilities in ascending order.","replaceRisk":"none"},{"key":"conversation.session.header.views.actions","kind":"list","scope":"root","summary":"Rows of the View tab row's More menu; the header shows More only while this list has registrations.","replaceRisk":"none"},{"key":"conversation.session.panel.activity.icon","kind":"keyed","scope":"session","summary":"Decorative 16px Session island glyph for one `SessionPanelActivity`, keyed by its `id`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.panel.activity.item.actions","kind":"keyed","scope":"session","summary":"Optional controls at the end of one activity's item rows, keyed by the activity's `id`, for operations besides the row's own `action`, such as opening the item in another place.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.panel.activity.item.content","kind":"keyed","scope":"session","summary":"Optional expanded body for an `expand`-action activity item, keyed by the activity's `id`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.panel.activity.item.details","kind":"keyed","scope":"session","summary":"Optional custom hover-card body for one activity's items, keyed by the activity's `id`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.session.panel.activity.item.status","kind":"keyed","scope":"session","summary":"Optional per-item status override or custom glyph for one activity section's items, keyed by the activity's `id` (for plugins that need custom per-item icons such as app icons or custom sub-state glyphs).","replaceRisk":"none"},{"key":"conversation.session.panel.environment.row","kind":"list","scope":"session","summary":"Rows of the built-in Environment section in ascending `order`; they receive the section's owner values.","replaceRisk":"none"},{"key":"conversation.session.panel.section","kind":"list","scope":"session","summary":"Custom sections of the Session panel for static environment or workspace context (such as Environment and Change requests).","replaceRisk":"none"},{"key":"conversation.session.panel.section.actions","kind":"keyed","scope":"session","summary":"Trailing content of one section title, such as a count, keyed by the section's `id`.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.trajectory.images","kind":"single","scope":"session","summary":"Renderer for one group of durable record images in the Trajectory ledger.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.user.text.node","kind":"keyed","scope":"session","summary":"One business-owned inline renderer for a pure JSON text node.","replaceRisk":"shadows-shipped-ui"},{"key":"conversation.view","kind":"list","scope":"session","summary":"Registered Conversation target Views, rendered one at a time.","replaceRisk":"none"},{"key":"deliverables.file.actions","kind":"list","scope":"session","summary":"Open one file through its authorized Session event coordinates.","replaceRisk":"none"},{"key":"deliverables.review.file.actions","kind":"list","scope":"session","summary":"The same file actions owned by a changed-file review tab.","replaceRisk":"none"},{"key":"devtools.bottom.tab","kind":"list","scope":"root","summary":"Contributed bodies of the Developer tools bottom-panel tabs, ordered by the slot ledger.","replaceRisk":"none"},{"key":"forge.change-request.card.actions","kind":"list","scope":"session","summary":"Icon buttons a plugin adds to a change request card's head, before the card's actions menu.","replaceRisk":"none"},{"key":"forge.changes.file.menu","kind":"list","scope":"session","summary":"Rows a plugin adds to a file's menu, below the built-in rows.","replaceRisk":"none"},{"key":"forge.changes.toolbar","kind":"list","scope":"session","summary":"Tools a plugin adds to the changes toolbar, after its flexible space and before the thread list toggle.","replaceRisk":"none"},{"key":"forge.diff.comment.actions","kind":"list","scope":"session","summary":"Buttons a plugin adds to the line comment form, between Add to input and the code host actions.","replaceRisk":"none"},{"key":"forge.diff.line.annotation","kind":"keyed","scope":"session","summary":"The content of one line annotation, keyed by its source; the changes view draws the frame around it.","replaceRisk":"none"},{"key":"forge.review.conversation","kind":"single","scope":"session","summary":"The review detail's conversation about one change request, in the Session its chat tab shows.","replaceRisk":"shadows-shipped-ui"},{"key":"main","kind":"keyed","scope":"root","summary":"Central panel selected by sidebar entry id.","replaceRisk":"shadows-shipped-ui"},{"key":"main.conversation","kind":"single","scope":"session-maybe","summary":"Conversation shell beneath its root-scoped main-panel entry.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.add.actions","kind":"list","scope":"root","summary":"Additional MenuItemButton rows after installation: 72px high, with a title and a description capped at two lines.","replaceRisk":"none"},{"key":"plugins.bundle.activation","kind":"keyed","scope":"root","summary":"Optional guidance after the user enables a bundle from the list, keyed by npm package name.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.bundle.config","kind":"keyed","scope":"root","summary":"A bundle's own configuration, keyed by the bundle's package name and rendered on the bundle's page between its description and its rows (`view: 'page'` only).","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.bundle.settings","kind":"list","scope":"root","summary":"Additional settings for a bundle, after its own configuration and before its component rows.","replaceRisk":"none"},{"key":"plugins.detail.actions","kind":"list","scope":"root","summary":"Controls at the head of a detail page, before the page's own switch and uninstall, rendered with the page's subject.","replaceRisk":"none"},{"key":"plugins.detail.badge","kind":"list","scope":"root","summary":"Tags beside a detail page's title, after the version, beta, and problem tags the page draws itself, rendered with the page's subject.","replaceRisk":"none"},{"key":"plugins.detail.section","kind":"list","scope":"root","summary":"Sections under a detail page's own content: after the source on a bundle's page, after the configuration on a row's or an official plugin's page.","replaceRisk":"none"},{"key":"plugins.item","kind":"list","scope":"root","summary":"One official plugin the Plugins page lists in its Official group after the official bundles: `label` is the card's title and `order` its place.","replaceRisk":"none"},{"key":"plugins.item.control","kind":"keyed","scope":"root","summary":"Optional control shared by a built-in item's card and detail header, keyed by its registration id.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.item.preview","kind":"keyed","scope":"root","summary":"Optional feature preview beside the built-in item's identity, keyed by registration id.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.row.config","kind":"keyed","scope":"root","summary":"The configuration of one row a bundle declares, keyed by `<package name>#<row id>` with the row id as the bundle's patch declares it: the row on the bundle's page gains a configure control that opens the entry's page, headed by the plugin's display title and description.","replaceRisk":"shadows-shipped-ui"},{"key":"plugins.section.detail","kind":"keyed","scope":"root","summary":"Detail view for an entry of a workspace section registered via `ctx.pluginSections`, keyed by the section id.","replaceRisk":"none"},{"key":"plugins.tab","kind":"list","scope":"root","summary":"Tabs after the page's own Installed tab, such as Discover: `label` names the tab and `order` places it.","replaceRisk":"none"},{"key":"rightbar","kind":"single","scope":"root","summary":"The right column: a track the centre makes room for, or nothing.","replaceRisk":"shadows-shipped-ui"},{"key":"rightbar.session","kind":"single","scope":"session","summary":"Session content selected by the root-scoped right Sidebar controller.","replaceRisk":"shadows-shipped-ui"},{"key":"root","kind":"single","scope":"root","summary":"The built-in render-tree root hole (seeded by SlotCore): the one slot the shell itself renders, and the ancestor of every other seat.","declaredBy":"the runtime itself (built in; always present)","replaceRisk":"shadows-shipped-ui"},{"key":"settings.action","kind":"list","scope":"root","summary":"Optional actions rendered in the content-column header before Close.","replaceRisk":"none"},{"key":"settings.close","kind":"single","scope":"root","summary":"The close button's visually-hidden label text (the button itself — icon, geometry, focus — is shell chrome).","replaceRisk":"shadows-shipped-ui"},{"key":"settings.general.group","kind":"list","scope":"root","summary":"One titled group in General Settings.","replaceRisk":"none"},{"key":"settings.general.group.data.item","kind":"list","scope":"root","summary":"Data and Session-log preferences.","replaceRisk":"none"},{"key":"settings.general.group.display.item","kind":"list","scope":"root","summary":"Session and work-step display preferences.","replaceRisk":"none"},{"key":"settings.general.group.interaction.item","kind":"list","scope":"root","summary":"Sending behavior, shortcuts, and link preferences.","replaceRisk":"none"},{"key":"settings.general.group.notifications.item","kind":"list","scope":"root","summary":"Notification preferences contributed by available providers.","replaceRisk":"none"},{"key":"settings.general.group.updates.item","kind":"list","scope":"root","summary":"Release and update information.","replaceRisk":"none"},{"key":"settings.general.item","kind":"list","scope":"root","summary":"Legacy additive preferences in the default Preferences group.","replaceRisk":"none"},{"key":"settings.header","kind":"single","scope":"root","summary":"The panel title text seat.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.launcher","kind":"single","scope":"root","summary":"Optional sidebar account launcher; opens the shell-owned settings panel.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.launcher.notifications","kind":"single","scope":"root","summary":"Notifications in the row above the account launcher; the contribution owns its markup and lifecycle.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.models.footer","kind":"list","scope":"root","summary":"Ordered extension area after the provider rows and the add controls.","replaceRisk":"none"},{"key":"settings.models.provider-card","kind":"keyed","scope":"root","summary":"One provider card's adapter extension area, dispatched with the serving adapter's namespace as `entryKey` on every card that renders a directory row: a saved row's card (its first-run setup posture included) and the add-provider draft card.","replaceRisk":"none"},{"key":"settings.models.sign-in","kind":"single","scope":"root","summary":"Optional account login choice before the credential editor.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.notice","kind":"single","scope":"root","summary":"Optional content anchored above the launcher row at the launcher row's full width.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.onboarding","kind":"list","scope":"root","summary":"Root-scoped onboarding steps contributed by settings features.","replaceRisk":"none"},{"key":"settings.remoteConnection.content","kind":"single","scope":"root","summary":"Complete Remote connection panel with QR, login-link, and pairing approval state.","replaceRisk":"shadows-shipped-ui"},{"key":"settings.remoteConnection.extensions","kind":"list","scope":"root","summary":"Additional options rendered after the active Remote connection panel.","replaceRisk":"none"},{"key":"settings.section","kind":"list","scope":"root","summary":"One settings page per list entry, rendered through the `settings.section.view` Factory.","replaceRisk":"none"},{"key":"settings.section.icon","kind":"list","scope":"root","summary":"Optional navigation icons addressed by the matching settings.section id.","replaceRisk":"none"},{"key":"settings.trigger","kind":"single","scope":"root","summary":"The sidebar-foot trigger row content: icon + label, supplied as slot content (the accessible name comes from the content — rail state renders the label visually hidden).","replaceRisk":"shadows-shipped-ui"},{"key":"shell.bottom","kind":"single","scope":"root","summary":"Full-width bottom content below all three columns.","replaceRisk":"shadows-shipped-ui"},{"key":"shell.leading","kind":"single","scope":"root","summary":"Window-chrome seat at the frame's top-left, over every main panel.","replaceRisk":"shadows-shipped-ui"},{"key":"shell.overlay","kind":"list","scope":"root","summary":"Frame-wide floating layer, above every column and outside their scroll containers.","replaceRisk":"none"},{"key":"shell.quota-notice","kind":"chain","scope":"root","summary":"Frame-wide quota notice chain.","replaceRisk":"none"},{"key":"sidebar","kind":"single","scope":"root","summary":"The whole left column.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.brand.mark","kind":"single","scope":"root","summary":"Brand mark rendered in the expanded brand row and collapsed rail.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.brand.name","kind":"single","scope":"root","summary":"Brand name rendered beside the expanded mark.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.chat.conversation","kind":"single","scope":"session","summary":"Session-scoped Conversation occurrence hosted by one Sidebar chat tab.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.footer.action","kind":"list","scope":"root","summary":"Optional actions beside Settings at the sidebar foot.","replaceRisk":"none"},{"key":"sidebar.panellist","kind":"list","scope":"root","summary":"Global panel icons.","replaceRisk":"none"},{"key":"sidebar.panellist.actions","kind":"list","scope":"root","summary":"Rows of the panel list's More menu; the sidebar shows More only while this list has registrations.","replaceRisk":"none"},{"key":"sidebar.panellist.trailing","kind":"list","scope":"root","summary":"Non-interactive inline content at the end of a panel's navigation row, registered with the panel's id, such as a count.","replaceRisk":"none"},{"key":"sidebar.right.pane.tab","kind":"keyed","scope":"session","summary":"One tab's body, dispatched with the `id` of the type in force for `tab.kind`.","replaceRisk":"none"},{"key":"sidebar.right.pane.tab.title","kind":"keyed","scope":"session","summary":"A tab's title as its chip (and a floating panel's header) shows it, dispatched with the same key and information hook as the body.","replaceRisk":"none"},{"key":"sidebar.right.tab.document","kind":"keyed","scope":"session","summary":"Document body selected by a registered implementation id.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.action","kind":"keyed","scope":"session","summary":"Renderer-specific controls before the document toolbar's reload button.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.actions","kind":"list","scope":"session","summary":"Header toolbar contributions acting on the previewed file, rendered after the preview's own controls once the file's Host path is known.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.office.native","kind":"single","scope":"session","summary":"Optional Desktop renderer for DOCX, XLSX, and PPTX sources.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.right.tab.document.office.native.action","kind":"single","scope":"session","summary":"Native controls alongside the shared document reload action.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.right.tab.document.office.pdf","kind":"keyed","scope":"session","summary":"PDF presentation supplied with Office-owned converted bytes.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.office.pdf.action","kind":"keyed","scope":"session","summary":"PDF preview warnings forwarded into the Office toolbar beside missing-font notices.","replaceRisk":"none"},{"key":"sidebar.right.tab.document.office.spreadsheet","kind":"keyed","scope":"session","summary":"Browser workbook presentation used after native rendering fails.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.right.tab.document.unpreviewable","kind":"list","scope":"session","summary":"Empty-state contributions for a file this preview cannot render, offered where Retry would stand once the file's Host path is known.","replaceRisk":"none"},{"key":"sidebar.right.tab.files.actions","kind":"list","scope":"session","summary":"Workspace directory actions after the `files` page's reload control.","replaceRisk":"none"},{"key":"sidebar.right.tab.guide","kind":"chain","scope":"session","summary":"The guide tab's body.","replaceRisk":"none"},{"key":"sidebar.right.tab.guide.actions","kind":"list","scope":"root","summary":"Rows of the guide's More menu; the guide shows More only while this list has registrations.","replaceRisk":"none"},{"key":"sidebar.right.tab.guide.entry","kind":"keyed","scope":"session","summary":"One provider's guide card, with the standard card as the owner's fallback.","replaceRisk":"none"},{"key":"sidebar.right.tab.menu.item","kind":"list","scope":"session","summary":"Extra items at the end of one tab's actions menu, in registration order.","replaceRisk":"none"},{"key":"sidebar.session.action","kind":"hoc","scope":"root","summary":"HOC layer around the inner content of the New-session row — the Tooltip and button the shell passes as `children`, rendered only while the Peer may create Sessions.","replaceRisk":"wraps-owner-content"},{"key":"sidebar.session.row.hover","kind":"list","scope":"root","summary":"Section of the Session row's hover card between its relative time and its trailing status line.","replaceRisk":"none"},{"key":"sidebar.session.row.leading","kind":"list","scope":"root","summary":"Leading decoration of one Session row, in the 16px cell before the title that the row's own state dot otherwise occupies.","replaceRisk":"none"},{"key":"sidebar.session.row.trailing","kind":"list","scope":"root","summary":"Non-interactive icons after the row's time label, before its pin marker, in ascending `order`.","replaceRisk":"none"},{"key":"sidebar.settings","kind":"single","scope":"root","summary":"The settings seat at the sidebar foot.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.toggle.badge","kind":"single","scope":"root","summary":"Non-interactive notification inside the collapsed sidebar expand button.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.workspaces","kind":"single","scope":"root","summary":"The workspace/session browsing region: section header, search, the grouped/flat session list, and every workspace dialog.","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.workspaces.directoryFlow","kind":"single","scope":"root","summary":"Directory-flow hole under the sidebar browsing region (declared by the WorkspaceBrowser entry).","replaceRisk":"shadows-shipped-ui"},{"key":"sidebar.workspaces.header.action","kind":"list","scope":"root","summary":"Actions in the header of the sidebar's browsing region, immediately after its \"Add workspace\" button: one more way to add a workspace, such as a folder that is not picked on this machine.","replaceRisk":"none"},{"key":"sidebar.workspaces.session.menu.item","kind":"list","scope":"root","summary":"Legacy external Session menu rows, in ascending `order`, rendered together before the built-in Archive action.","replaceRisk":"none"},{"key":"sidebar.workspaces.session.row.action","kind":"list","scope":"root","summary":"The hover buttons at the end of one Session row, in ascending `order`, after the \"...\" menu trigger.","replaceRisk":"none"},{"key":"sidechat.conversation","kind":"single","scope":"session","summary":"Replace the embedded child Conversation; receives its Session scope and no owner data.","replaceRisk":"shadows-shipped-ui"},{"key":"tool.call.images","kind":"single","scope":"session","summary":"Durable images of a settled image-bearing Tool call, rendered through the attachment presentation plugin.","replaceRisk":"shadows-shipped-ui"},{"key":"tool.call.toolview","kind":"keyed","scope":"session","summary":"Key by wire name, including custom tools; a typo never renders.","replaceRisk":"shadows-shipped-ui"},{"key":"tool.view.cordis","kind":"keyed","scope":"session","summary":"Interactive Package-owned region rendered inside the latest eligible `cordis_run` card in the conversation flow.","replaceRisk":"none"},{"key":"workspace.dialogs.directoryFlow","kind":"single","scope":"root","summary":"Directory-flow hole under the Edit workspace dialog (declared by that `shell.overlay` entry): the dialog's \"Add folder\" opens it.","replaceRisk":"shadows-shipped-ui"},{"key":"workspace.picker.directoryFlow","kind":"single","scope":"root","summary":"Directory-flow hole under every `workspace.picker` Factory occurrence (declared by the Factory definition).","replaceRisk":"shadows-shipped-ui"},{"key":"workspace.toast","kind":"keyed","scope":"root","summary":"Workspace notices selected by their existing business discriminator.","replaceRisk":"shadows-shipped-ui"}];
+
+// Theme toggle
+document.getElementById('themeToggle').onclick = () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+};
+
+// Tabs
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('panel-' + btn.dataset.tab).classList.add('active');
+  };
+});
+
+// Domain bars
+const domainCounts = {};
+DSH_SLOTS.forEach(s => { const d = s.key.split('.')[0]; domainCounts[d] = (domainCounts[d] || 0) + 1; });
+const sortedDomains = Object.entries(domainCounts).sort((a, b) => b[1] - a[1]);
+const maxCount = sortedDomains[0]?.[1] || 1;
+document.getElementById('domainBars').innerHTML = sortedDomains.slice(0, 10).map(([d, c]) =>
+  `<div class="bar-row"><div class="bar-head"><span><code>${d}.*</code></span><span>${c}</span></div><div class="bar-track"><div class="bar-fill" style="width:${(c / maxCount * 100).toFixed(1)}%"></div></div></div>`
+).join('');
+
+// Populate domain filter
+const domSel = document.getElementById('slotDomain');
+sortedDomains.forEach(([d, c]) => {
+  const opt = document.createElement('option');
+  opt.value = d; opt.textContent = `${d} (${c})`;
+  domSel.appendChild(opt);
+});
+
+// Slot explorer
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[ch]));
+}
+function renderSlots() {
+  const q = (document.getElementById('slotSearch').value || '').toLowerCase();
+  const dom = document.getElementById('slotDomain').value;
+  const kind = document.getElementById('slotKind').value;
+  const scope = document.getElementById('slotScope').value;
+  const risk = document.getElementById('slotRisk').value;
+  const filtered = DSH_SLOTS.filter(s => {
+    if (dom !== 'all' && !s.key.startsWith(dom + '.')) return false;
+    if (kind !== 'all' && s.kind !== kind) return false;
+    if (scope !== 'all' && s.scope !== scope) return false;
+    if (risk !== 'all' && s.replaceRisk !== risk) return false;
+    return !q || `${s.key} ${s.summary} ${s.declaredBy}`.toLowerCase().includes(q);
+  });
+  document.getElementById('slotCountBadge').textContent = `${filtered.length} / ${DSH_SLOTS.length}`;
+  document.getElementById('slotBody').innerHTML = filtered.map(s => {
+    const rCls = s.replaceRisk === 'none' ? 'tag ok' : s.replaceRisk === 'shadows-shipped-ui' ? 'tag danger' : 'tag warn';
+    return `<tr>
+      <td><code>${esc(s.key)}</code></td>
+      <td><span class="tag sky">${esc(s.kind)}</span></td>
+      <td><span class="tag">${esc(s.scope)}</span></td>
+      <td><span class="${rCls}">${esc(s.replaceRisk)}</span></td>
+      <td><div>${esc(s.summary)}</div><div class="muted" style="font-size:11px;margin-top:2px">declaredBy: <code>${esc(s.declaredBy)}</code></div></td>
+    </tr>`;
+  }).join('');
+}
+renderSlots();
+
+// Cordis lifecycle simulator
+let llmUp = true;
+let myMounted = false;
+function clog(line) {
+  const el = document.getElementById('cordisLog');
+  el.textContent += '\n' + line;
+  el.scrollTop = el.scrollHeight;
+}
+function syncFibers() {
+  const fCore = document.getElementById('f-core');
+  const fMy = document.getElementById('f-my');
+  fCore.className = 'fiber-node ' + (llmUp ? 'live' : 'disposed');
+  fCore.querySelector('div').textContent = llmUp ? '状态: ACTIVE · 提供 chat()' : '状态: DISPOSED · 服务已卸载';
+  if (!myMounted) {
+    fMy.className = 'fiber-node disposed';
+    fMy.querySelector('div').textContent = '状态: UNMOUNTED';
+  } else if (llmUp) {
+    fMy.className = 'fiber-node live';
+    fMy.querySelector('div').textContent = '状态: ACTIVE · 已注入 llm + slots';
+  } else {
+    fMy.className = 'fiber-node waiting';
+    fMy.querySelector('div').textContent = '状态: PENDING · 等待 ctx.llm 恢复';
+  }
+}
+function cordisAct(act) {
+  if (act === 'mount') {
+    myMounted = true;
+    clog(llmUp ? '[Fiber] my-reviewer inject 满足 → apply(ctx) 完成，已注册 Slot 监听器' : '[Fiber] my-reviewer 已登记，因缺少 ctx.llm 自动挂起等待');
+  } else if (act === 'waterfall') {
+    if (!myMounted || !llmUp) { clog('[Waterfall] my-reviewer 未处于 ACTIVE，跳过拦截链'); return; }
+    clog('[Waterfall] llm/before-call → core(tokens=1200) → my-reviewer(注入审查规则) → 最终发送(tokens=1380)');
+  } else if (act === 'hmr') {
+    const fHmr = document.getElementById('f-hmr');
+    fHmr.className = 'fiber-node live';
+    fHmr.querySelector('div').textContent = '刚完成热替换 · 42ms';
+    clog('[HMR] 检测到文件变更 → 卸载旧 Fiber (自动清理全部事件与 Slot 注册) → 重载新模块 (42ms)');
+  } else if (act === 'toggleLlm') {
+    llmUp = !llmUp;
+    clog(llmUp ? '[Service] ctx.llm 恢复上线 → Cordis 自动级联唤醒挂起的 my-reviewer Fiber' : '[Service] ctx.llm 被卸载 → Cordis 自动级联挂起 my-reviewer 及其 Slot 注册（无残留泄漏）');
+  }
+  syncFibers();
+}
+syncFibers();
+</script>
+</body>
+</html>

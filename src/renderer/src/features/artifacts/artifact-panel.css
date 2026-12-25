@@ -39,6 +39,7 @@
 .work-artifact-panel-v2__source-markdown { max-width:none; margin:0; }
 .work-artifact-panel-v2__source-markdown .md-code { margin:0; }
 .work-artifact-panel-v2__loading, .work-artifact-panel-v2__empty, .work-artifact-panel-v2__error { display:flex; align-items:center; justify-content:center; gap:var(--space-2); min-height:160px; color:var(--fg-muted); text-align:center; }
+.work-artifact-panel-v2__loading, .work-artifact-panel-v2__empty { user-select:none; }
 .work-artifact-panel-v2__error { flex-direction:column; color:var(--danger); }
 .work-artifact-panel-v2__error button { color:var(--accent); border:0; background:transparent; cursor:pointer; }
 .work-artifact-panel-v2__error--boundary { gap:var(--space-2); max-width:420px; margin:0 auto; padding:var(--space-6) var(--space-4); color:var(--fg); }

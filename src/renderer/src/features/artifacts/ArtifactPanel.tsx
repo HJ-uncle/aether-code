@@ -8,6 +8,7 @@ import { Icon } from '@renderer/ui/icons'
 import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { ActionMenu, type ActionMenuItem } from '@renderer/ui/ActionMenu'
+import { useExtensionMenuItems } from '../extensions'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, isEngineReady, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { getChange } from '@renderer/core/engine/client'
@@ -402,6 +403,13 @@ function ArtifactContent({
   const saveLabel = saving ? '正在保存…' : value?.isBinary ? '保存原文件' : value?.coverage === 'partial' ? '保存预览片段' : value?.coverage === 'receipt' ? '保存历史回执' : '保存副本'
   const markdownFile = isMarkdown(artifact.name)
   const markdownModeLabel = mode === 'preview' ? '查看 Markdown 源码' : '预览 Markdown'
+  const pluginArtifactItems = useExtensionMenuItems('artifact.actions', {
+    sessionId: sessionId ?? null,
+    workspacePath: workspaceRoot ?? null,
+    engineReady: isEngineReady(),
+    filePath: artifact.path,
+    artifactName: artifact.name,
+  })
   const fileActions: ActionMenuItem[] = [
     ...(!inResourceTab || onOpenFile ? [{ id: 'open', label: openFileLabel, icon: 'file' as const, disabled: !artifact.path,
       onSelect: () => {
@@ -415,7 +423,15 @@ function ArtifactContent({
       onSelect: () => { if (epoch === getEngineSource()) setReadVersion(version => version + 1) } },
     ...(content !== null ? [{ id: 'copy', label: copyLabel, icon: 'copy' as const, separatorBefore: true, onSelect: copy }] : []),
     { id: 'save', label: saveLabel, icon: 'download', separatorBefore: content === null, onSelect: download,
-      disabled: saving || (content === null && !(value?.isBinary && (localResource ? Boolean(value.base64 || value.bytes) : Boolean(sessionId)))) }
+      disabled: saving || (content === null && !(value?.isBinary && (localResource ? Boolean(value.base64 || value.bytes) : Boolean(sessionId)))) },
+    ...pluginArtifactItems.map((entry, index) => ({
+      id: `plugin:${entry.id}`,
+      label: entry.label,
+      icon: 'puzzle' as const,
+      disabled: entry.disabled,
+      separatorBefore: index === 0,
+      onSelect: entry.onSelect,
+    })),
   ]
   return (
     <section className="work-artifact-panel-v2" aria-label="成果预览" data-document-session={sessionId} data-document-path={artifact.path} data-document-active={active ? 'true' : 'false'} data-workbench-request={requestRevision} data-file-read-status={loading ? 'loading' : value?.coverage ?? 'unavailable'} data-resource-tab={inResourceTab ? 'true' : 'false'} data-producer-child-session={artifact.producerChildSessionId} data-producer-run={artifact.producerRunId}>

@@ -1,12 +1,14 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Select } from '@renderer/ui/Select'
 import { Markdown } from '../conversation/shared/Markdown'
-import { getPluginUiDocument, invokePluginDevelopment, type PluginDevelopmentSession } from '@renderer/core/engine/plugins'
+import { getPluginUiDocument, invokePluginCapability, invokePluginDevelopment, respondPluginAgent, streamPluginCapability, type PluginCapabilityStreamEvent, type PluginDevelopmentSession } from '@renderer/core/engine/plugins'
+import { getEngineSource } from '@renderer/core/engine/source'
 import { invokeExtensionTool } from './host'
 import { extensionRegistry } from './registry'
 import { executeExtensionCommand, extensionHostContext } from './interactions'
 import { withPluginJitConsent } from './jit-consent'
+import { PluginRunInteraction, type PluginRunDecision, type PluginRunPending } from './PluginRunInteraction'
 import {
   evaluateVisibleWhen,
   nativeInitialValues,
@@ -16,10 +18,22 @@ import {
   setSafeStatePath,
   type NativeAction,
   type NativeNode,
+  type NativeStreamCapability,
+  type NativeStreamStatus,
 } from './native-document'
 import type { ExtensionContext, ExtensionPage } from './types'
 
 const MAX_LIST_VISIBLE = 100
+const MAX_NATIVE_STREAM_CHARS = 512 * 1024
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function readStreamStatus(value: unknown): NativeStreamStatus | null {
+  if (!isRecord(value) || typeof value.phase !== 'string') return null
+  return value as unknown as NativeStreamStatus
+}
 
 function unwrapInvocationResult(payload: unknown): unknown {
   if (payload && typeof payload === 'object' && !Array.isArray(payload) && Object.hasOwn(payload, 'result')) {
@@ -55,12 +69,252 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
   const [activeTabs, setActiveTabs] = useState<Record<string, string>>({})
   const [listFilters, setListFilters] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [result, setResult] = useState<unknown>()
+  const [streamDecision, setStreamDecision] = useState<PluginRunDecision | null>(null)
+  const [activeStreamTarget, setActiveStreamTarget] = useState<string | null>(null)
   const lock = useRef(false)
   const mountSeq = useRef(0)
   const stateRef = useRef(pageState)
   stateRef.current = pageState
   const valuesRef = useRef(values)
   valuesRef.current = values
+  const activeStreamRef = useRef<{ controller: AbortController; capability: NativeStreamCapability; runId?: string; target: string } | null>(null)
+
+  const cancelActiveStream = useCallback((): void => {
+    const active = activeStreamRef.current
+    if (!active) return
+    active.controller.abort()
+  }, [])
+
+  const updateStreamStatus = useCallback((statusTarget: string | undefined, status: NativeStreamStatus): void => {
+    if (!statusTarget) return
+    setPageState(prev => setSafeStatePath(prev, statusTarget, status))
+  }, [])
+
+  const executeStreamAction = async (
+    action: Extract<NativeAction, { stream: NativeStreamCapability }>,
+    args: Record<string, unknown>,
+    seqGuard: number,
+  ): Promise<void> => {
+    cancelActiveStream()
+    const controller = new AbortController()
+    const source = getEngineSource()
+    const identity = {
+      pluginId: page.identity.pluginId,
+      revision: page.identity.revision,
+      hash: page.identity.hash,
+      devSessionId: development?.devSessionId,
+      sessionId: context.sessionId,
+    }
+    const streamHandle: { controller: AbortController; capability: NativeStreamCapability; runId?: string; target: string } = {
+      controller,
+      capability: action.stream,
+      target: action.target,
+    }
+    activeStreamRef.current = streamHandle
+    setActiveStreamTarget(action.target)
+    setStreamDecision(null)
+
+    const initialExisting = action.append ? String(readSafeStatePath(stateRef.current, action.target) ?? '') : ''
+    let buffer = initialExisting
+    let truncated = false
+    let rafId: number | null = null
+    let pendingFlush = false
+    let parked: PluginRunPending | undefined
+    let terminal = false
+    let lastStatus: NativeStreamStatus = { phase: 'streaming', updatedAt: Date.now() }
+
+    const valid = (): boolean => seqGuard === mountSeq.current && activeStreamRef.current === streamHandle && source === getEngineSource()
+    const commitBuffer = (): void => {
+      pendingFlush = false
+      rafId = null
+      if (!valid()) return
+      setPageState(prev => setSafeStatePath(prev, action.target, buffer))
+    }
+    const scheduleFlush = (): void => {
+      if (pendingFlush) return
+      pendingFlush = true
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(commitBuffer)
+      } else {
+        queueMicrotask(commitBuffer)
+      }
+    }
+    const flushNow = (): void => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      if (pendingFlush) commitBuffer()
+    }
+
+    if (!action.append) {
+      setPageState(prev => setSafeStatePath(prev, action.target, ''))
+    }
+    updateStreamStatus(action.statusTarget, lastStatus)
+
+    const dispatch = async (event: PluginCapabilityStreamEvent): Promise<void> => {
+      if (!valid()) throw new Error('插件会话或页面已变化。')
+      if (event.type === 'started') {
+        if (event.runId) streamHandle.runId = event.runId
+        parked = undefined
+        setStreamDecision(null)
+        lastStatus = {
+          phase: 'streaming',
+          runId: event.runId ?? lastStatus.runId,
+          model: event.model ?? lastStatus.model,
+          updatedAt: Date.now(),
+        }
+        updateStreamStatus(action.statusTarget, lastStatus)
+        return
+      }
+      if (event.type === 'text-delta') {
+        if (truncated) return
+        const remaining = MAX_NATIVE_STREAM_CHARS - buffer.length
+        if (event.text.length >= remaining) {
+          buffer += event.text.slice(0, Math.max(0, remaining)) + '\n\n> [输出已达到单次流式上限，已停止接收后续内容]'
+          truncated = true
+          flushNow()
+          controller.abort()
+          return
+        }
+        buffer += event.text
+        scheduleFlush()
+        return
+      }
+      if (event.type === 'tool-start') {
+        lastStatus = { ...lastStatus, phase: 'streaming', activeTool: event.toolName, updatedAt: Date.now() }
+        updateStreamStatus(action.statusTarget, lastStatus)
+        return
+      }
+      if (event.type === 'tool-end') {
+        lastStatus = { ...lastStatus, phase: 'streaming', activeTool: undefined, updatedAt: Date.now() }
+        updateStreamStatus(action.statusTarget, lastStatus)
+        return
+      }
+      if (event.type === 'pending') {
+        flushNow()
+        streamHandle.runId = event.runId
+        parked = event
+        lastStatus = { ...lastStatus, phase: 'waiting', runId: event.runId, activeTool: undefined, updatedAt: Date.now() }
+        updateStreamStatus(action.statusTarget, lastStatus)
+        setStreamDecision({
+          event,
+          ready: false,
+          respond: async () => { throw new Error('正在准备确认请求。') },
+          cancel: () => controller.abort(),
+        })
+        return
+      }
+      if (event.type === 'error') {
+        flushNow()
+        lastStatus = { ...lastStatus, phase: 'error', activeTool: undefined, error: event.error.message, updatedAt: Date.now() }
+        updateStreamStatus(action.statusTarget, lastStatus)
+      }
+    }
+
+    try {
+      let finalOutput = await withPluginJitConsent(
+        () => streamPluginCapability(
+          { ...identity, capability: action.stream, method: 'stream', args },
+          { signal: controller.signal, onEvent: dispatch },
+        ),
+        {
+          pluginId: page.identity.pluginId,
+          pluginName: page.title,
+          revision: page.identity.revision,
+          sessionId: context.sessionId,
+          disabled: Boolean(development),
+        },
+      )
+
+      while (isRecord(finalOutput) && finalOutput.status === 'blocked') {
+        if (!parked) throw new Error('插件任务已暂停，但未提供可确认的请求。')
+        const request = parked
+        controller.signal.throwIfAborted()
+        finalOutput = await new Promise<unknown>((resolve, reject) => {
+          let responding = false
+          const onCancel = (): void => {
+            controller.signal.removeEventListener('abort', onCancel)
+            reject(controller.signal.reason ?? new Error('插件任务已取消。'))
+          }
+          controller.signal.addEventListener('abort', onCancel, { once: true })
+          setStreamDecision({
+            event: request,
+            ready: true,
+            cancel: () => controller.abort(),
+            respond: async output => {
+              if (!valid() || responding || parked !== request) throw new Error('当前确认请求已结束或变化。')
+              responding = true
+              let resumed = false
+              try {
+                const next = await respondPluginAgent(
+                  { ...identity, runId: request.runId, requestId: request.pending.requestId, toolCallId: request.pending.toolCallId, output },
+                  {
+                    signal: controller.signal,
+                    onEvent: async value => {
+                      if (value.type === 'started') resumed = true
+                      if (value.type === 'error' && !resumed) return
+                      await dispatch(value)
+                    },
+                  },
+                )
+                controller.signal.removeEventListener('abort', onCancel)
+                resolve(next)
+              } catch (cause) {
+                responding = false
+                if (resumed || !valid()) {
+                  controller.signal.removeEventListener('abort', onCancel)
+                  reject(cause)
+                }
+                throw cause
+              }
+            },
+          })
+        })
+      }
+
+      terminal = true
+      flushNow()
+      if (!valid()) return
+      // If provider returned a final string without text-delta frames, still populate target.
+      if (!buffer && isRecord(finalOutput) && typeof finalOutput.text === 'string') {
+        buffer = finalOutput.text
+        setPageState(prev => setSafeStatePath(prev, action.target, buffer))
+      }
+      if (action.finalTarget) {
+        setPageState(prev => setSafeStatePath(prev, action.finalTarget!, finalOutput))
+      }
+      lastStatus = { ...lastStatus, phase: 'completed', activeTool: undefined, error: undefined, updatedAt: Date.now() }
+      updateStreamStatus(action.statusTarget, lastStatus)
+    } catch (cause) {
+      flushNow()
+      if (valid()) {
+        if (truncated) {
+          lastStatus = { ...lastStatus, phase: 'completed', activeTool: undefined, updatedAt: Date.now() }
+          updateStreamStatus(action.statusTarget, lastStatus)
+        } else if (controller.signal.aborted) {
+          lastStatus = { ...lastStatus, phase: 'cancelled', activeTool: undefined, updatedAt: Date.now() }
+          updateStreamStatus(action.statusTarget, lastStatus)
+        } else {
+          const message = cause instanceof Error ? cause.message : String(cause)
+          lastStatus = { ...lastStatus, phase: 'error', activeTool: undefined, error: message, updatedAt: Date.now() }
+          updateStreamStatus(action.statusTarget, lastStatus)
+          throw cause
+        }
+      }
+    } finally {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+      if (!terminal && action.stream === 'agents.manage' && streamHandle.runId && source === getEngineSource()) {
+        void invokePluginCapability({ ...identity, capability: 'agents.manage', method: 'cancel', args: { runId: streamHandle.runId } }).catch(() => {})
+      }
+      controller.abort()
+      if (activeStreamRef.current === streamHandle) {
+        activeStreamRef.current = null
+        setActiveStreamTarget(null)
+        setStreamDecision(null)
+      }
+    }
+  }
 
   const executeAction = async (action: NativeAction, item?: Record<string, unknown>, seqGuard?: number): Promise<void> => {
     const registration = development
@@ -68,6 +322,10 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
       : extensionRegistry.getRegistration(page.identity.pluginId)
     if (!registration) throw new Error('插件已关闭。')
     const args = resolveNativeArgs(action.args ?? {}, valuesRef.current, stateRef.current, item)
+    if (action.stream) {
+      await executeStreamAction(action, args, seqGuard ?? mountSeq.current)
+      return
+    }
     let output: unknown
     if (action.command) {
       output = await executeExtensionCommand(registration, action.command, context, args, development, onNavigate)
@@ -111,14 +369,14 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
         .catch(cause => { if (seq === mountSeq.current) setError(cause instanceof Error ? cause.message : String(cause)) })
         .finally(() => { if (seq === mountSeq.current) setBusy(false) })
     }
-    return () => { mountSeq.current++ }
+    return () => { mountSeq.current++; cancelActiveStream() }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [document, page.scope === 'session' ? context.sessionId : null, context.workspacePath])
 
-  const run = async (action: NativeAction, item?: Record<string, unknown>): Promise<void> => {
+    const run = async (action: NativeAction, item?: Record<string, unknown>): Promise<void> => {
     if (lock.current) return
     lock.current = true; setBusy(true); setError('')
-    if (!action.resultTarget) setResult(undefined)
+    if (!action.stream && !action.resultTarget) setResult(undefined)
     try {
       await executeAction(action, item)
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
@@ -268,12 +526,47 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
     if (node.type === 'select') return <label key={key} className="extension-native__field"><span>{label}</span><Select ariaLabel={label} value={String(value ?? '')} options={node.options ?? []} disabled={busy || !node.bind} onChange={update} /></label>
     if (node.type === 'checkbox') return <label key={key} className="extension-native__check"><input type="checkbox" checked={Boolean(value)} disabled={busy || !node.bind} onChange={event => update(event.target.checked)} /><span>{label}</span></label>
     if (node.type === 'image') return <img key={key} src={node.src} alt={node.alt ?? ''} className="extension-native__image" />
-    if (node.type === 'markdown' || node.type === 'streamMarkdown') return <Markdown key={key} text={resolvedText} renderImages={false} readOnly />
+    if (node.type === 'markdown') return <Markdown key={key} text={resolvedText} renderImages={false} readOnly />
+    if (node.type === 'streamMarkdown') {
+      const status = node.statusFrom ? readStreamStatus(readSafeStatePath(pageState, node.statusFrom)) : null
+      const isStreamingHere = (node.textFrom && activeStreamTarget === node.textFrom) || status?.phase === 'streaming' || status?.phase === 'waiting'
+      const statusLabel = status?.phase === 'waiting'
+        ? '等待确认…'
+        : status?.phase === 'streaming'
+          ? (status.activeTool ? `正在调用工具：${status.activeTool}` : '正在生成…')
+          : status?.phase === 'cancelled'
+            ? '已停止生成'
+            : status?.phase === 'error'
+              ? (status.error ?? '流式生成失败')
+              : isStreamingHere
+                ? '正在生成…'
+                : ''
+      return (
+        <div key={key} className={`extension-native__stream${isStreamingHere ? ' is-streaming' : ''}`} aria-live="polite">
+          {(statusLabel || (isStreamingHere && node.cancellable !== false)) ? (
+            <div className="extension-native__stream-bar">
+              <span className={`extension-native__stream-status${status?.phase === 'error' ? ' is-error' : ''}`}>{statusLabel}</span>
+              {isStreamingHere && node.cancellable !== false ? (
+                <button type="button" className="btn btn--sm btn--ghost" onClick={cancelActiveStream}>停止生成</button>
+              ) : null}
+            </div>
+          ) : null}
+          {resolvedText
+            ? <Markdown text={resolvedText} renderImages={false} readOnly />
+            : (node.placeholder ? <p className="extension-native__empty">{node.placeholder}</p> : null)}
+        </div>
+      )
+    }
     if (['stack', 'row', 'card'].includes(node.type)) return <div key={key} className={`extension-native__${node.type}`}>{node.label ? <strong>{node.label}</strong> : null}{children}</div>
     return <p key={key} className="extension-native__text">{resolvedText}</p>
   }
   if (docLoading) return <div className="extension-native" aria-busy="true"><div className="extension-page__loading" role="status">正在打开插件…</div></div>
   if (docError) return <div className="extension-native"><p role="alert"><ErrorText message={docError} /></p></div>
   if (!document) return <p className="extension-page__notice" role="alert">插件页面文件不可用。</p>
-  return <div className="extension-native" aria-busy={busy}>{render(document.root, 'root')}{error ? <p role="alert"><ErrorText message={error} /></p> : null}{result !== undefined ? <pre className="extension-native__result" aria-label="插件操作结果">{JSON.stringify(result, null, 2)}</pre> : null}</div>
+  return <div className="extension-native" aria-busy={busy}>
+    {streamDecision ? <div className="extension-native__interaction"><PluginRunInteraction decision={streamDecision} pluginName={page.title} /></div> : null}
+    {render(document.root, 'root')}
+    {error ? <p role="alert"><ErrorText message={error} /></p> : null}
+    {result !== undefined ? <pre className="extension-native__result" aria-label="插件操作结果">{JSON.stringify(result, null, 2)}</pre> : null}
+  </div>
 }

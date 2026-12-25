@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type JSX } from 'react'
 import { readFile, readSessionFile, readWorkspaceImageFile } from '@renderer/core/workspace/fs-client'
 import { readWorkspaceImageThumbnail, cancelWorkspaceImageThumbnail } from '@renderer/core/engine/client'
@@ -44,7 +45,7 @@ export function useAttachmentImageThumbnail(root: string | null, file: ChatAttac
   const request = useMemo(() => enabled ? {
     key, source,
     read: (requestId: string) => readWorkspaceImageThumbnail({ requestId, sessionId,
-      path: sessionId ? path : (resolveChatPath(path, root)?.filePath ?? path),
+      path: normalizeRelativeDotSegments(sessionId ? path : (resolveChatPath(path, root)?.filePath ?? path)),
       ...(sessionId && allowLegacyProjectCopy
         ? { localWorkspaceHint: isManagedAttachmentPath(path) ? root ?? undefined : undefined }
         : { workspaceRoot: root ?? undefined }) })

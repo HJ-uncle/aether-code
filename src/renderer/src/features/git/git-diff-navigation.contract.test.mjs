@@ -12,7 +12,8 @@ function load(file, imports) {
   new vm.Script(`(function(require,exports){${code}\n})`).runInThisContext()(name => imports[name] ?? {}, exports)
   return exports
 }
-const { gitFilePath } = load('../../core/git/git-target.ts', {})
+const pathSafety = load('../../../../shared/path-safety.ts', {})
+const { gitFilePath } = load('../../core/git/git-target.ts', { '@shared/path-safety': pathSafety })
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
 
 function fixture() {

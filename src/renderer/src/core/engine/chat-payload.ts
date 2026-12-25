@@ -1,6 +1,7 @@
 import type { ChatSsePayload, EngineCommandOutputDelta } from '@shared/ipc'
 import type { ChatMessage, TimelineItem } from './useChat'
 import { finishTool, normalizeTool } from './chat-history'
+import { commandToolState, mergeCommandJob, normalizeCommandJob } from './command-job-state'
 import { mergePending, normalizePending } from './pending'
 import { retainConfirmedContext } from './context-input'
 import { mergeFileChanges } from './tool-file-changes'
@@ -336,6 +337,40 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
       state: 'unknown'
     }, raw))
     return { ...message, tools, items: [...message.items, { kind: 'tool', id }] }
+  }
+
+  if (payload.commandJob) {
+    const job = normalizeCommandJob(payload.commandJob)
+    if (!job) return message
+    let index = -1
+    if (job.toolCallId) {
+      index = message.tools.findIndex((tool) => tool.id === job.toolCallId)
+    }
+    if (index < 0) {
+      index = message.tools.findIndex((tool) => tool.commandJob?.jobId === job.jobId)
+    }
+    if (index < 0) {
+      for (let i = message.tools.length - 1; i >= 0; i -= 1) {
+        const candidate = message.tools[i]
+        if ((candidate.state === 'running' || candidate.state === 'waiting') && candidate.name === 'execute_cmd') {
+          index = i
+          break
+        }
+      }
+    }
+    if (index < 0) return message
+    const target = message.tools[index]
+    if (target.state !== 'running' && target.state !== 'waiting') return message
+    const merged = mergeCommandJob(target.commandJob, job)
+    const nextState = target.state === 'waiting' ? commandToolState(merged) : target.state
+    if (merged === target.commandJob && nextState === target.state) return message
+    const tools = message.tools.slice()
+    tools[index] = {
+      ...target,
+      commandJob: merged,
+      state: nextState
+    }
+    return { ...message, tools }
   }
 
   if (payload.commandOutputDelta) {

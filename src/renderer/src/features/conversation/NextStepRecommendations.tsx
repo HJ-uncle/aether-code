@@ -6,16 +6,18 @@ import { formatRecommendationDetail, type NextStepRecommendation } from './next-
 import type { NextStepRecommendationSnapshot } from './next-step-store'
 import './next-step-recommendations.css'
 
-const NextStepRecommendationRow = memo(function NextStepRecommendationRow({
+export const NextStepRecommendationRow = memo(function NextStepRecommendationRow({
   item,
   index,
   disabled,
+  hoverSideAnchor = '.next-step-recommendations',
   onSend,
   onEdit
 }: {
   item: NextStepRecommendation
   index: number
   disabled: boolean
+  hoverSideAnchor?: string
   onSend: (item: NextStepRecommendation) => void
   onEdit: (item: NextStepRecommendation) => void
 }): JSX.Element {
@@ -24,7 +26,7 @@ const NextStepRecommendationRow = memo(function NextStepRecommendationRow({
     enabled: true,
     placement: 'side',
     preferredSide: 'above',
-    sideAnchor: '.next-step-recommendations',
+    sideAnchor: hoverSideAnchor,
     openDelay: 260,
     gap: 12,
     panelClassName: 'next-step-preview-panel',
@@ -91,13 +93,15 @@ export const NextStepRecommendations = memo(function NextStepRecommendations({
   disabled = false,
   onSend,
   onEdit,
-  onRetry
+  onRetry,
+  onGenerateManual
 }: {
   snapshot: NextStepRecommendationSnapshot
   disabled?: boolean
   onSend: (item: NextStepRecommendation) => void
   onEdit: (item: NextStepRecommendation) => void
   onRetry: () => void
+  onGenerateManual?: () => void
 }): JSX.Element | null {
   const activeVisible =
     (snapshot.phase === 'pending' && snapshot.loadingVisible) ||
@@ -143,6 +147,17 @@ export const NextStepRecommendations = memo(function NextStepRecommendations({
                   onClick={onRetry}
                 >
                   <span>重试</span>
+                </button> : isEmpty && onGenerateManual ? <button
+                  type="button"
+                  className="next-step-status__suggest"
+                  disabled={disabled || !activeVisible}
+                  title="基于本轮回复主动生成延伸建议"
+                  aria-label="生成 AI 建议"
+                  data-next-step-suggest="true"
+                  onClick={onGenerateManual}
+                >
+                  <Icon name="sparkles" size={12} />
+                  <span>AI 建议</span>
                 </button> : null}
               </div>
             ) : (

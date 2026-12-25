@@ -1,3 +1,4 @@
+import { normalizeRelativeDotSegments } from '@shared/path-safety'
 import type { ParsedToolResult, ToolImageDocumentPage, ToolResultImage } from './tool-result'
 
 export interface ToolImageGalleryItem {
@@ -25,7 +26,7 @@ function argumentsRecord(args: unknown): Record<string, unknown> | null | undefi
 function matchesPath(input: unknown, path: string): boolean {
   if (input === undefined) return true
   if (typeof input !== 'string' || !input || input.length > 4096) return false
-  let candidate = input.replace(/\\/g, '/').replace(/^\.\//, ''), verified = path
+  let candidate = normalizeRelativeDotSegments(input), verified = path
   if (candidate.split('/').some(part => part === '.' || part === '..')) return false
   if (/^(?:[a-z]:\/|\/\/)/i.test(verified)) { candidate = candidate.toLowerCase(); verified = verified.toLowerCase() }
   return /^(?:[a-z]:\/|\/)/i.test(candidate) ? candidate === verified : verified.endsWith('/' + candidate)

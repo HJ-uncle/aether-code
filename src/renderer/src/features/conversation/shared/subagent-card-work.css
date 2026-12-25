@@ -21,6 +21,7 @@
   background: transparent;
   font: 12px/20px var(--font-ui);
   text-align: left;
+  user-select: none;
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 
@@ -128,6 +129,7 @@
 .subagent-card.subagent-card--work .subagent-card__tools-header {
   min-height: var(--control-h);
   font-size: 12px;
+  user-select: none;
 }
 
 .subagent-card.subagent-card--work .subagent-card__running {

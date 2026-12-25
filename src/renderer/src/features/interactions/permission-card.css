@@ -59,6 +59,7 @@
   gap: 8px;
   padding: 16px 20px 10px;
   color: var(--fg-muted);
+  user-select: none;
 }
 .work-permission__header-main {
   display: flex;
@@ -197,6 +198,7 @@
   padding: 3px;
   border-radius: var(--radius-lg);
   background: var(--bg-input);
+  user-select: none;
 }
 :is(.work-permission, .work-question) .work-permission__segments > button {
   display: inline-flex;
@@ -337,6 +339,7 @@
   font-size: 11px;
   list-style: none;
   cursor: pointer;
+  user-select: none;
 }
 .work-permission__disclosure > summary::-webkit-details-marker {
   display: none;
@@ -371,6 +374,7 @@
   color: var(--fg);
   font-size: 12px;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 .work-permission__file-size {
   flex: none;
@@ -829,6 +833,7 @@
   font-size: 12px;
   line-height: 1.5;
   cursor: pointer;
+  user-select: none;
 }
 .work-permission__build-option input {
   margin: 0;
@@ -836,6 +841,7 @@
 }
 .work-permission__build-option code {
   color: var(--fg-strong);
+  user-select: text;
 }
 .work-permission--compact-command .work-permission__escalation {
   margin: 0 14px 4px;

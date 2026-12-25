@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import type { CommandJobSnapshot } from '@shared/command-job'
 import type { EngineCommandOutputDelta } from '@shared/ipc'
 import type { ChatMessage, ToolActivity } from '../useChat'
 import { finishTool } from '../chat-history'
+import { settleOrphanRunningTools } from '../chat-timeline'
 import {
   DEFAULT_LIVE_TOOL_OUTPUT_LIMIT,
   appendLiveToolOutput,
@@ -218,5 +220,58 @@ describe('reducePayload commandOutputDelta & finishTool transient cleanup', () =
     })
     expect(afterErrDelta).toBe(msgErr)
     expect(afterErrDelta.tools[0].liveOutput).toBeUndefined()
+  })
+
+  it('attaches live foreground commandJob snapshots, ignores late frames on finished tools, and settles cleanly on abort/orphan', () => {
+    const fgJob: CommandJobSnapshot = {
+      schemaVersion: 1,
+      jobId: 'job-fg-1',
+      sessionId: 'sess-1',
+      ownerSessionId: 'sess-1',
+      toolCallId: 'call-cmd-1',
+      version: 1,
+      status: 'running',
+      command: 'npm',
+      args: ['test'],
+      cwd: '/repo',
+      background: false,
+      createdAt: 1000,
+      updatedAt: 1000,
+      exitCode: null,
+      signal: null,
+      cursor: 0,
+      earliestCursor: 0,
+      outputBytes: 0
+    }
+
+    let msg = makeMessage([makeRunningCommandTool({ state: 'waiting' })])
+    msg = reducePayload(msg, { commandJob: fgJob })
+    expect(msg.tools[0].commandJob?.jobId).toBe('job-fg-1')
+    expect(msg.tools[0].state).toBe('running')
+
+    // Foreground tool finishing without an updated commandJob (e.g. abort) must NOT stay stuck on "running"
+    const aborted = finishTool(msg.tools[0], {
+      id: 'call-cmd-1',
+      name: 'execute_cmd',
+      status: 'cancelled',
+      error: 'AbortError'
+    })
+    expect(aborted.state).toBe('cancelled')
+    expect(aborted.commandJob?.status).toBe('cancelled')
+
+    // Late live commandJob frame targeting an already terminal tool is ignored
+    const msgAborted = makeMessage([aborted])
+    expect(reducePayload(msgAborted, { commandJob: { ...fgJob, version: 2 } })).toBe(msgAborted)
+
+    // Orphan cleanup settles foreground commandJob (background: false) while preserving background jobs
+    const bgJob: CommandJobSnapshot = { ...fgJob, jobId: 'job-bg-1', toolCallId: 'call-bg-1', background: true }
+    const settled = settleOrphanRunningTools([
+      makeRunningCommandTool({ id: 'call-cmd-1', commandJob: fgJob }),
+      makeRunningCommandTool({ id: 'call-bg-1', commandJob: bgJob })
+    ], 'interrupted')
+    expect(settled[0].state).toBe('interrupted')
+    expect(settled[0].commandJob?.status).toBe('interrupted')
+    expect(settled[1].state).toBe('running')
+    expect(settled[1].commandJob?.status).toBe('running')
   })
 })

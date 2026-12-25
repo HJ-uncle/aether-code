@@ -61,7 +61,15 @@ async function openAdd(page: Page, detect?: () => EngineRequestResult | Promise<
     if (method === 'POST' && path === '/models') {
       const data = body as CreateModelInput
       saved = { ...data, id: 'local-fixture', tenantId: 'fixture', apiKey: '...mask', isEnabled: true, createdAt: 1, updatedAt: 1 }
+      if (data.discoverCapabilities) {
+        saved.supportsCatalogDiscovery = true
+        saved.discoveredCapabilities = { vision: true, contextWindow: 1_048_576 }
+      }
       return { ok: true, data: saved }
+    }
+    if (method === 'POST' && path === '/models/local-fixture/discover-capabilities' && saved) {
+      saved.discoveredCapabilities = { vision: false, maxOutputTokens: 8192 }
+      return { ok: true, data: { status: 'updated', discoveredCapabilities: saved.discoveredCapabilities } }
     }
     if (method === 'PUT' && path === '/models/local-fixture' && saved) {
       const patch = body as UpdateModelInput
@@ -170,6 +178,39 @@ test('默认 OpenAI 兼容可直接填写连接；切换自定义保存后，再
   await edit.getByRole('button', { name: '保存', exact: true }).click()
   await expect(edit).toHaveCount(0)
   expect(writes.slice(1)).toEqual([expect.objectContaining({ method: 'PUT', path: '/models/local-fixture', body: { displayName: '团队模型' } })])
+})
+
+test('DeepSeek 目录自动识别与手动覆盖分离，只按已保存连接刷新', async ({ page }) => {
+  const { dialog, writes } = await openAdd(page)
+  await dialog.getByLabel('接口地址', { exact: true }).fill('https://team.example.invalid/v1')
+  await dialog.getByLabel('模型 ID', { exact: true }).fill('deepseek-flash')
+  await expect(dialog.getByLabel('上下文窗口', { exact: true })).toHaveValue('')
+  await expect(dialog.getByRole('radio', { name: '自动', exact: true, checked: true })).toHaveCount(3)
+  await dialog.getByRole('group', { name: '图片输入能力' }).getByRole('radio', { name: '关闭' }).click()
+  await dialog.getByLabel('API Key', { exact: true }).fill('synthetic-discovery-key')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  expect(writes[0].body).toMatchObject({ discoverCapabilities: true })
+  expect((writes[0].body as CreateModelInput).capabilityOverrides).toEqual({ vision: false })
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  const edit = page.getByRole('dialog', { name: '编辑模型' })
+  const vision = edit.getByRole('group', { name: '图片输入能力' })
+  await expect(vision.getByRole('radio', { name: '关闭' })).toBeChecked()
+  await expect(edit.getByText(/上游声明：图片支持.*1,048,576/)).toBeVisible()
+  const refresh = edit.getByRole('button', { name: '刷新上游能力' })
+  const key = edit.getByLabel('API Key', { exact: true })
+  await key.fill('synthetic-replacement-key')
+  await expect(refresh).toBeDisabled()
+  await key.clear()
+  await refresh.click()
+  await expect(edit.getByText(/已刷新。上游声明：图片不支持.*8,192/)).toBeVisible()
+  expect(writes[1]).toMatchObject({ method: 'POST', path: '/models/local-fixture/discover-capabilities' })
+  expect(writes[1].body).toBeUndefined()
+  await expect(vision.getByRole('radio', { name: '关闭' })).toBeChecked()
+  await vision.getByRole('radio', { name: '自动' }).click()
+  await edit.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(edit).toBeHidden()
+  expect(writes[2].body).toEqual({ capabilityOverrides: { vision: null } })
 })
 
 test('图像分辨率随横竖画幅切换，阻止错配并只保存实际宽高', async ({ page }) => {

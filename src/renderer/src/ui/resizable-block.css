@@ -20,6 +20,7 @@
   background: transparent;
   cursor: nwse-resize;
   touch-action: none;
+  user-select: none;
   opacity: 0;
   transition: opacity 120ms ease;
 }
@@ -39,6 +40,7 @@
   bottom: 6px;
   right: 30px;
   pointer-events: none;
+  user-select: none;
   background: var(--bg-elevated);
   color: var(--fg);
   border: 1px solid var(--border);

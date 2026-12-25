@@ -205,7 +205,7 @@
 
 <h2 id="automation-cron">自动化（Cron v2）</h2>
 <p>自动化用于按计划周期性执行任务（如每日巡检、定时汇总变更）。定时调度受运行档案与环境变量 <code>AETHER_CRON_ENABLED</code> 控制：默认 <code>cli-lite</code> 档案下未开启，需切换至 <code>full</code> 运行档案或显式设置 <code>AETHER_CRON_ENABLED=true</code> 并<strong>重启引擎</strong>后生效。</p>
-<p>进入左侧主导航<strong>「自动化」</strong>，点击顶部<strong>「新建自动化」</strong>创建任务，或点<strong>「通知」</strong>查看运行提醒；对已有计划可执行<strong>「编辑计划」「运行记录」「暂停未来触发」「恢复计划」「删除计划」</strong>。</p>
+<p>进入左侧主导航<strong>「自动化」</strong>，点击顶部<strong>「新建自动化」</strong>创建任务，或点<strong>「通知」</strong>查看运行提醒；对已有计划可执行<strong>「立即试跑」「编辑计划」「运行记录」「暂停未来触发」「恢复计划」「删除计划」</strong>。</p>
 
 <h3 id="schedule-modes">四种执行计划</h3>
 <table>
@@ -248,7 +248,7 @@
     <ul>
       <li><strong>「在已有会话中运行」</strong>（<code>session</code>）：在指定的既有会话中续跑，沿用其历史上下文；</li>
       <li><strong>「新建独立会话」</strong>（<code>standalone</code>）：每次触发创建独立的新会话，互不污染上下文；</li>
-      <li><strong>「新建项目会话」</strong>（<code>workspace</code>）：通过<strong>「沿用目录的会话」</strong>下拉框选择<strong>一个已绑定工作区的既有会话</strong>，每次触发复用该会话绑定的工作区新建聊天（界面不支持直接挑选本地文件夹）。</li>
+      <li><strong>「新建项目会话」</strong>（<code>workspace</code>）：支持直接点击<strong>「选择文件夹…」</strong>（或输入服务端项目绝对路径）绑定项目目录，每次触发新建独立项目会话，不依赖其他会话；支持勾选<strong>「在独立 Git Worktree 中运行」</strong>（以 <code>--detach</code> 隔离执行不污染主目录，无改动自动清理，有改动或新提交时自动挂接 <code>aether/auto/…</code> 分支保留待审，非 Git 目录拒绝保存）；存量沿用会话目录引用（<code>sourceSessionId</code>）的计划继续兼容并支持一键转为直接绑定目录。对话中的 AI 定时工具仅允许绑定当前会话或已授权打开过的项目目录，未授权新目录须由用户在界面选择。</li>
     </ul>
   </li>
   <li><strong>「Agent」</strong>：新建会话可选「引擎默认 Agent」、内置 <strong>Aether Code</strong> 或自定义 Agent。例如要每天检查项目测试，选择「新建项目会话」，指定已绑定项目的会话，再选择 Aether Code。复用会话则沿用其绑定，不另选 Agent。模型由 Agent 或引擎默认配置决定。</li>
@@ -257,12 +257,14 @@
 </ul>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">注意：自动化（Cron v2）的四项当前运行边界</p>
-  <p>在用定时任务承接日常流程前，请提前了解以下明确限制：</p>
+  <p class="callout__title">注意：自动化（Cron v2）的当前运行边界与桌面保活</p>
+  <p>在用定时任务承接日常流程前，请提前了解以下行为约定与限制：</p>
   <ul>
-    <li><strong>重叠策略固定为 <code>skip</code></strong>：上一轮尚未完成时到达下一次触发点，直接跳过本轮，不会并发堆叠实例。</li>
-    <li><strong>错过策略固定为 <code>skip</code></strong>：设备休眠、关机或引擎未运行时错过的触发点，恢复运行后不会扎堆补跑。</li>
-    <li><strong>不支持立即手动试跑（<code>manualRun: false</code>）</strong>：界面不提供跳过计划的即时试跑按钮；验证逻辑时请先在普通会话中用相同 Agent 与工作区试跑确认。</li>
+    <li><strong>重叠策略固定为 <code>skip</code></strong>：上一轮尚未完成时到达下一次触发点，直接跳过本轮，不会并发堆叠实例；手动试跑同样遵守防重叠规则，若已有活跃实例会拒绝重复启动。</li>
+    <li><strong>错过触发策略（<code>skip</code> / <code>coalesce</code>）与并发控流</strong>：默认 <code>skip</code> 不补跑；可在高级选项切换为 <code>coalesce</code>（设备休眠或离线错过多个触发点后唤醒仅补跑 1 次，周期任务 24 小时窗口内有效、<code>interval</code> 有周期上限、<code>once</code> 无 24 小时限制，且系统唤醒会自动触发一次即时对账）。调度器内置全局并发上限（默认 3，<code>waiting</code> 等待人工审批不占槽位）、确定性秒级 Jitter（常规任务错峰防整点打爆模型限流且不累积漂移）以及过期终态记录与通知自动 TTL 清理。</li>
+    <li><strong>任务级跨运行记忆（<code>memory.md</code>）与自动归档</strong>：独立会话与项目会话计划默认拥有任务私有跨运行记忆（32KB UTF-8 护栏，存储在引擎私有目录不污染项目 Git，随任务删除自动清理），模型可借助 <code>cron_memory_write</code> 记录检查游标与已汇报项去重。开启「自动归档」后，仅成功且无未合并 Worktree 变更的运行会自动归档；失败、待审批、保留待审 Worktree 或复用主会话绝不自动归档，用户在会话中继续发消息会自动取消归档。</li>
+    <li><strong>支持界面「立即试跑」（<code>manualRun: true</code>）</strong>：可在列表或编辑弹窗中立即试跑已启用或已暂停的计划（不影响原有定时游标与停用状态）；旧版待迁移 <code>code</code> 工具范围或未保存草稿须先确认/保存后再试跑。AI 工具不直接发起手动试跑。</li>
+    <li><strong>桌面托盘保活与原生通知</strong>：内置本地引擎存在已启用、运行中或待确认的自动化任务时，关闭主窗口将最小化至系统托盘继续执行（需彻底退出请在托盘菜单点击「退出 Aether」）；后台运行完成、失败或进入待审批状态时将弹出系统原生通知，点击可直接打开对应会话处理。</li>
     <li><strong>多租户鉴权远程引擎禁止激活（<code>authEnabledDispatch: false</code>）</strong>：连接启用多租户鉴权的远程引擎时禁止激活定时任务，仅可保存为暂停草稿。</li>
   </ul>
 </div>

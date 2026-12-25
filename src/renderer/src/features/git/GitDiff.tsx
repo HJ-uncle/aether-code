@@ -19,6 +19,8 @@ import { watchTheme } from '@renderer/core/theme/palette'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { toast } from '@renderer/core/toast'
+import { useExtensionContext, useExtensionDiffAnnotations } from '@renderer/features/extensions'
+import { useDiffAnnotationsController, type DiffAnnotationLine } from '@renderer/features/extensions/workbench-slots'
 
 /** Snapshot models stay outside the shared editor registry and workspace resolver. */
 export function GitDiff({
@@ -47,7 +49,10 @@ export function GitDiff({
   const container = useRef<HTMLDivElement>(null)
   const editor = useRef<monaco.editor.IStandaloneDiffEditor | null>(null)
   const models = useRef<{ original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel } | null>(null)
+  const decorationIds = useRef<{ original: string[]; modified: string[] }>({ original: [], modified: [] })
   const [diff, setDiff] = useState<GitFileDiff | null>(null)
+  const extensionContext = useExtensionContext()
+  const diffAnnotationProviders = useExtensionDiffAnnotations(extensionContext)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [revision, setRevision] = useState(0)
@@ -153,6 +158,66 @@ export function GitDiff({
   useEffect(() => {
     editor.current?.updateOptions({ renderSideBySide: sideBySide })
   }, [sideBySide])
+  const diffLinesForPlugins = useMemo<DiffAnnotationLine[]>(() => {
+    if (!diff || diff.binary || !diffAnnotationProviders.length) return []
+    const oldLines = diff.oldContent.split(/\r?\n/)
+    const newLines = diff.newContent.split(/\r?\n/)
+    const result: DiffAnnotationLine[] = []
+    const maxLen = Math.min(Math.max(oldLines.length, newLines.length), 2000)
+    for (let i = 0; i < maxLen; i++) {
+      const oldLine = oldLines[i]
+      const newLine = newLines[i]
+      if (oldLine === newLine) {
+        if (newLine !== undefined) result.push({ kind: 'context', oldNo: i + 1, newNo: i + 1, text: newLine })
+      } else {
+        if (oldLine !== undefined) result.push({ kind: 'remove', oldNo: i + 1, text: oldLine })
+        if (newLine !== undefined) result.push({ kind: 'add', newNo: i + 1, text: newLine })
+      }
+    }
+    return result
+  }, [diff, diffAnnotationProviders.length])
+  const {
+    byLine: pluginAnnotationsByLine,
+    hasToolProviders: hasPluginDiffTools,
+    running: pluginDiffRunning,
+    runManualCheck: runPluginDiffCheck,
+  } = useDiffAnnotationsController({
+    contributions: diffAnnotationProviders,
+    filePath: path,
+    language: languageForPath(path),
+    source: 'git',
+    lines: diffLinesForPlugins,
+    context: extensionContext,
+  })
+  useEffect(() => {
+    const view = editor.current
+    if (!view || !models.current) return
+    const originalEd = view.getOriginalEditor()
+    const modifiedEd = view.getModifiedEditor()
+    const originalDecs: monaco.editor.IModelDeltaDecoration[] = []
+    const modifiedDecs: monaco.editor.IModelDeltaDecoration[] = []
+    for (const [key, items] of pluginAnnotationsByLine.entries()) {
+      const [side, lineStr] = key.split(':')
+      const line = Number(lineStr)
+      if (!Number.isInteger(line) || line < 1 || !items.length) continue
+      const targetModel = side === 'original' ? models.current.original : models.current.modified
+      if (line > targetModel.getLineCount()) continue
+      const primary = items.reduce((a, b) => (a.severity === 'error' || (a.severity === 'warning' && b.severity === 'info')) ? a : b)
+      const label = items.length === 1 ? primary.badge : `${primary.badge} +${items.length - 1}`
+      const col = targetModel.getLineMaxColumn(line)
+      const dec: monaco.editor.IModelDeltaDecoration = {
+        range: new monaco.Range(line, col, line, col),
+        options: {
+          after: { content: ` ${label} `, inlineClassName: `monaco-diff-annotation--${primary.severity}` },
+          hoverMessage: items.map(item => ({ value: `[${item.pluginId}] ${item.badge}: ${item.message}`, isTrusted: false })),
+        },
+      }
+      if (side === 'original') originalDecs.push(dec)
+      else modifiedDecs.push(dec)
+    }
+    decorationIds.current.original = originalEd.deltaDecorations(decorationIds.current.original, originalDecs)
+    decorationIds.current.modified = modifiedEd.deltaDecorations(decorationIds.current.modified, modifiedDecs)
+  }, [pluginAnnotationsByLine, diff, path])
   const openInlineComment = (): void => {
     const view = editor.current
     const originalEd = view?.getOriginalEditor()
@@ -227,15 +292,28 @@ export function GitDiff({
         </div>
         <div className="work-git-diff__actions">
           {!diff?.binary && diff ? (
-            <button
-              type="button"
-              className="work-git-diff__comment-btn"
-              title="对当前选中行或光标所在行添加审阅意见"
-              onClick={openInlineComment}
-            >
-              <Icon name="chat" size={13} />
-              评论当前行
-            </button>
+            <>
+              {hasPluginDiffTools ? (
+                <button
+                  type="button"
+                  title="运行已安装插件对当前文件差异进行行级检查"
+                  disabled={pluginDiffRunning}
+                  onClick={runPluginDiffCheck}
+                >
+                  <Icon name="puzzle" size={13} />
+                  {pluginDiffRunning ? '检查中…' : '插件检查'}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="work-git-diff__comment-btn"
+                title="对当前选中行或光标所在行添加审阅意见"
+                onClick={openInlineComment}
+              >
+                <Icon name="chat" size={13} />
+                评论当前行
+              </button>
+            </>
           ) : null}
           <button
             type="button"

@@ -297,18 +297,23 @@ export class EngineHost extends EventEmitter {
 
   /** A candidate was checked without touching the live connection. Only a committed
    * preference change may retire it and adopt this main-process-only proof. */
-  async startVerifiedRemote(proof: RemoteConnectionProof, root: string, signal?: AbortSignal): Promise<EngineSnapshot> {
+  async startVerifiedRemote(
+    proof: RemoteConnectionProof,
+    root: string,
+    signal?: AbortSignal,
+    meshPeer?: { nodeId: string; displayName: string } | null
+  ): Promise<EngineSnapshot> {
     assertUpdateAdmission()
     signal?.throwIfAborted()
     // Only abort an in-flight start here; any pending or failed this.stopping is
     // awaited and recovered by this.start() once owned processes confirm closure.
     if (this.starting) await this.stop()
     signal?.throwIfAborted()
-    return this.start('remote', proof.url, root, false, proof, signal)
+    return this.start('remote', proof.url, root, false, proof, signal, meshPeer)
   }
 
   async start(mode: 'embedded' | 'remote', remoteBaseUrl = '', remoteWorkspaceRoot = '', autoReconnect = false,
-    proof?: RemoteConnectionProof, owner?: AbortSignal): Promise<EngineSnapshot> {
+    proof?: RemoteConnectionProof, owner?: AbortSignal, meshPeer?: { nodeId: string; displayName: string } | null): Promise<EngineSnapshot> {
     if (this.stopping) {
       const stopping = this.stopping
       try { await stopping } catch (error) {
@@ -346,7 +351,7 @@ export class EngineHost extends EventEmitter {
     this.startupController = controller
     const signal = owner ? AbortSignal.any([controller.signal, owner]) : controller.signal
     this.remoteRetryReason = null
-    const task = this.doStart(mode, normalizedRemote, configuredRoot, generation, signal, !autoReconnect, proof).finally(() => {
+    const task = this.doStart(mode, normalizedRemote, configuredRoot, generation, signal, !autoReconnect, proof, meshPeer).finally(() => {
       if (this.starting === task) this.starting = null
       if (this.startupController === controller) this.startupController = null
       if (this.current(generation, signal) && this.remoteRetryReason) this.scheduleRemoteReconnect(this.remoteRetryReason)
@@ -366,7 +371,8 @@ export class EngineHost extends EventEmitter {
     generation: number,
     signal: AbortSignal,
     recoverClosedFailure: boolean,
-    proof?: RemoteConnectionProof
+    proof?: RemoteConnectionProof,
+    meshPeer?: { nodeId: string; displayName: string } | null
   ): Promise<EngineSnapshot> {
     try {
       this.healthLastSuccessAt = null
@@ -402,11 +408,12 @@ export class EngineHost extends EventEmitter {
         error: null,
         buildId: undefined,
         protocolVersion: undefined,
-        instanceId: undefined
+        instanceId: undefined,
+        meshPeer: mode === 'remote' ? (meshPeer ?? null) : null
       })
       this.transportController = new AbortController()
       this.activeRemoteWorkspaceRoot = remoteWorkspaceRoot
-      if (mode === 'remote') await this.startRemote(remoteBaseUrl, generation, signal, proof)
+      if (mode === 'remote') await this.startRemote(remoteBaseUrl, generation, signal, proof, meshPeer)
       else await this.startEmbedded(generation, signal)
     } catch (err) {
       if (!this.current(generation, signal)) return this.snapshot
@@ -432,7 +439,13 @@ export class EngineHost extends EventEmitter {
     return this.snapshot
   }
 
-  private async startRemote(url: string, generation: number, signal: AbortSignal, verified?: RemoteConnectionProof): Promise<void> {
+  private async startRemote(
+    url: string,
+    generation: number,
+    signal: AbortSignal,
+    verified?: RemoteConnectionProof,
+    meshPeer?: { nodeId: string; displayName: string } | null
+  ): Promise<void> {
     if (!url) throw new Error('未配置外部服务地址')
     const candidate = verified && remoteProofCurrent(verified) ? verified : await probeRemoteConnection(url, {}, signal)
     const proof = await recoverCommittedAccount(candidate, signal)
@@ -445,7 +458,8 @@ export class EngineHost extends EventEmitter {
     this.patch({
       phase: 'ready', baseUrl: url, port: portOf(url), pid: null, adopted: false,
       entryPath: null, runtimeSource: null, dataDir: null, error: null, connectionIssue: null, reconnectAttempt: 0,
-      version: meta.version, buildId: meta.buildId, protocolVersion: meta.protocolVersion, instanceId: meta.instanceId
+      version: meta.version, buildId: meta.buildId, protocolVersion: meta.protocolVersion, instanceId: meta.instanceId,
+      meshPeer: meshPeer ?? null
     })
     this.startHealthWatch()
   }

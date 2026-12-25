@@ -1,4 +1,4 @@
-import type { AutomationReceipt, CronCapabilities, CronConfigurationV2, CronNotificationPolicy, CronRunStatus, CronSchedule, CronThinkingMode } from '@shared/automation'
+import type { AutomationReceipt, CronCapabilities, CronConfigurationV2, CronMissedRunPolicy, CronNotificationPolicy, CronRunStatus, CronSchedule, CronThinkingMode, CronWorkspaceIsolation } from '@shared/automation'
 import { isValidReasoningEffort } from '@shared/reasoning-effort'
 import type { AutomationJob } from './automation-client'
 
@@ -16,13 +16,19 @@ export interface AutomationDraft {
   expression: string
   target: CronConfigurationV2['target']['kind']
   sessionId: string
+  workspaceMode: 'path' | 'session'
+  workspacePath: string
   sourceSessionId: string
+  workspaceIsolation: CronWorkspaceIsolation
+  workspaceBaseRef: string
   agentId: string
   thinking: 'auto' | 'off' | 'on' | (string & {})
   timeoutPreset: string
   customTimeout: string
   timeoutChanged: boolean
   notificationPolicy: CronNotificationPolicy
+  missedRunPolicy: CronMissedRunPolicy
+  autoArchive: boolean
   confirmToolMigration: boolean
   enabled: boolean
 }
@@ -38,6 +44,51 @@ export const RUN_LABELS: Record<CronRunStatus, string> = {
   failed: '执行失败', cancelled: '已停止', interrupted: '已中断', skipped: '已跳过'
 }
 export function localTimeZone(): string { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' }
+interface ZoneParts { year: number; month: number; day: number; hour: number; minute: number }
+function zoneParts(at: number, timeZone: string): ZoneParts | null {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone, calendar: 'gregory', numberingSystem: 'latn',
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    })
+    const parts = Object.fromEntries(formatter.formatToParts(at).map(part => [part.type, part.value]))
+    return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour), minute: Number(parts.minute) }
+  } catch { return null }
+}
+/** Format an epoch timestamp as a datetime-local string in the specified IANA time zone. */
+export function formatDateTimeInputInZone(epochMs: number, timeZone: string): string {
+  const parts = zoneParts(epochMs, timeZone)
+  if (!parts) {
+    const date = new Date(epochMs)
+    const pad = (value: number): string => String(value).padStart(2, '0')
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  }
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${String(parts.year).padStart(4, '0')}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}`
+}
+/** Parse a datetime-local string in the given IANA time zone, keeping the earliest instant on DST fall-back. */
+export function parseDateTimeInputInZone(value: string, timeZone: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim())
+  if (!match) return null
+  const local: ZoneParts = { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]), hour: Number(match[4]), minute: Number(match[5]) }
+  const nominal = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute)
+  const offsets = new Set<number>()
+  for (let hours = -36; hours <= 36; hours += 6) {
+    const probe = nominal + hours * 3_600_000
+    const actual = zoneParts(probe, timeZone)
+    if (!actual) return null
+    const actualNominal = Date.UTC(actual.year, actual.month - 1, actual.day, actual.hour, actual.minute)
+    offsets.add(actualNominal - Math.floor(probe / 60_000) * 60_000)
+  }
+  const candidates = [...offsets]
+    .map(offset => nominal - offset)
+    .filter(at => {
+      const actual = zoneParts(at, timeZone)
+      return Boolean(actual && actual.year === local.year && actual.month === local.month && actual.day === local.day && actual.hour === local.hour && actual.minute === local.minute)
+    })
+    .sort((a, b) => a - b)
+  return candidates[0] ?? null
+}
 export function automationTimeoutLabel(seconds?: number | null): string {
   if (seconds == null || seconds <= 0) return '不限'
   const preset = AUTOMATION_TIMEOUT_OPTIONS.find(option => option.value === String(seconds))
@@ -45,12 +96,16 @@ export function automationTimeoutLabel(seconds?: number | null): string {
   const minutes = Math.floor(seconds / 60), remainder = seconds % 60
   return minutes ? `${minutes} 分钟${remainder ? ` ${remainder} 秒` : ''}` : `${remainder} 秒`
 }
-export function createAutomationDraft(options: { job?: AutomationJob; sessionId?: string; agentId?: string; thinkingMode?: CronThinkingMode; capabilities: CronCapabilities | null; now?: number }): AutomationDraft {
+export function createAutomationDraft(options: { job?: AutomationJob; sessionId?: string; workspacePath?: string | null; agentId?: string; thinkingMode?: CronThinkingMode; capabilities: CronCapabilities | null; now?: number }): AutomationDraft {
   const { job, capabilities } = options
   const schedule = job?.configuration?.schedule
   const timeout = String(job?.timeoutSeconds ?? 0)
   const thinking = job ? job.thinkingMode : options.thinkingMode
   const target = job?.configuration?.target
+  const supportsPathTarget = capabilities?.workspacePathTarget === true
+  const workspaceMode: 'path' | 'session' = target?.kind === 'workspace'
+    ? ('workspacePath' in target ? 'path' : 'session')
+    : supportsPathTarget ? 'path' : 'session'
   return {
     name: job?.name ?? '', message: job?.message ?? '', description: job?.description ?? '',
     repeat: schedule?.kind === 'once' ? 'once' : schedule?.kind === 'interval' ? 'interval' : schedule?.kind === 'calendar'
@@ -66,12 +121,18 @@ export function createAutomationDraft(options: { job?: AutomationJob; sessionId?
     expression: schedule?.kind === 'legacy' ? schedule.expression : job?.cronExpr ?? '0 9 * * 1-5',
     target: target?.kind ?? (job?.sessionId ? 'session' : capabilities?.targets.includes('standalone') ? 'standalone' : 'session'),
     sessionId: target?.kind === 'session' ? target.sessionId : job?.sessionId ?? options.sessionId ?? '',
-    sourceSessionId: target?.kind === 'workspace' ? target.sourceSessionId : options.sessionId ?? '',
+    workspaceMode,
+    workspacePath: target?.kind === 'workspace' && 'workspacePath' in target ? target.workspacePath : options.workspacePath?.trim() ?? '',
+    sourceSessionId: target?.kind === 'workspace' && 'sourceSessionId' in target ? target.sourceSessionId : options.sessionId ?? '',
+    workspaceIsolation: target?.kind === 'workspace' && target.isolation === 'worktree' ? 'worktree' : 'direct',
+    workspaceBaseRef: target?.kind === 'workspace' && target.baseRef ? target.baseRef : '',
     agentId: job ? job.agentId ?? '' : options.agentId ?? '',
     thinking: thinking === false ? 'off' : thinking === true ? 'on' : thinking ?? 'auto',
     timeoutPreset: Number(timeout) <= 0 ? 'unlimited' : AUTOMATION_TIMEOUT_OPTIONS.some(option => option.value === timeout) ? timeout : 'custom',
     customTimeout: timeout, timeoutChanged: false,
     notificationPolicy: job?.configuration?.notificationPolicy ?? 'all_runs',
+    missedRunPolicy: job?.configuration?.missedRunPolicy ?? 'skip',
+    autoArchive: Boolean(job?.configuration?.autoArchive),
     confirmToolMigration: false,
     enabled: job?.configuration?.toolProfile === 'code' ? false : job?.enabled ?? (capabilities ? capabilities.executionSupported : true)
   }
@@ -106,7 +167,10 @@ export function draftErrors(draft: AutomationDraft, capabilities: CronCapabiliti
     if (capabilities && !capabilities.schedules.includes(schedule.kind)) errors.schedule = '当前引擎不支持这种执行规则。'
   } catch (error) { errors.schedule = error instanceof Error ? error.message : '执行规则无效。' }
   if (draft.target === 'session' && !draft.sessionId) errors.target = '请选择要在其中运行的已有会话。'
-  if (draft.target === 'workspace' && !draft.sourceSessionId) errors.target = '请选择一个已绑定项目的会话。'
+  if (draft.target === 'workspace') {
+    if (draft.workspaceMode === 'path' && !draft.workspacePath.trim()) errors.target = '请选择或填写项目工作目录路径。'
+    if (draft.workspaceMode === 'session' && !draft.sourceSessionId) errors.target = '请选择一个已绑定项目的会话。'
+  }
   if (capabilities && !capabilities.targets.includes(draft.target)) errors.target = '当前引擎不支持这个运行目标。'
   if (draft.thinking !== 'auto' && draft.thinking !== 'off' && draft.thinking !== 'on' && !isValidReasoningEffort(draft.thinking)) {
     errors.thinking = '思考档位须为 1–64 位字母、数字或 . _ : - 组成的标识。'
@@ -134,10 +198,24 @@ export function automationWriteBody(draft: AutomationDraft, capabilities: CronCa
     if (job?.configuration) throw new Error('当前引擎无法安全编辑新版自动化，请重新连接支持 v2 的引擎。')
     return { ...common, cronExpr: draft.expression.trim(), sessionId: job?.sessionId || draft.sessionId }
   }
-  const target: CronConfigurationV2['target'] = draft.target === 'session' ? { kind: 'session', sessionId: draft.sessionId }
-    : draft.target === 'workspace' ? { kind: 'workspace', sourceSessionId: draft.sourceSessionId } : { kind: 'standalone' }
+  const supportsWorktree = capabilities.worktreeIsolation === true
+  const worktreeExtra = draft.target === 'workspace' && supportsWorktree && draft.workspaceIsolation === 'worktree'
+    ? { isolation: 'worktree' as const, ...(draft.workspaceBaseRef.trim() ? { baseRef: draft.workspaceBaseRef.trim() } : {}) }
+    : {}
+  const target: CronConfigurationV2['target'] = draft.target === 'session'
+    ? { kind: 'session', sessionId: draft.sessionId }
+    : draft.target === 'workspace'
+      ? draft.workspaceMode === 'path'
+        ? { kind: 'workspace', workspacePath: draft.workspacePath.trim(), ...worktreeExtra }
+        : { kind: 'workspace', sourceSessionId: draft.sourceSessionId, ...worktreeExtra }
+      : { kind: 'standalone' }
+  const supportsCoalesce = capabilities.missedRunPolicies?.includes('coalesce') === true
+  const supportsAutoArchive = capabilities.autoArchive === true
   return { ...common, ...(draft.target === 'session' ? {} : draft.agentId ? { agentId: draft.agentId } : job?.agentId ? { agentId: null } : {}), configuration: {
-    version: 2, schedule: scheduleFromDraft(draft), target, notificationPolicy: draft.notificationPolicy, toolProfile: 'general'
+    version: 2, schedule: scheduleFromDraft(draft), target, notificationPolicy: draft.notificationPolicy,
+    ...(supportsCoalesce && draft.missedRunPolicy === 'coalesce' ? { missedRunPolicy: 'coalesce' as const } : {}),
+    ...(supportsAutoArchive && draft.target !== 'session' && draft.autoArchive ? { autoArchive: true } : {}),
+    toolProfile: 'general'
   }, ...(job?.revision !== undefined ? { expectedRevision: job.revision } : {}) }
 }
 export function scheduleLabel(job: Pick<AutomationJob, 'configuration' | 'cronExpr'>): string {

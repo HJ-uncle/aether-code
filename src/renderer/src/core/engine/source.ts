@@ -1,7 +1,7 @@
 import type { EngineSnapshot } from '@shared/ipc'
 
-type SourceSnapshot = Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'phase' | 'accountId'>
-let snapshot: SourceSnapshot = { mode: 'embedded', baseUrl: '', phase: 'idle' }
+type SourceSnapshot = Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'phase' | 'accountId' | 'meshPeer'>
+let snapshot: SourceSnapshot = { mode: 'embedded', baseUrl: '', phase: 'idle', meshPeer: null }
 let generation = 0
 let storageSource = ''
 const listeners = new Set<() => void>()
@@ -9,10 +9,14 @@ const readinessListeners = new Set<() => void>()
 
 /** Transport identities expire at restart; persisted preferences keep the endpoint identity. */
 export function engineConnectionKey(value: SourceSnapshot): string {
-  return JSON.stringify([value.mode, value.baseUrl.replace(/\/+$/, ''), value.instanceId ?? null, value.accountId ?? null])
+  return JSON.stringify([value.mode, value.baseUrl.replace(/\/+$/, ''), value.instanceId ?? null, value.accountId ?? null, value.meshPeer?.nodeId ?? null])
 }
-export function engineStorageKey(value: Pick<SourceSnapshot, 'mode' | 'baseUrl' | 'accountId'>): string {
-  const endpoint = value.mode === 'embedded' ? '' : 'remote:' + value.baseUrl.replace(/\/+$/, '')
+export function engineStorageKey(value: Pick<SourceSnapshot, 'mode' | 'baseUrl' | 'accountId' | 'meshPeer'>): string {
+  const endpoint = value.mode === 'embedded'
+    ? ''
+    : value.meshPeer?.nodeId
+      ? 'remote:mesh:' + value.meshPeer.nodeId
+      : 'remote:' + value.baseUrl.replace(/\/+$/, '')
   return value.accountId ? endpoint + ':account:' + value.accountId : endpoint
 }
 export function getEngineStorageKey(): string { return storageSource }

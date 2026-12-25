@@ -10,7 +10,7 @@ import {
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
 import { isNotExecutedTool, toolStatusLabel } from '@renderer/core/engine/subagent-state'
-import { toolFailureMessage } from '@renderer/core/engine/tool-feedback'
+import { commandInvocation, toolFailureMessage } from '@renderer/core/engine/tool-feedback'
 import { Icon } from '@renderer/ui/icons'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import type { ChatFileContext } from './chat-link'
@@ -28,6 +28,8 @@ import type { ReadActivityFileSummary, ReadActivityLineRange } from '../activity
 import { ToolIcon } from './tool-icon'
 import { FileGlyph } from '../../explorer/FileGlyph'
 import { isPluginDeliveryCardData, PluginDeliveryCard } from '../../plugins/PluginDeliveryCard'
+import { useExtensionContext, useExtensionToolRenderer } from '../../extensions'
+import { PluginToolResultCard, resolvePluginToolSummary } from '../../extensions/workbench-slots'
 import './command-receipt.css'
 
 const LIVE_OUTPUT_PIN_THRESHOLD_PX = 24
@@ -102,6 +104,87 @@ export function resolveToolGuardianBadge(tool: {
     }
   }
   return null
+}
+
+interface RunningCommandDetails {
+  invocation?: string
+  cwd?: string
+  timeoutMs?: number
+  pty?: boolean
+}
+
+function parseRunningCommandDetails(args: string): RunningCommandDetails {
+  const invocation = commandInvocation(args)
+  let parsed: Record<string, unknown> | undefined
+  try {
+    const raw = JSON.parse(args)
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      parsed = raw as Record<string, unknown>
+    }
+  } catch {
+    // Streaming toolArgs may still be incomplete JSON before toolStart settles.
+  }
+  const cwd = typeof parsed?.cwd === 'string' && parsed.cwd.trim() ? parsed.cwd.trim() : undefined
+  const timeoutMs = typeof parsed?.timeoutMs === 'number' && Number.isFinite(parsed.timeoutMs) && parsed.timeoutMs > 0
+    ? parsed.timeoutMs
+    : undefined
+  const pty = parsed?.pty === true
+  return { invocation, cwd, timeoutMs, pty }
+}
+
+function formatTimeoutLabel(timeoutMs: number): string {
+  if (timeoutMs < 1000) return `${timeoutMs}ms`
+  const seconds = Math.round(timeoutMs / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const remainder = seconds % 60
+  return remainder > 0 ? `${minutes}m ${remainder}s` : `${minutes}m`
+}
+
+function RunningCommandPreview({
+  args,
+  fallbackCommand,
+  state,
+  guardianReview,
+  liveOutput,
+  liveOutputTruncated,
+  liveOutputDroppedBytes
+}: {
+  args: string
+  fallbackCommand?: string
+  state: ToolActivity['state']
+  guardianReview?: ToolGuardianReviewState
+  liveOutput?: string
+  liveOutputTruncated?: boolean
+  liveOutputDroppedBytes?: number
+}): JSX.Element {
+  const details = useMemo(() => parseRunningCommandDetails(args), [args])
+  const commandText = details.invocation || fallbackCommand?.trim() || ''
+  const metaParts: string[] = []
+  if (details.cwd) metaParts.push(`工作目录：${details.cwd}`)
+  if (details.timeoutMs) metaParts.push(`超时 ${formatTimeoutLabel(details.timeoutMs)}`)
+  if (details.pty) metaParts.push('PTY')
+  const emptyMessage = guardianReview?.phase === 'started'
+    ? 'Guardian 正在进行安全评估，完成后自动执行…'
+    : state === 'waiting'
+      ? '等待确认后开始执行…'
+      : '命令正在运行，暂未收到输出（可能尚未写入或正在缓冲）…'
+
+  return (
+    <div className="command-live-preview" data-running-command-preview="true">
+      {commandText ? <div className="command-live-preview__command"><code>{commandText}</code></div> : null}
+      {metaParts.length > 0 ? <div className="command-live-preview__meta">{metaParts.join(' · ')}</div> : null}
+      {state === 'running' && liveOutput ? (
+        <LiveCommandOutputPreview
+          output={liveOutput}
+          truncated={liveOutputTruncated}
+          droppedBytes={liveOutputDroppedBytes}
+        />
+      ) : (
+        <div className="command-live-preview__empty" role="status">{emptyMessage}</div>
+      )}
+    </div>
+  )
 }
 
 function LiveCommandOutputPreview({
@@ -199,12 +282,45 @@ export const CompactToolRow = memo(function CompactToolRow({
   }, [fileContext?.sessionId, tool.id, revealRevision, setMemory])
   const delivery = tool.name === 'deliver_files' && state === 'done' && !feedback && !tool.error &&
     !tool.deferredBody && !deferredStatus && !tool.metadata?.code && tool.metadata?.success !== false
+  const extensionContext = useExtensionContext()
+  const pluginOwner = useMemo(() => {
+    const raw = tool.metadata?.plugin
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const rec = raw as { id?: unknown; revision?: unknown; tool?: unknown }
+      if (typeof rec.id === 'string') {
+        const prefix = `plugin_${rec.id.replace(/-/g, '_')}_`
+        const localTool = typeof rec.tool === 'string'
+          ? rec.tool
+          : (tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : undefined)
+        const revision = typeof rec.revision === 'number' ? rec.revision : undefined
+        return localTool ? { pluginId: rec.id, revision, localTool } : null
+      }
+    }
+    return null
+  }, [tool.metadata, tool.name])
+  const pluginToolRenderer = useExtensionToolRenderer(
+    pluginOwner?.pluginId,
+    pluginOwner?.revision,
+    pluginOwner?.localTool,
+    extensionContext,
+  )
+  const pluginResultProjectionInput = useMemo(() => ({
+    rawResult: tool.result,
+    rawArgs: tool.args,
+    status: (state === 'error' ? 'error' : state === 'cancelled' ? 'cancelled' : 'done') as 'done' | 'error' | 'cancelled',
+    durationMs: tool.durationMs,
+    error: tool.error,
+  }), [tool.result, tool.args, state, tool.durationMs, tool.error])
+  const pluginSummary = useMemo(
+    () => state === 'done' && !summaryOnly ? resolvePluginToolSummary(pluginToolRenderer, pluginResultProjectionInput) : undefined,
+    [state, summaryOnly, pluginToolRenderer, pluginResultProjectionInput],
+  )
   const label = toolDisplayName(tool.name)
   const visibleFiles = !summaryOnly && readFiles?.length ? readFiles : undefined
   const fileStateLabel = (file: ReadActivityFileSummary): string => file.state === 'error' ? '失败' : file.state === 'cancelled' ? '已取消' : file.state === 'pending' ? '未读取' : ''
   const summary = feedback?.summaryOnly || feedback?.kind === 'denied' ? '' : collaboration ? (tool.name === 'subagent_wait' || tool.name === 'subagent_cancel' ? subagentWaitSummary(tool.args) : '')
     : visibleFiles ? visibleFiles.map(file => [file.label, file.range, fileStateLabel(file)].filter(Boolean).join(' ')).join(' · ')
-    : summaryOverride ?? toolParamSummary(tool.args, tool.name)
+    : pluginSummary ?? summaryOverride ?? toolParamSummary(tool.args, tool.name)
   const failure = collaboration ? undefined : toolFailureMessage(tool)
   const partialSuccess = feedback?.kind === 'partial-success'
   const missingDirectory = feedback?.kind === 'missing-directory'
@@ -215,8 +331,8 @@ export const CompactToolRow = memo(function CompactToolRow({
   // and long logs must remain readable here without copying them elsewhere.
   const duplicateSessionFailure = Boolean(failure && feedback?.detail === failure.trim()
     && !/[\r\n]/.test(failure) && result.text.trim() === failure.trim() && !result.images.length && !result.browserSnapshots?.length)
-  const hasLiveCommandOutput = !summaryOnly && !collaboration && isCommandTool(tool.name) && state === 'running' && Boolean(tool.liveOutput)
-  const hasDetail = summaryOnly ? Boolean(feedback?.detail) : collaboration ? Boolean(feedback || (tool.name !== 'subagent_send' && (tool.result || tool.error || tool.durationMs !== undefined))) : Boolean(tool.deferredBody || result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter || hasLiveCommandOutput)
+  const isRunningCommand = !summaryOnly && !collaboration && isCommandTool(tool.name) && (state === 'running' || state === 'waiting')
+  const hasDetail = summaryOnly ? Boolean(feedback?.detail) : collaboration ? Boolean(feedback || (tool.name !== 'subagent_send' && (tool.result || tool.error || tool.durationMs !== undefined))) : Boolean(tool.deferredBody || result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter || isRunningCommand)
   const statusLabel = feedback?.label ?? toolStatusLabel(state !== tool.state ? { ...tool, state } : tool)
   const visibleReadRange = !summaryOnly && state === 'done' && !visibleFiles ? readRange : undefined
   const { triggerProps, tooltip } = useHoverDetail({
@@ -292,14 +408,29 @@ export const CompactToolRow = memo(function CompactToolRow({
               code: typeof tool.metadata?.code === 'string' || typeof tool.metadata?.code === 'number' ? tool.metadata.code : undefined
             })} />
           ) : null)}
-          {!deferredStatus && hasLiveCommandOutput ? (
-            <LiveCommandOutputPreview
-              output={tool.liveOutput!}
-              truncated={tool.liveOutputTruncated}
-              droppedBytes={tool.liveOutputDroppedBytes}
+          {!deferredStatus && isRunningCommand ? (
+            <RunningCommandPreview
+              args={tool.args}
+              fallbackCommand={summaryDetail || summary}
+              state={state}
+              guardianReview={tool.guardianReview}
+              liveOutput={tool.liveOutput}
+              liveOutputTruncated={tool.liveOutputTruncated}
+              liveOutputDroppedBytes={tool.liveOutputDroppedBytes}
             />
           ) : null}
-          {!deferredStatus && !explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} /> : null}
+          {!deferredStatus && !explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? (
+            pluginToolRenderer && state === 'done' ? (
+              <PluginToolResultCard
+                renderer={pluginToolRenderer}
+                input={pluginResultProjectionInput}
+                context={extensionContext}
+                fallback={<ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} />}
+              />
+            ) : (
+              <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} />
+            )
+          ) : null}
           {detailFooter}
         </div>
       ) : null}

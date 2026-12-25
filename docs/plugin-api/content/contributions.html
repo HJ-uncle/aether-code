@@ -72,7 +72,7 @@
 <pre><code class="language-json">{ &quot;workspaceTabs&quot;: [{ &quot;id&quot;: &quot;quality&quot;, &quot;title&quot;: &quot;质量检查&quot;, &quot;page&quot;: &quot;main&quot;, &quot;scope&quot;: &quot;session&quot; }] }
 </code></pre>
 <h2 id="commands">commands</h2>
-<p>注册可从命令面板、菜单或快捷键执行的操作。必要字段：<code>id, title</code>，并在 <code>tool</code>、<code>page</code> 中二选一。可选 <code>args</code>（仅对 <code>tool</code> 命令生效，<code>page</code> 命令忽略）与 <code>shortcut</code>。</p>
+<p>注册可从命令面板、输入框 <code>/</code> 列表、菜单或快捷键执行的操作。必要字段：<code>id, title</code>，并在 <code>tool</code>、<code>page</code> 中二选一。可选 <code>args</code>（仅对 <code>tool</code> 命令生效，<code>page</code> 命令忽略）、<code>shortcut</code> 与 <code>slash</code>（默认 <code>true</code>，设为 <code>false</code> 时不在输入框 <code>/</code> 命令列表中显示）。</p>
 <pre><code class="language-json">{
   &quot;commands&quot;: [
     { &quot;id&quot;: &quot;review&quot;, &quot;title&quot;: &quot;检查当前目标&quot;, &quot;tool&quot;: &quot;review&quot;, &quot;shortcut&quot;: &quot;Ctrl+Shift+Y&quot; },
@@ -132,6 +132,21 @@
 <td><code>composer.toolbar</code></td>
 <td>输入框工具栏</td>
 <td>当前输入目标、会话</td>
+</tr>
+<tr>
+<td><code>selection.actions</code></td>
+<td>会话消息划选右键菜单与划词浮条「更多」菜单</td>
+<td>划选文本（<code>selectionText</code>，裁剪 ≤ 2000 字符）、消息 ID、角色、所属会话；只读/归档会话不显示</td>
+</tr>
+<tr>
+<td><code>session.header</code></td>
+<td>会话顶栏右侧操作区（1–2 项直出紧凑按钮，≥ 3 项自动折叠进单个溢出菜单）</td>
+<td>当前会话、工作区</td>
+</tr>
+<tr>
+<td><code>artifact.actions</code></td>
+<td>交付物卡片插件操作菜单与产物预览面板「文件操作」菜单</td>
+<td>文件路径（<code>filePath</code>）、产物名称（<code>artifactName</code>）、MIME 类型（<code>mimeType</code>，可用时）、当前会话</td>
 </tr>
 </tbody></table>
 <p>工具内通过 <code>$AE.context()</code> 读取目标。不同预览器拥有不同能力；<code>editor.*</code> 当前不覆盖成果文本、图片、PDF、Office 文档等所有预览。</p>
@@ -214,7 +229,29 @@
   }]
 }
 </code></pre>
+<h2 id="markdown-fences">markdownFences</h2>
+<p>为 Markdown 指定语言的代码块提供轻量只读卡片视图，基于 <code>NativeFragment</code> 渲染（无 iframe、无脚本）。必要字段：<code>id, title, languages, renderer</code>。</p>
+<ul>
+  <li><strong>两种模式</strong>：<code>renderer: &quot;native-template&quot;</code> 通过包内 <code>entry</code> JSON 模板零 IPC 渲染（支持 <code>inputFormat: &quot;json&quot; | &quot;text&quot;</code>）；<code>renderer: &quot;tool&quot;</code> 在代码块闭合且进入视口后懒调用本插件 <code>tool</code>（≤ 64 KiB、超时 3s、并发上限 2）。</li>
+  <li><strong>防劫持规则</strong>：命中常见编程语言或内置预览语言（如 <code>ts</code>、<code>json</code>、<code>svg</code>、<code>html</code>）时强制使用 <code>defaultView: &quot;tab&quot;</code>，顶栏始终保留「源码」一键切换。</li>
+</ul>
+<pre><code class="language-json">{ &quot;markdownFences&quot;: [{ &quot;id&quot;: &quot;sql-plan&quot;, &quot;title&quot;: &quot;执行计划&quot;, &quot;languages&quot;: [&quot;sql-plan&quot;], &quot;renderer&quot;: &quot;native-template&quot;, &quot;entry&quot;: &quot;ui/sql-plan.json&quot;, &quot;inputFormat&quot;: &quot;json&quot; }] }
+</code></pre>
+<h2 id="tool-renderers">toolRenderers</h2>
+<p>为本插件自有工具的执行结果提供折叠摘要与展开卡片。必要字段：<code>id, title, tool, entry</code>；可选 <code>summaryTemplate</code>、<code>maxHeight</code> 与 <code>tools</code>。</p>
+<ul>
+  <li><strong>强归属安全边界</strong>：<code>tool</code> 必须属于本插件 <code>manifest.tools</code>（禁止绑定内置或其他插件工具），渲染时核对插件 ID 与版本；展开态零二次 IPC，直接投影 <code>{ result, args, artifacts, meta }</code> 并始终提供「查看原始 JSON」开关。</li>
+</ul>
+<pre><code class="language-json">{ &quot;toolRenderers&quot;: [{ &quot;id&quot;: &quot;analyze-card&quot;, &quot;title&quot;: &quot;分析摘要&quot;, &quot;tool&quot;: &quot;analyze&quot;, &quot;entry&quot;: &quot;ui/analyze-card.json&quot;, &quot;summaryTemplate&quot;: &quot;已分析 {{result.count}} 项&quot; }] }
+</code></pre>
+<h2 id="diff-annotations">diffAnnotations</h2>
+<p>在 Git Diff 与对话文件变更预览中提供行尾紧凑语义批注与悬停说明。必要字段：<code>id, title</code>，并在 <code>rules</code>、<code>tool</code> 中二选一；可选 <code>filePatterns</code> 与 <code>trigger</code>。</p>
+<ul>
+  <li><strong>静态与动态分工</strong>：<code>rules</code> 使用线性字面包含匹配（最多 32 条，零正则、零 IPC、零权限）；<code>tool</code> 需声明 <code>workspace.read</code>（单文件切片上限 128 KiB、最多 50 条批注、超时 2s），默认 <code>trigger: &quot;manual&quot;</code> 点击顶栏按钮触发，<code>on-open</code> 仅限 <code>persistent</code> 热进程插件。</li>
+</ul>
+<pre><code class="language-json">{ &quot;diffAnnotations&quot;: [{ &quot;id&quot;: &quot;secret-lint&quot;, &quot;title&quot;: &quot;密钥检查&quot;, &quot;filePatterns&quot;: [&quot;*.ts&quot;], &quot;rules&quot;: [{ &quot;contains&quot;: &quot;sk-live-&quot;, &quot;severity&quot;: &quot;error&quot;, &quot;badge&quot;: &quot;疑似密钥&quot;, &quot;message&quot;: &quot;请改为环境变量或密钥托管。&quot; }] }] }
+</code></pre>
 <h2 id="icons">图标</h2>
 <p><code>navigation</code>、<code>workspaceTabs</code>、<code>statusBar</code> 支持 <code>puzzle</code>、<code>clock</code>、<code>clock-outline</code>、<code>activity</code>、<code>terminal</code>、<code>folder</code>、<code>file</code>、<code>bell</code>、<code>settings</code>、<code>globe</code>、<code>users</code>；未识别名称显示默认拼图图标。注意：<code>bell</code> 图标在以上三处图标挂载位置当前均映射渲染为 <code>info</code> 图标。</p>
 <h2 id="unsupported-regions">尚不能直接声明的区域</h2>
-<p>当前没有专用的对话多选、附件处理、工具结果渲染、子代理运行详情、项目详情、成果预览、浏览器网页工具栏、终端工具栏挂载声明。不要在 <code>location</code> 中填写自行命名的位置；未支持字段会被拒绝。</p>
+<p>当前没有专用的对话多选、附件处理、子代理运行详情、项目详情、成果预览、浏览器网页工具栏、终端工具栏挂载声明。不要在 <code>location</code> 中填写自行命名的位置；未支持字段会被拒绝。</p>

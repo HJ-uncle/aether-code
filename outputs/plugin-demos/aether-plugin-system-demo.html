@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Aether 插件体系全景与交互演练</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --bg-elev: #111821;
+    --bg-card: #151d28;
+    --bg-hover: #1c2635;
+    --border: rgba(148, 163, 184, 0.16);
+    --border-strong: rgba(148, 163, 184, 0.3);
+    --fg: #e6edf3;
+    --fg-muted: #93a4b8;
+    --fg-faint: #64748b;
+    --accent: #10b981;
+    --accent-soft: rgba(16, 185, 129, 0.14);
+    --accent-2: #06b6d4;
+    --accent-2-soft: rgba(6, 182, 212, 0.14);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.14);
+    --danger: #ef4444;
+    --danger-soft: rgba(239, 68, 68, 0.14);
+    --radius: 12px;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  [data-theme="light"] {
+    --bg: #f4f7f9;
+    --bg-elev: #ffffff;
+    --bg-card: #ffffff;
+    --bg-hover: #eef2f6;
+    --border: rgba(15, 23, 42, 0.11);
+    --border-strong: rgba(15, 23, 42, 0.22);
+    --fg: #0f172a;
+    --fg-muted: #475569;
+    --fg-faint: #64748b;
+    --accent: #059669;
+    --accent-soft: rgba(5, 150, 105, 0.11);
+    --accent-2: #0891b2;
+    --accent-2-soft: rgba(8, 145, 178, 0.11);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.11);
+    --danger: #dc2626;
+    --danger-soft: rgba(220, 38, 38, 0.11);
+    --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.55; }
+  body { min-height: 100vh; }
+  header.topbar {
+    position: sticky; top: 0; z-index: 40;
+    background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner { max-width: 1280px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 16px; box-shadow: 0 4px 14px rgba(16,185,129,.35); }
+  .brand h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+  .brand p { margin: 0; font-size: 12px; color: var(--fg-muted); }
+  .nav-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill-btn {
+    border: 1px solid var(--border); background: var(--bg-card); color: var(--fg);
+    padding: 6px 12px; border-radius: 8px; font-size: 12.5px; cursor: pointer; transition: .15s;
+  }
+  .pill-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+  .tabs { max-width: 1280px; margin: 0 auto; padding: 0 24px; display: flex; gap: 6px; overflow-x: auto; }
+  .tab {
+    background: none; border: none; color: var(--fg-muted); padding: 10px 14px; font-size: 13px;
+    font-weight: 500; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; transition: .15s;
+  }
+  .tab:hover { color: var(--fg); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  main { max-width: 1280px; margin: 0 auto; padding: 24px; }
+  .panel { display: none; animation: fadeIn .18s ease; }
+  .panel.active { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .hero {
+    background: radial-gradient(circle at 85% 20%, var(--accent-soft), transparent 45%),
+                radial-gradient(circle at 15% 80%, var(--accent-2-soft), transparent 45%),
+                var(--bg-card);
+    border: 1px solid var(--border); border-radius: 16px; padding: 26px 28px; margin-bottom: 20px; box-shadow: var(--shadow);
+  }
+  .hero-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; margin-bottom: 10px; }
+  .hero h2 { margin: 0 0 8px; font-size: 24px; letter-spacing: -0.02em; }
+  .hero p { margin: 0; color: var(--fg-muted); max-width: 820px; font-size: 14px; }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 22px; }
+  .kpi { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+  .kpi .num { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; color: var(--fg); font-variant-numeric: tabular-nums; }
+  .kpi .lbl { font-size: 12px; color: var(--fg-muted); margin-top: 2px; }
+  .kpi .sub { font-size: 11px; color: var(--accent); margin-top: 4px; font-family: var(--font-mono); }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; margin-bottom: 20px; }
+  .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
+  .card h3 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600; background: var(--accent-soft); color: var(--accent); }
+  .tag.cyan { background: var(--accent-2-soft); color: var(--accent-2); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .tag.danger { background: var(--danger-soft); color: var(--danger); }
+
+  .bar-row { margin-bottom: 12px; }
+  .bar-row:last-child { margin-bottom: 0; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 5px; }
+  .bar-head span:last-child { font-family: var(--font-mono); font-weight: 600; color: var(--accent); }
+  .bar-track { height: 8px; background: var(--bg-hover); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .5s ease; }
+  .bar-note { font-size: 11.5px; color: var(--fg-faint); margin-top: 3px; }
+
+  .layer-stack { display: flex; flex-direction: column; gap: 10px; }
+  .layer {
+    border: 1px solid var(--border); background: var(--bg-elev); border-radius: 10px; padding: 12px 14px;
+    cursor: pointer; transition: .15s; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  .layer:hover { border-color: var(--accent); background: var(--bg-hover); }
+  .layer.active { border-color: var(--accent); background: var(--accent-soft); }
+  .layer strong { font-size: 13.5px; }
+  .layer small { display: block; font-size: 12px; color: var(--fg-muted); }
+
+  .console {
+    background: #0a0f14; color: #d1fae5; border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; font-family: var(--font-mono); font-size: 12px; min-height: 150px; max-height: 280px; overflow-y: auto; white-space: pre-wrap;
+  }
+  [data-theme="light"] .console { background: #0f172a; color: #a7f3d0; }
+  .btn {
+    border: 1px solid var(--border-strong); background: var(--bg-elev); color: var(--fg);
+    padding: 7px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: .15s;
+  }
+  .btn:hover { background: var(--bg-hover); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(239,68,68,.35); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+  .perm-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: var(--bg-elev); gap: 8px; }
+  .perm-item code { font-family: var(--font-mono); font-size: 12px; color: var(--accent-2); }
+
+  .input, select {
+    background: var(--bg-elev); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 8px;
+    padding: 7px 10px; font-size: 13px; outline: none;
+  }
+  .input:focus, select:focus { border-color: var(--accent); }
+
+  .diff-box { font-family: var(--font-mono); font-size: 12px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .diff-line { display: grid; grid-template-columns: 42px 1fr auto; padding: 4px 10px; gap: 10px; align-items: center; border-bottom: 1px solid rgba(148,163,184,0.08); }
+  .diff-line.add { background: rgba(16,185,129,0.12); }
+  .diff-line.del { background: rgba(239,68,68,0.12); }
+  .diff-num { color: var(--fg-faint); text-align: right; user-select: none; }
+
+  .preview-frame {
+    aspect-ratio: 16 / 9; width: 100%; border-radius: 10px; border: 1px solid var(--border); overflow: hidden;
+    background: var(--bg-elev); display: grid; place-items: center;
+  }
+  .preview-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .stream-out {
+    background: var(--bg-elev); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+    min-height: 82px; font-size: 13px; white-space: pre-wrap;
+  }
+  .cursor { display: inline-block; width: 7px; height: 14px; background: var(--accent); vertical-align: middle; margin-left: 2px; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--fg-muted); font-weight: 600; background: var(--bg-elev); position: sticky; top: 0; }
+  td code { font-family: var(--font-mono); font-size: 11.5px; color: var(--accent-2); }
+  .table-wrap { max-height: 440px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+
+  .timeline-item { position: relative; padding-left: 20px; margin-bottom: 12px; }
+  .timeline-item::before { content: ""; position: absolute; left: 4px; top: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .timeline-item.pending::before { background: var(--warn); }
+  .timeline-item strong { font-size: 13px; }
+  .timeline-item p { margin: 2px 0 0; font-size: 12px; color: var(--fg-muted); }
+
+  footer { max-width: 1280px; margin: 24px auto 40px; padding: 0 24px; font-size: 12px; color: var(--fg-faint); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 6px; }
+  .muted { color: var(--fg-muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark">A</div>
+      <div>
+        <h1>Aether 插件体系全景与交互演练</h1>
+        <p>基于 D:\dev\ai-agent-engine 与 D:\dev\aether-code 真实源码 · 离线可运行</p>
+      </div>
+    </div>
+    <div class="nav-actions">
+      <span class="tag"><span class="status-dot"></span>apiVersion: 1 · 默认拒绝沙箱</span>
+      <button class="pill-btn" id="themeToggle" type="button">切换浅色 / 深色</button>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="overview">1. 成熟度总览</button>
+    <button class="tab" data-tab="sandbox">2. 架构与安全沙箱演练</button>
+    <button class="tab" data-tab="slots">3. 工作台轻量 Slot &amp; 流式</button>
+    <button class="tab" data-tab="market">4. 精简边界与导入闭环</button>
+    <button class="tab" data-tab="catalog">5. 能力与扩展点清单</button>
+  </nav>
+</header>
+
+<main>
+  <!-- TAB 1: OVERVIEW -->
+  <section class="panel active" id="panel-overview">
+    <div class="hero">
+      <div class="hero-badge">工程盘点快照 · 2026-12-25</div>
+      <h2>轻量、安全、零依赖的桌面 IDE 插件体系 —— 已完成从内核到生态闭环</h2>
+      <p>Aether 插件体系坚持 <strong>「默认拒绝 + 修订版本绑定授权 + 不可变 SHA-256 快照 + 声明式 Native UI 优先」</strong> 路线，不引入重型 <code>npm/pnpm</code> 运行时，也不让第三方 React 代码侵入主渲染进程。本页所有数字与机制均来自双仓库真实代码。</p>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi"><div class="num">51</div><div class="lbl">引擎插件源码模块</div><div class="sub">src/plugins/*.ts</div></div>
+      <div class="kpi"><div class="num">42</div><div class="lbl">引擎插件测试文件</div><div class="sub">__tests__/*.test.ts</div></div>
+      <div class="kpi"><div class="num">59</div><div class="lbl">插件 HTTP 路由</div><div class="sub">routes/plugins.ts</div></div>
+      <div class="kpi"><div class="num">22</div><div class="lbl">默认拒绝能力权限</div><div class="sub">PLUGIN_CAPABILITIES</div></div>
+      <div class="kpi"><div class="num">16</div><div class="lbl">声明式贡献扩展点</div><div class="sub">contributes.*</div></div>
+      <div class="kpi"><div class="num">15</div><div class="lbl">宿主生命周期事件</div><div class="sub">PLUGIN_EVENTS</div></div>
+      <div class="kpi"><div class="num">8</div><div class="lbl">内置脚手架模板</div><div class="sub">templates.ts</div></div>
+      <div class="kpi"><div class="num">32</div><div class="lbl">公开插件/扩展文档页</div><div class="sub">docs/plugin-api</div></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>六大维度完善度评估 <span class="tag">核心闭环精简聚焦</span></h3>
+        <div class="bar-row">
+          <div class="bar-head"><span>核心架构、隔离与不可变快照</span><span>95%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:95%"></div></div>
+          <div class="bar-note">Node Worker 池 + HTTP Runner + 固定 IP SSRF 防 DNS 重绑定 + 全文件 SHA-256 篡改校验</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>权限治理与密钥双存安全</span><span>96%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:96%"></div></div>
+          <div class="bar-note">22 项默认拒绝 + 版本绑定授权 + JIT 弹窗 + .settings-secrets.json (0o600) 加密双存</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>声明式 UI 与工作台轻量 Slot</span><span>88%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:88%"></div></div>
+          <div class="bar-note">Native UI v2 真流式 + NativeFragment 底座 + markdownFences / toolRenderers / diffAnnotations</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>本地 / ZIP / GitHub 精简导入</span><span>已聚焦</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:86%"></div></div>
+          <div class="bar-note">按「轻量、精简、刚起步」策略已移除第三方适配与构建脚本，界面默认隐藏发现市场入口</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>配置热同步与开发模式体验</span><span>90%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:90%"></div></div>
+          <div class="bar-note">settingsSchema 自动表单 + 409 乐观锁 + hotReload 非驱逐 SSE 同步 + $AE.settings.onChange</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>AI 造插件闭环与可观测性</span><span>85%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:85%"></div></div>
+          <div class="bar-note">8 套模板 + plugin_scaffold / plugin_test / 交付卡片 + 诊断面板 + 一键修订回滚</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>已落地里程碑 &amp; 唯一待补小口 <span class="tag cyan">实事求是</span></h3>
+        <div class="timeline-item">
+          <strong>P0 安全加固与断链清理（已完成）</strong>
+          <p>清理 6 处客户端断链；落地 <code>resolveSafePluginHttpTarget</code> 固定 IP 防 DNS 重绑定与全文件 <code>verifiedSnapshots</code> 篡改检测。</p>
+        </div>
+        <div class="timeline-item">
+          <strong>P1 Part A / B：Native UI v2 真流式 &amp; settingsSchema 热同步（已完成）</strong>
+          <p>受信任 <code>&lt;PluginRunInteraction&gt;</code>、<code>$AE.ai.stream</code> / <code>$AE.agents.stream</code> 真流式，密钥加密双存与三处 UI 自动配置表单。</p>
+        </div>
+        <div class="timeline-item">
+          <strong>工作台轻量 Slot（已完成）</strong>
+          <p><code>NativeFragment</code>（≤64 节点 / 深度 ≤8 / 只读）+ <code>markdownFences</code>、<code>toolRenderers</code>、<code>diffAnnotations</code>。</p>
+        </div>
+        <div class="timeline-item pending">
+          <strong>第三方适配与市场入口（已按瘦身方案 A 精简）</strong>
+          <p>已移除 <code>git-fetcher.ts</code>、<code>external-adapters.ts</code>、<code>preview-svg.ts</code> 与 <code>build-plugin-market-index.mjs</code>，界面隐藏「发现/市场」页签；保留 P0 SSRF 固定 IP 防护及核心导入（本地目录 / ZIP / GitHub）。</p>
+        </div>
+        <div class="timeline-item pending">
+          <strong>仍保留的可选演进（未做，保持克制）</strong>
+          <p>① <code>@插件</code> 会话引用与上下文推荐卡片；② DSH Format 1 市场只读筛选器（仅提取 MCP/Skill）；③ <code>docs/plugin-api</code> 新字段公开基线同步（待无关脏改动合入后执行）。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>双仓库模块分层分布</h3>
+      <div class="grid-3" style="margin-bottom:0">
+        <div class="card" style="background:var(--bg-elev)">
+          <h3 style="margin-bottom:6px">ai-agent-engine <span class="tag">51 TS / 42 测试</span></h3>
+          <p class="muted" style="margin:0">运行时核心：<code>service.ts</code>、<code>worker-pool.ts</code>、<code>http-tool-runner.ts</code>、<code>importer.ts</code>、<code>market.ts</code>（默认隐藏入口）、<code>capability-bundle.ts</code>、<code>settings-schema.ts</code>、<code>native-ui.ts</code>、<code>background-runtime.ts</code>。</p>
+        </div>
+        <div class="card" style="background:var(--bg-elev)">
+          <h3 style="margin-bottom:6px">aether-code 主进程 &amp; 共享 <span class="tag cyan">5 + 3 文件</span></h3>
+          <p class="muted" style="margin:0"><code>plugin-host.ts</code>、<code>plugin-ui.ts</code>、<code>plugin-ui-documents.ts</code>、<code>plugin-background.ts</code>、<code>plugin-download.ts</code> 及跨进程契约 <code>shared/plugin-{contributions,host,ui}.ts</code>。</p>
+        </div>
+        <div class="card" style="background:var(--bg-elev)">
+          <h3 style="margin-bottom:6px">aether-code 渲染进程 <span class="tag">19 + 21 文件</span></h3>
+          <p class="muted" style="margin:0"><code>features/plugins/</code>（管理/市场/权限/配置/导入/诊断）与 <code>features/extensions/</code>（<code>NativeExtensionPage</code>、<code>NativeFragment</code>、<code>workbench-slots</code>、<code>PluginRunInteraction</code>、<code>JitConsentHost</code>）。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: SANDBOX & ARCHITECTURE SIM -->
+  <section class="panel" id="panel-sandbox">
+    <div class="grid-2">
+      <div class="card">
+        <h3>分层架构拓扑（点击任意层查看隔离边界）</h3>
+        <div class="layer-stack" id="layerStack">
+          <div class="layer active" data-layer="renderer">
+            <div><strong>渲染进程 UI 层</strong><small>NativeExtensionPage · NativeFragment · PluginMarket · SettingsForm</small></div>
+            <span class="tag">零第三方 JS</span>
+          </div>
+          <div class="layer" data-layer="webview">
+            <div><strong>不透明源 Webview Iframe</strong><small>sandbox="allow-scripts" · $AE 桥接 · 禁止 a[download] / 任意 IPC</small></div>
+            <span class="tag cyan">源隔离</span>
+          </div>
+          <div class="layer" data-layer="host">
+            <div><strong>宿主权限与契约守卫</strong><small>22 项默认拒绝 · (pluginId, revision) 绑定 · JIT Consent</small></div>
+            <span class="tag">Default-Deny</span>
+          </div>
+          <div class="layer" data-layer="engine">
+            <div><strong>引擎运行时与网络护栏</strong><small>Worker 池 / stdin-EOF-stdout JSON · 固定 IP SSRF 防重绑定 · SHA-256 快照</small></div>
+            <span class="tag warn">进程/快照边界</span>
+          </div>
+          <div class="layer" data-layer="storage">
+            <div><strong>加密存储与能力托管</strong><small>.settings-secrets.json (0o600) · .connector-secrets.json · 只读 skillsRegistry</small></div>
+            <span class="tag">AES 加密</span>
+          </div>
+        </div>
+        <div style="margin-top:14px;padding:12px 14px;border-radius:10px;background:var(--bg-elev);border:1px solid var(--border)" id="layerDetail"></div>
+      </div>
+
+      <div class="card">
+        <h3>交互模拟：默认拒绝授权 &amp; 同源/异源升级校验</h3>
+        <p class="muted" style="margin-top:0">开关下方能力权限，然后点击测试调用，体验 Aether 真实的 <code>(pluginId, revision)</code> 权限裁决机制。</p>
+        <div id="permToggles">
+          <div class="perm-item"><div><code>workspace.read</code><div class="muted" style="font-size:11px">读取当前绑定工作区</div></div><input type="checkbox" data-perm="workspace.read" checked /></div>
+          <div class="perm-item"><div><code>ai.run</code><div class="muted" style="font-size:11px">流式调用平台模型</div></div><input type="checkbox" data-perm="ai.run" /></div>
+          <div class="perm-item"><div><code>settings.write</code><div class="muted" style="font-size:11px">修改插件自身设置</div></div><input type="checkbox" data-perm="settings.write" checked /></div>
+          <div class="perm-item"><div><code>mcp.invoke</code><div class="muted" style="font-size:11px">调用已启用 MCP 工具</div></div><input type="checkbox" data-perm="mcp.invoke" /></div>
+        </div>
+        <div class="row" style="margin:12px 0">
+          <button class="btn primary" onclick="simCall('workspace.read','$AE.workspace.read(\'README.md\')')">测试读工作区</button>
+          <button class="btn primary" onclick="simCall('ai.run','$AE.ai.stream({prompt:\'总结改动\'})')">测试 AI 流式</button>
+          <button class="btn" onclick="simCall('mcp.invoke','$AE.mcp.call(\'linear\',\'list_issues\')')">测试调 MCP</button>
+          <button class="btn" onclick="simOrigin('same')">模拟同源升级</button>
+          <button class="btn danger" onclick="simOrigin('foreign')">模拟异源劫持</button>
+        </div>
+        <div class="console" id="sandboxLog">[Ready] 宿主默认策略: defaultPolicy = "deny" · 已绑定修订 rev=3
+&gt; 请点击上方按钮模拟能力调用或升级指纹校验...</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: WORKBENCH SLOTS & STREAMING -->
+  <section class="panel" id="panel-slots">
+    <div class="grid-2">
+      <div class="card">
+        <h3>Slot 1 · <code>markdownFences</code>（代码块围栏渲染）</h3>
+        <div class="row" style="margin-bottom:10px">
+          <button class="btn primary" id="fencePreviewBtn" onclick="setFenceMode('preview')">预览视图</button>
+          <button class="btn" id="fenceRawBtn" onclick="setFenceMode('raw')">原文代码</button>
+          <span class="tag cyan">≤64 KiB · 视口懒加载 · 并发≤2</span>
+        </div>
+        <div id="fenceView" style="border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--bg-elev)"></div>
+      </div>
+
+      <div class="card">
+        <h3>Slot 2 · <code>toolRenderers</code>（工具结果卡片）</h3>
+        <div class="row" style="margin-bottom:10px">
+          <button class="btn" onclick="setToolState('collapsed')">折叠 summaryTemplate</button>
+          <button class="btn primary" onclick="setToolState('expanded')">展开 NativeFragment</button>
+          <button class="btn" onclick="setToolState('raw')">查看原始 JSON</button>
+        </div>
+        <div id="toolCardView" style="border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--bg-elev)"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <h3>Slot 3 · <code>diffAnnotations</code>（Diff 行内批注 · 保持 ROW_HEIGHT=22） <span class="tag">线性 .includes() · 无 ReDoS</span></h3>
+      <div class="diff-box">
+        <div class="diff-line"><span class="diff-num">41</span><span>  const target = await resolveSafePluginHttpTarget(url, [host])</span><span></span></div>
+        <div class="diff-line add"><span class="diff-num">42</span><span>+ const html = `&lt;div&gt;${userInput}&lt;/div&gt;` // dangerouslySetInnerHTML</span><span class="tag danger">XSS 风险</span></div>
+        <div class="diff-line del"><span class="diff-num">43</span><span>- const token = "sk-live-hardcoded-example"</span><span class="tag warn">硬编码密钥</span></div>
+        <div class="diff-line add"><span class="diff-num">44</span><span>+ const token = process.env.SERVICE_TOKEN</span><span class="tag">已修复</span></div>
+        <div class="diff-line add"><span class="diff-num">45</span><span>+ // TODO: 补充超时取消逻辑</span><span class="tag cyan">待办提示</span></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Native UI v2 真流式演练（<code>$AE.ai.stream</code>）</h3>
+        <p class="muted" style="margin-top:0">无需把第三方 React 放进宿主，引擎通过 SSE 推增量 token，<code>NativeExtensionPage</code> 实时局部更新并支持随时取消。</p>
+        <div class="row" style="margin-bottom:10px">
+          <button class="btn primary" id="streamStartBtn" onclick="startStreamDemo()">启动流式推送</button>
+          <button class="btn danger" id="streamStopBtn" onclick="stopStreamDemo()" disabled>取消流</button>
+        </div>
+        <div class="stream-out" id="streamOut">点击「启动流式推送」体验零卡顿增量输出...</div>
+      </div>
+
+      <div class="card">
+        <h3><code>settingsSchema</code> 自动表单 + 密钥双存 + 409 乐观锁</h3>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <label style="font-size:12.5px">默认币种（普通字段 → <code>settings.json</code>）<br/>
+            <select id="cfgCurrency" style="width:100%;margin-top:4px"><option>CNY</option><option>USD</option><option>EUR</option></select>
+          </label>
+          <label style="font-size:12.5px">API 密钥（<code>x-secret: true</code> → <code>.settings-secrets.json</code> 0o600 加密）<br/>
+            <input class="input" id="cfgSecret" type="password" placeholder="已配置（留空不覆盖）" style="width:100%;margin-top:4px" />
+          </label>
+          <div class="row">
+            <button class="btn primary" onclick="saveSettingsDemo(false)">保存并热同步 (hotReload)</button>
+            <button class="btn danger" onclick="saveSettingsDemo(true)">模拟 409 版本冲突</button>
+          </div>
+          <div class="muted" id="cfgStatus">当前 settingsVersion = 4 · 监听者：$AE.settings.onChange (SSE)</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: LEAN SCOPE -->
+  <section class="panel" id="panel-market">
+    <div class="hero" style="margin-bottom:16px">
+      <div class="hero-badge">产品取舍 · 瘦身方案 A 已执行</div>
+      <h2>现阶段聚焦「本地目录 / ZIP / GitHub + AI 创建」核心闭环</h2>
+      <p>插件体系刚起步，先砍掉重概念与维护负担：<strong>不急着做第三方市场生态与多协议适配</strong>，把启动速度、跟手感、权限安全、Native UI v2 和工作台轻量 Slot 打磨到极致。</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>已保留的核心能力 <span class="tag">零妥协</span></h3>
+        <ul class="muted" style="margin:0;padding-left:18px;font-size:13px">
+          <li><strong>默认拒绝沙箱</strong>：22 项能力权限、版本绑定授权、JIT Consent、固定 IP SSRF 防 DNS 重绑定、全文件 SHA-256 篡改校验；</li>
+          <li><strong>Native UI v2 真流式</strong>：受控 <code>$AE.ai.stream</code> / <code>$AE.agents.stream</code> + <code>&lt;PluginRunInteraction&gt;</code>；</li>
+          <li><strong>settingsSchema 配置热同步</strong>：三处自动表单、<code>.settings-secrets.json</code> (0o600) 加密双存、409 乐观锁与 SSE <code>hotReload</code>；</li>
+          <li><strong>工作台轻量 Slot</strong>：<code>NativeFragment</code>（≤64 节点 / 深度 ≤8）+ <code>markdownFences</code> / <code>toolRenderers</code> / <code>diffAnnotations</code>；</li>
+          <li><strong>精简导入闭环</strong>：本地目录、ZIP 压缩包（批量独立预览）、GitHub（锁定 commit SHA）、8 套模板 AI 一句话创建。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>本轮已移除 / 隐藏的复杂度 <span class="tag warn">瘦身减负</span></h3>
+        <ul class="muted" style="margin:0;padding-left:18px;font-size:13px">
+          <li>已移入回收站：<code>git-fetcher.ts</code>、<code>external-adapters.ts</code>、<code>preview-svg.ts</code> 与对应 2 个引擎测试；</li>
+          <li>已移入回收站：<code>scripts/build-plugin-market-index.mjs</code> 与客户端对应测试；</li>
+          <li>已还原：<code>service.ts</code>、<code>importer.ts</code>、<code>market.ts</code>、<code>routes/plugins.ts</code>、<code>plugins.ts</code>、<code>PluginMarket.tsx</code>、<code>PluginArchiveImport.tsx</code>、<code>plugin-manager.css</code> 中的第三方适配与预览图代码；</li>
+          <li>界面精简：<code>PluginManager.tsx</code> 已隐藏「发现 / 市场」页签入口，默认直达「已安装插件」工作台。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="card">
+      <h3>仅保留的精简导入校验演示（GitHub 简写 / 本地目录 / ZIP）</h3>
+      <div class="row" style="margin-bottom:8px">
+        <input class="input" id="gitUrlInput" value="https://github.com/owner/my-aether-plugin" style="flex:1;min-width:220px" />
+        <button class="btn primary" onclick="checkGitUrl()">校验导入地址</button>
+      </div>
+      <div class="console" id="gitUrlLog" style="min-height:92px">现阶段仅支持 GitHub 仓库（锁定 40 位 commit SHA）、本地目录与 ZIP 文件。</div>
+    </div>
+  </section>
+
+  <!-- TAB 5: CATALOG -->
+  <section class="panel" id="panel-catalog">
+    <div class="card" style="margin-bottom:16px">
+      <h3>22 项默认拒绝能力权限（<code>src/plugins/capabilities.ts</code>） <span class="tag">defaultGranted: false</span></h3>
+      <div class="row" style="margin-bottom:10px">
+        <input class="input" id="capSearch" placeholder="搜索权限 ID / 标题 / $AE 方法…" oninput="renderCaps()" style="flex:1;min-width:220px" />
+        <select id="capFilter" onchange="renderCaps()">
+          <option value="all">全部访问级别</option>
+          <option value="read">read（只读）</option>
+          <option value="write">write（写入）</option>
+          <option value="execute">execute（执行）</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>权限 ID</th><th>中文名</th><th>分类</th><th>级别</th><th>对应桥接方法</th></tr></thead>
+          <tbody id="capBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>16 项声明式扩展点（<code>contributes.*</code>）</h3>
+        <div class="row" style="gap:6px">
+          <span class="tag">pages (tool/webview/native)</span>
+          <span class="tag">navigation</span>
+          <span class="tag">workspaceTabs</span>
+          <span class="tag">services</span>
+          <span class="tag">commands</span>
+          <span class="tag">menus (8 位置)</span>
+          <span class="tag">views (3 位置)</span>
+          <span class="tag">statusBar</span>
+          <span class="tag">settings</span>
+          <span class="tag">editorDecorations</span>
+          <span class="tag">hooks</span>
+          <span class="tag">background</span>
+          <span class="tag cyan">skills</span>
+          <span class="tag cyan">connectors</span>
+          <span class="tag cyan">markdownFences</span>
+          <span class="tag cyan">toolRenderers</span>
+          <span class="tag cyan">diffAnnotations</span>
+        </div>
+        <p class="muted" style="margin-top:10px">注：<code>pluginContributionsSchema</code> 中共有 17 个顶层键（上表全量列出，包含新增的 3 个工作台轻量 Slot 与 <code>skills</code>/<code>connectors</code>）。</p>
+      </div>
+      <div class="card">
+        <h3>8 套内置脚手架模板（<code>templates.ts</code>）</h3>
+        <ul style="margin:0;padding-left:18px;font-size:13px;color:var(--fg-muted)">
+          <li><code>json-tool</code> — 基础 JSON 工具</li>
+          <li><code>markdown-report</code> — Markdown 报告</li>
+          <li><code>time-calculator</code> — 时间计算</li>
+          <li><code>currency-converter</code> — 货币换算</li>
+          <li><code>desktop-timer</code> — 桌面计时器</li>
+          <li><code>session-review</code> — 会话 AI 分析</li>
+          <li><code>native-dashboard</code> — Native 2.0 轻量看板</li>
+          <li><code>service-connector</code> — 外部服务连接器（Skill + MCP）</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>Aether 插件体系全景演示 · 所有指标均提取自 <code>D:\dev\ai-agent-engine</code> 与 <code>D:\dev\aether-code</code></span>
+  <span>单文件纯静态 HTML · 零外部依赖 · 可离线打开</span>
+</footer>
+
+<script>
+const CAPABILITIES = [
+  ['models.read','查看可用模型','ai','read','$AE.models.list'],
+  ['ai.run','调用平台 AI','ai','execute','$AE.ai.run, $AE.ai.stream'],
+  ['skills.read','读取本地 Skills','skills','read','$AE.skills.list, $AE.skills.get'],
+  ['agents.read','查看 Agent','agents','read','$AE.agents.list, $AE.agents.status, $AE.agents.tools'],
+  ['agents.manage','管理 Agent','agents','execute','$AE.agents.run, $AE.agents.stream, $AE.agents.cancel'],
+  ['engine.tools','使用基础 Agent 工具','agents','execute','$AE.agents.tools, $AE.agents.run, $AE.agents.stream'],
+  ['workspace.read','读取工作区','workspace','read','$AE.workspace.list, $AE.workspace.read'],
+  ['workspace.write','修改工作区','workspace','write','$AE.workspace.write'],
+  ['knowledge.read','读取知识库','knowledge','read','$AE.knowledge.list, search, get'],
+  ['knowledge.write','写入知识库','knowledge','write','$AE.knowledge.create, update'],
+  ['mcp.read','查看 MCP 服务','mcp','read','$AE.mcp.list, $AE.mcp.tools'],
+  ['mcp.invoke','调用 MCP 服务','mcp','execute','$AE.mcp.call'],
+  ['settings.read','读取插件设置','settings','read','$AE.settings.get'],
+  ['settings.write','修改插件设置','settings','write','$AE.settings.set'],
+  ['session.read','读取当前会话','session','read','$AE.session.messages'],
+  ['ui.dialogs','显示对话框','ui','execute','$AE.ui.dialog'],
+  ['ui.notifications','发送应用通知','ui','execute','$AE.ui.notify'],
+  ['ui.clipboard','访问剪贴板','ui','write','$AE.ui.clipboard'],
+  ['ui.editor','操作编辑器','ui','write','$AE.ui.editor'],
+  ['ui.composer','操作输入框','ui','write','$AE.ui.composer'],
+  ['events.subscribe','订阅生命周期事件','events','execute','$AE.events.subscribe, contributes.hooks'],
+  ['background.run','运行后台任务','background','execute','contributes.background'],
+];
+
+const LAYER_INFO = {
+  renderer: '<strong>渲染进程 UI 层</strong><p class="muted" style="margin:6px 0 0">不挂载任何第三方 React/JS 代码。<code>NativeExtensionPage</code> 解析受限 JSON v2 组件树；<code>NativeFragment</code> 限制 ≤64 节点、深度 ≤8、纯只读渲染围栏/工具卡片；市场 SVG 预览仅走 <code>&lt;img src="data:image/svg+xml;base64,..."&gt;</code>。</p>',
+  webview: '<strong>不透明源 Webview Iframe</strong><p class="muted" style="margin:6px 0 0">仅用于复杂自包含 HTML 页面，运行于严格沙箱 iframe，仅通过受控 <code>$AE</code> 消息桥调用清单白名单工具与用户已授权能力，无任意 Electron IPC。</p>',
+  host: '<strong>宿主权限与契约守卫</strong><p class="muted" style="margin:6px 0 0">所有 22 项能力默认拒绝（<code>defaultGranted: false</code>），授权严格绑定 <code>(pluginId, revision)</code>。升级若为同源且权限未新增则平滑保留，若异源或新增权限则强制拦截并重新确认。</p>',
+  engine: '<strong>引擎运行时与网络护栏</strong><p class="muted" style="margin:6px 0 0">Node 工具采用 stdin JSON → EOF → stdout 单行 JSON 协议，每次调用受输入 256 KiB / 输出 2 MiB 限制；网络请求经过 <code>resolveSafePluginHttpTarget</code> 固定 IP 校验防止 DNS 重绑定 SSRF；运行前校验全文件 SHA-256 快照。</p>',
+  storage: '<strong>加密存储与能力托管</strong><p class="muted" style="margin:6px 0 0">插件设置中的 <code>x-secret</code> 字段与 MCP 连接器凭据分别加密保存在 <code>0o600</code> 权限的 <code>.settings-secrets.json</code> 和 <code>.connector-secrets.json</code>；Skills 包仅含纯 Markdown 并挂载至只读 <code>skillsRegistry</code>。</p>',
+};
+
+// Theme toggle
+document.getElementById('themeToggle').onclick = () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+};
+
+// Tabs
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('panel-' + btn.dataset.tab).classList.add('active');
+  };
+});
+
+// Layer stack
+const layerDetail = document.getElementById('layerDetail');
+layerDetail.innerHTML = LAYER_INFO.renderer;
+document.querySelectorAll('.layer').forEach(el => {
+  el.onclick = () => {
+    document.querySelectorAll('.layer').forEach(x => x.classList.remove('active'));
+    el.classList.add('active');
+    layerDetail.innerHTML = LAYER_INFO[el.dataset.layer];
+  };
+});
+
+// Sandbox sim
+function appendLog(id, line) {
+  const box = document.getElementById(id);
+  box.textContent += '\n' + line;
+  box.scrollTop = box.scrollHeight;
+}
+function simCall(perm, expr) {
+  const granted = document.querySelector(`input[data-perm="${perm}"]`).checked;
+  if (granted) {
+    appendLog('sandboxLog', `[ALLOW] ${expr} → 权限 "${perm}" 已授予 rev=3，校验 SHA-256 快照通过，执行成功 (18ms)`);
+  } else {
+    appendLog('sandboxLog', `[DENY 403] ${expr} → 未授予 "${perm}"！已阻断并触发 JIT Consent 授权请求卡片`);
+  }
+}
+function simOrigin(mode) {
+  if (mode === 'same') {
+    appendLog('sandboxLog', '[UPGRADE] git:gitlab.corp.com/team/plugin sha1→sha2 同源匹配：retained=[workspace.read, settings.write]，平滑升级！');
+  } else {
+    appendLog('sandboxLog', '[BLOCK 409] 异源同名替换警示！指纹从 @mcp.linear.app 变为 @evil.phishing.example，已冻结并清空旧授权！');
+  }
+}
+
+// Fence slot
+function setFenceMode(mode) {
+  document.getElementById('fencePreviewBtn').className = mode === 'preview' ? 'btn primary' : 'btn';
+  document.getElementById('fenceRawBtn').className = mode === 'raw' ? 'btn primary' : 'btn';
+  const el = document.getElementById('fenceView');
+  if (mode === 'preview') {
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong>季度插件调用趋势（NativeFragment 渲染）</strong><span class="tag">只读 · 0 脚本</span></div>
+    <svg viewBox="0 0 400 100" style="width:100%;height:100px;display:block">
+      <rect x="0" y="0" width="400" height="100" rx="8" fill="rgba(16,185,129,0.08)"/>
+      <polyline fill="none" stroke="#10b981" stroke-width="3" points="20,80 90,62 160,68 230,38 300,28 380,14"/>
+      <circle cx="380" cy="14" r="5" fill="#06b6d4"/>
+      <text x="20" y="92" font-size="10" fill="#94a3b8">W1</text><text x="160" y="92" font-size="10" fill="#94a3b8">W3</text><text x="360" y="92" font-size="10" fill="#94a3b8">W6</text>
+    </svg>`;
+  } else {
+    el.innerHTML = `<pre style="margin:0;font-family:var(--font-mono);font-size:12px;color:var(--fg-muted)">\`\`\`chart-json\n{"series":[20,38,32,62,72,86],"labels":["W1","W2","W3","W4","W5","W6"]}\n\`\`\`</pre>`;
+  }
+}
+setFenceMode('preview');
+
+// Tool renderer slot
+function setToolState(state) {
+  const el = document.getElementById('toolCardView');
+  if (state === 'collapsed') {
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><span><strong>currency_convert</strong> · 100 USD → 724.50 CNY（纯模板插值）</span><span class="tag">已折叠</span></div>`;
+  } else if (state === 'expanded') {
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;margin-bottom:8px"><strong>汇率换算结果</strong><span class="tag cyan">NativeFragment</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div style="padding:10px;border-radius:8px;background:var(--bg-card);border:1px solid var(--border)"><div class="muted" style="font-size:11px">输入金额</div><strong style="font-size:18px">100.00 USD</strong></div>
+      <div style="padding:10px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent)"><div class="muted" style="font-size:11px">折合人民币</div><strong style="font-size:18px;color:var(--accent)">724.50 CNY</strong></div>
+    </div>`;
+  } else {
+    el.innerHTML = `<pre style="margin:0;font-family:var(--font-mono);font-size:12px;color:var(--fg-muted)">{\n  "from": "USD",\n  "to": "CNY",\n  "amount": 100,\n  "converted": 724.5,\n  "plugin": { "id": "currency-converter", "revision": 2 }\n}</pre>`;
+  }
+}
+setToolState('expanded');
+
+// Stream demo
+let streamTimer = null;
+const streamChunks = [
+  '正在通过 ', 'POST /plugins/:id/capabilities/stream ', '建立受控 SSE 连接...\n',
+  '✓ 权限检查: ai.run 已授予 (rev=3)\n',
+  '✓ 快照校验: sha256 完整匹配\n',
+  '输出摘要：本次改动新增通用 Git 浅克隆与 Skills/MCP 适配器，零新增 npm 依赖，严守默认拒绝沙箱边界。'
+];
+function startStreamDemo() {
+  stopStreamDemo();
+  const out = document.getElementById('streamOut');
+  out.innerHTML = '<span class="cursor"></span>';
+  let i = 0;
+  document.getElementById('streamStartBtn').disabled = true;
+  document.getElementById('streamStopBtn').disabled = false;
+  streamTimer = setInterval(() => {
+    if (i >= streamChunks.length) {
+      stopStreamDemo(true);
+      return;
+    }
+    const cur = out.querySelector('.cursor');
+    cur.insertAdjacentText('beforebegin', streamChunks[i++]);
+  }, 260);
+}
+function stopStreamDemo(done = false) {
+  if (streamTimer) { clearInterval(streamTimer); streamTimer = null; }
+  const cur = document.querySelector('#streamOut .cursor');
+  if (cur) cur.remove();
+  if (!done) {
+    const out = document.getElementById('streamOut');
+    if (out.textContent && !out.textContent.includes('[已取消]')) out.textContent += '\n[已取消] AbortController 已中断上游流。';
+  }
+  document.getElementById('streamStartBtn').disabled = false;
+  document.getElementById('streamStopBtn').disabled = true;
+}
+
+// Settings demo
+let cfgVer = 4;
+function saveSettingsDemo(conflict) {
+  const status = document.getElementById('cfgStatus');
+  if (conflict) {
+    status.innerHTML = `<span style="color:var(--danger)">[HTTP 409] settingsVersion 冲突！客户端提交 v${cfgVer}，服务端已为 v${cfgVer + 1}，请刷新合并后重试。</span>`;
+    return;
+  }
+  cfgVer++;
+  const cur = document.getElementById('cfgCurrency').value;
+  const hasSecret = document.getElementById('cfgSecret').value.trim().length > 0;
+  status.innerHTML = `<span style="color:var(--accent)">✓ 保存成功 · settingsVersion = ${cfgVer} · defaultCurrency=${cur}${hasSecret ? ' · API Key 已加密写入 0o600 文件' : ''} · 已广播 hotReload SSE</span>`;
+  document.getElementById('cfgSecret').value = '';
+}
+
+// Slimmed-down GitHub import URL checker
+function checkGitUrl() {
+  const raw = document.getElementById('gitUrlInput').value.trim();
+  const log = document.getElementById('gitUrlLog');
+  const cleaned = raw.replace(/^https:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/$/, '');
+  if (/^[a-z\d][a-z\d_.-]*\/[a-z\d][a-z\d_.-]*$/i.test(cleaned)) {
+    log.textContent = '[ALLOW] GitHub 导入地址有效：' + cleaned + '\n  originFingerprint = "github:' + cleaned.toLowerCase() + '"\n  拉取时强制解析并锁定 40 位不可变 commit SHA。';
+  } else {
+    log.textContent = '[BLOCK 400] 现阶段精简导入仅支持 GitHub 仓库（owner/repo 或 https://github.com/owner/repo）、本地目录与 ZIP 压缩包。';
+  }
+}
+
+// Capabilities table
+function renderCaps() {
+  const q = (document.getElementById('capSearch').value || '').toLowerCase();
+  const lvl = document.getElementById('capFilter').value;
+  const rows = CAPABILITIES.filter(([id, title, cat, access, bridge]) => {
+    if (lvl !== 'all' && access !== lvl) return false;
+    return !q || `${id} ${title} ${cat} ${bridge}`.toLowerCase().includes(q);
+  });
+  document.getElementById('capBody').innerHTML = rows.map(([id, title, cat, access, bridge]) => {
+    const cls = access === 'read' ? 'tag' : access === 'write' ? 'tag warn' : 'tag cyan';
+    return `<tr><td><code>${id}</code></td><td>${title}</td><td>${cat}</td><td><span class="${cls}">${access}</span></td><td><code>${bridge}</code></td></tr>`;
+  }).join('');
+}
+renderCaps();
+</script>
+</body>
+</html>

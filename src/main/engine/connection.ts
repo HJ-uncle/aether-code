@@ -1,8 +1,9 @@
 import type { ServiceCredentialContext } from '../../shared/account'
 import { readAccountCredential, serviceCredentialRevision } from '../account/credential-store'
-import type { AppSettings, EngineConnectionInput, EngineSnapshot, RemoteAuthCredential } from '../../shared/ipc'
+import type { AppSettings, EngineConnectionInput, EngineSnapshot, MeshEngineConnectInput, RemoteAuthCredential } from '../../shared/ipc'
 import { getSettings, updateSettings, workspaceRootForConnection } from '../settings-store'
 import { engineHost } from './host'
+import { MeshEngineBridgeInstance, replaceActiveMeshBridge, stopActiveMeshBridge } from './mesh-bridge'
 import { validateRemoteInstanceToken } from './protocol'
 import { remoteAuthStatus, withRemoteAuthChange } from './remote-auth'
 import { remoteAuthTarget, validateRemoteAuth } from './remote-auth-contract'
@@ -32,16 +33,17 @@ export function assertEngineConnectionAvailable(): void {
 export function cancelPendingEngineConnection(): void {
   pending?.controller.abort(cancelled())
 }
-export function stopEngineConnection(): Promise<EngineSnapshot> {
+export async function stopEngineConnection(): Promise<EngineSnapshot> {
   const change = pending
   if (change) {
     cancelPendingEngineConnection()
     // A preflight never owned the current engine; stopping it here would disconnect A.
     if (!change.committed) {
       engineHost.setCheckingConnection(false)
-      return Promise.resolve(engineHost.getSnapshot())
+      return engineHost.getSnapshot()
     }
   }
+  await stopActiveMeshBridge()
   return engineHost.stop()
 }
 
@@ -153,9 +155,52 @@ export async function applyEngineConnection(raw: EngineConnectionInput): Promise
     const proof = remote ? await probeRemoteConnection(input.remoteBaseUrl, input, signal) : null
     if (!remote) assertLocalRuntimeAvailable()
     commit(() => save(input))
+    await stopActiveMeshBridge()
     if (proof) {
-      await engineHost.startVerifiedRemote(proof, input.remoteWorkspaceRoot, signal)
+      await engineHost.startVerifiedRemote(proof, input.remoteWorkspaceRoot, signal, null)
     } else await startLocal(saved, snapshot, signal)
+  })
+}
+
+/**
+ * One-click Mesh bridge engine takeover (Scheme 3):
+ * 1) Start a localhost-only Ed25519 signing proxy targeting the paired host's Mesh port.
+ * 2) Preflight `/health`, `/meta`, and `/api/v1/tools` through the proxy before touching the live engine.
+ * 3) Switch EngineHost to the verified loopback bridge without mutating persisted `settings.json`,
+ *    so app restarts cleanly fall back to the local engine and failures never stop the local engine.
+ */
+export async function connectMeshPeerEngine(input: MeshEngineConnectInput): Promise<EngineSnapshot> {
+  assertEngineConnectionAvailable()
+  if (!input || typeof input.nodeId !== 'string' || !input.nodeId.trim() || !Array.isArray(input.endpoints) || input.endpoints.length === 0) {
+    throw new Error('目标主机缺少有效的节点标识或网络地址。')
+  }
+  const peer = {
+    nodeId: input.nodeId.trim(),
+    displayName: (typeof input.displayName === 'string' && input.displayName.trim()) ? input.displayName.trim() : input.nodeId.trim()
+  }
+  return duringConnectionChange(async (signal, commit) => {
+    const candidate = new MeshEngineBridgeInstance()
+    let candidateAdopted = false
+    try {
+      const bridgeUrl = await candidate.start({
+        nodeId: peer.nodeId,
+        displayName: peer.displayName,
+        endpoints: input.endpoints
+      })
+      const proof = await probeRemoteConnection(bridgeUrl, {}, signal)
+      if (proof.issue) {
+        throw new Error(proof.message || '无法通过设备协同桥接验证目标主机，请确认对方已授予「允许接管引擎」权限。')
+      }
+      commit(() => { /* Intentionally ephemeral: never overwrite persisted engineMode in settings.json. */ })
+      await replaceActiveMeshBridge(candidate)
+      candidateAdopted = true
+      await engineHost.startVerifiedRemote(proof, '', signal, peer)
+    } catch (error) {
+      if (!candidateAdopted) {
+        await candidate.stop().catch(() => undefined)
+      }
+      throw error
+    }
   })
 }
 

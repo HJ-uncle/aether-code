@@ -63,7 +63,7 @@
 .work-plugins__list > li > .work-plugins__delete:hover:not(:disabled) { color: var(--danger-fg); background: var(--danger-soft); }
 .work-plugins__list > li > .work-plugins__publish { height: 26px; padding: 0 10px; border-radius: var(--radius-pill); border-color: color-mix(in srgb, var(--accent) 38%, transparent); background: var(--accent-soft); color: color-mix(in srgb, var(--accent) 60%, var(--fg-strong)); font-size: 12px; font-weight: 500; line-height: 1; }
 .work-plugins__list > li > .work-plugins__publish:hover:not(:disabled) { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
-.work-plugins__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 280px; gap: 10px; padding: 28px; border: 1px dashed var(--border-strong); border-radius: var(--radius-panel); color: var(--fg-muted); text-align: center; }
+.work-plugins__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 280px; gap: 10px; padding: 28px; border: 1px dashed var(--border-strong); border-radius: var(--radius-panel); color: var(--fg-muted); text-align: center; user-select: none; }
 .work-plugins__empty > svg { color: var(--fg-faint); }
 .work-plugins__empty h2 { color: var(--fg-strong); }
 .work-plugins__empty p { margin: 0; font-size: 12px; }
@@ -125,7 +125,7 @@
 .work-plugins dt { color: var(--fg-muted); }
 .work-plugins dd { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .work-plugins details { margin: 14px 0; color: var(--fg-muted); font-size: 11px; }
-.work-plugins summary { cursor: pointer; }
+.work-plugins summary { cursor: pointer; user-select: none; }
 .work-plugins__preview [role='alert'] { padding: 8px 10px; border-radius: var(--radius); background: var(--danger-soft); color: var(--danger-fg); }
 .work-plugins__status { display: inline-flex; align-items: center; min-height: 20px; padding: 2px 7px; border-radius: var(--radius-pill); background: var(--bg-hover); color: var(--fg-muted); font-size: 11px; }
 .work-plugins__status--prepared, .work-plugins__status--installed { background: var(--ok-soft); color: var(--ok-fg); }
@@ -166,7 +166,7 @@
 .work-plugins__diff-tag { padding: 2px 8px; border-radius: var(--radius-pill); background: var(--bg-hover); color: var(--fg-muted); font-size: 11px; }
 .work-plugins__diff-tag.is-added { background: color-mix(in srgb, var(--warning, #d97706) 15%, transparent); color: var(--warning, #d97706); }
 .work-plugins__diff-tag.is-removed { background: var(--ok-soft); color: var(--ok-fg); }
-.work-plugins__confirm-origin, .work-plugins__auto-invoke { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--fg); cursor: pointer; }
+.work-plugins__confirm-origin, .work-plugins__auto-invoke { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--fg); cursor: pointer; user-select: none; }
 .work-plugins__perm-groups { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; }
 .work-plugins__perm-groups h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--fg-strong); }
 .work-plugins__perm-bucket { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-app); }
@@ -208,7 +208,7 @@
 .work-plugins__market-sources h3 { margin: 0; font-size: 13px; color: var(--fg-strong); }
 .work-plugins__source-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .work-plugins__source-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-app); font-size: 12px; }
-.work-plugins__source-check { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.work-plugins__source-check { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; user-select: none; }
 .work-plugins__source-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-family: var(--font-mono); font-size: 11px; }
 .work-plugins__source-add { display: grid; grid-template-columns: 140px 140px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .work-plugins__market-empty { padding: 20px; text-align: center; font-size: 13px; color: var(--fg-muted); }

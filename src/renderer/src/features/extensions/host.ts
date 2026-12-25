@@ -96,7 +96,10 @@ async function reconcileExtensionHost(): Promise<void> {
       // an application document. A newer draft cannot describe the published UI.
       if (record.publishedRevision !== record.revision) return true
       const contributions = record.manifest.contributes
-      return Boolean(contributions && Object.values(contributions).some(entries => entries?.length))
+      return Boolean(
+        record.manifest.settingsSchema
+        || (contributions && Object.values(contributions).some(entries => entries?.length)),
+      )
     })
     const keep = new Set(enabled.map(record => record.id))
     extensionRegistry.batch(() => {

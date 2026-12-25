@@ -5,6 +5,7 @@
 .engine-runtime dl dt { color: var(--fg-muted); font-size: 11px; }
 .engine-runtime dl dd { margin: 4px 0 0; color: var(--fg-strong); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .engine-runtime dl small { display: block; margin-top: 2px; color: var(--fg-muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
-.engine-runtime .engine-runtime__status { margin: 0 0 var(--space-3); font-size: 12px; }
+.engine-runtime .engine-runtime__status { margin: 0 0 var(--space-3); font-size: 12px; user-select: none; }
+.engine-runtime .engine-runtime__status:has(.ui-error-text) { user-select: text; }
 .engine-runtime .engine-runtime__note { margin: var(--space-3) 0 0; font-size: 11px; line-height: 1.6; }
 .engine-runtime__footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); font-size: 11px; font-variant-numeric: tabular-nums; }

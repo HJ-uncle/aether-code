@@ -103,7 +103,7 @@
 <p><strong>参数：</strong>无。<strong>权限：</strong><code>models.read</code>。</p>
 <ul>
   <li><strong>返回字段</strong>：<code>id</code> 为平台模型配置 ID（推荐传给 AI / Agent 以区分同名模型），<code>modelId</code> 为提供方模型名，<code>name</code> 为显示名称。</li>
-  <li><strong>能力摘要（<code>capabilities</code>）</strong>：只读摘要，包含视觉、思考、工具调用、JSON 输出、流式用量与上下文窗口（未声明字段会省略）；发图或启用思考前请先核对。列表不含密钥、连接地址或其他凭据。</li>
+  <li><strong>能力摘要（<code>capabilities</code>）</strong>：只读摘要，包含视觉、思考、工具调用、JSON 输出、流式用量与上下文窗口（未声明字段会省略）；发图或启用思考前请先核对。DeepSeek 自动项会采用当前连接已保存的<a href="models-providers.html#model-capability-discovery">上游声明</a>。读取列表不会触发上游请求，也不返回原始目录、密钥、连接地址或其他凭据。</li>
 </ul>
 <pre><code class="language-js">const { models } = await $AE.models.list();
 // 只展示这里返回的对话模型；若列表为空，请用户在「设置 → 工作区 → 模型」（或顶部菜单「设置 → AI 与工具 → 模型」）添加对话模型。

@@ -4,7 +4,7 @@
  */
 import type { CopyIntoWorkspaceInput, CopyIntoWorkspaceResult, EngineRequestInput, FsEntry, FsFileContent, FsStat } from '@shared/ipc'
 import { ATTACHMENTS_DIRECTORY } from '@shared/attachments'
-import { hasEncodedPathTraversal } from '@shared/path-safety'
+import { hasEncodedPathTraversal, normalizeRelativeDotSegments } from '@shared/path-safety'
 import { requestOrThrow } from '../engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, isRemoteEngine } from '../engine/source'
 import { assertWorkspaceTarget, captureWorkspaceTarget, type WorkspaceTarget } from './connection'
@@ -258,7 +258,8 @@ function sessionRelativePathsForHint(root: string, candidate: string, workspaceR
   const seen = new Set<string>()
   const add = (value: string): void => {
     try {
-      const next = sessionRelativePath(root, value)
+      if (hasEncodedPathTraversal(value)) throw new Error('任务文件路径无效')
+      const next = sessionRelativePath(root, normalizeRelativeDotSegments(value))
       const key = /^(?:[A-Za-z]:(?:\/|$)|\/\/)/.test(root.replace(/\\/g, '/')) ? next.toLowerCase() : next
       if (!seen.has(key)) {
         seen.add(key)
@@ -435,7 +436,8 @@ export async function readWorkspaceImageFile(sessionId: string | undefined, cand
   const target = session && asSessionFileTarget({ source, expectedEngine }, session)
   const root = target?.root ?? workspaceRoot
   if (!root || (!target && expectedEngine.mode !== 'embedded')) throw new Error('图片没有关联工作区')
-  const relatives = target ? sessionRelativePathsForHint(root, candidate, workspaceRoot) : [sessionRelativePath(root, candidate)]
+  if (!target && hasEncodedPathTraversal(candidate)) throw new Error('任务文件路径无效')
+  const relatives = target ? sessionRelativePathsForHint(root, candidate, workspaceRoot) : [sessionRelativePath(root, normalizeRelativeDotSegments(candidate))]
   for (const [index, relative] of relatives.entries()) {
     if (target) assertSessionFileTarget(target)
     try {
@@ -485,7 +487,8 @@ export async function readSessionFile(sessionId: string, candidate: string, work
 export async function saveSessionFile(sessionId: string, candidate: string, workspaceRoot?: string | null, previewTarget?: SessionFileTarget): Promise<import('@shared/ipc').EngineFileSaveResult> {
   if (previewTarget && previewTarget.sessionId !== sessionId) throw new Error('文件不属于当前任务工作区')
   const target = previewTarget ?? await sessionFileTarget(sessionId, { source: getEngineSource(), expectedEngine: getExpectedEngine() }, workspaceRoot)
-  const relatives = previewTarget ? [sessionRelativePath(target.root, candidate)] : sessionRelativePathsForHint(target.root, candidate, workspaceRoot)
+  if (previewTarget && hasEncodedPathTraversal(candidate)) throw new Error('任务文件路径无效')
+  const relatives = previewTarget ? [sessionRelativePath(target.root, normalizeRelativeDotSegments(candidate))] : sessionRelativePathsForHint(target.root, candidate, workspaceRoot)
   let lastError: unknown
   for (let index = 0; index < relatives.length; index += 1) {
     const relative = relatives[index]!
@@ -834,7 +837,9 @@ function absolutePath(value: string): boolean {
  * operation a read-only recovery hint rather than a filesystem search.
  */
 export function workspaceRecoveryCandidates(filePath: string, workspaceRoot?: string | null): string[] {
-  const clean = filePath.replace(/^path:/i, '').replace(/\\/g, '/')
+  const raw = filePath.replace(/^path:/i, '').replace(/\\/g, '/')
+  if (hasEncodedPathTraversal(raw)) return []
+  const clean = normalizeRelativeDotSegments(raw)
   const parts = clean.split('/')
   if (!clean || /[\u0000-\u001f\u007f]/.test(clean) || parts.some((part, index) => part === '.' || part === '..' || (part.includes(':') && !(index === 0 && /^[A-Za-z]:$/.test(part))))) return []
   if (!workspaceRoot) return absolutePath(clean) ? [] : [clean]
