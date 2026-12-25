@@ -127,6 +127,27 @@ function humanSummary(raw: string): string | undefined {
     !/^部分结果(?:（[^）]+）)?[：:]/.test(line))
 }
 
+function validationIssueSummary(raw: string): string | undefined {
+  const text = raw.trim()
+  if (text.length > MAX_DETAIL_LENGTH || !text.startsWith('[') || !text.endsWith(']')) return undefined
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch { return undefined }
+  if (!Array.isArray(parsed) || parsed.length === 0) return undefined
+  const isIssue = (item: unknown): item is Record<string, unknown> => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false
+    const record = item as Record<string, unknown>
+    return typeof record.code === 'string' && typeof record.message === 'string'
+      && (record.path === undefined || Array.isArray(record.path))
+  }
+  if (!parsed.every(isIssue)) return undefined
+  const tooBigArray = parsed.find(item => item.code === 'too_big' && item.type === 'array'
+    && typeof item.maximum === 'number' && Number.isFinite(item.maximum))
+  if (tooBigArray) {
+    return `内部状态校验失败：单批数量超出上限（最多 ${tooBigArray.maximum} 项）。请缩小单批范围或更新引擎后重试。`
+  }
+  return '内部参数或状态校验失败，请查看诊断详情。'
+}
+
 // Stored runs predate the structured error code. Accept only the old SDK envelope,
 // not a quoted code in a transcript or a different authoritative terminal reason.
 function inspectionNotice(raw: string, code?: string): { summary: string; id?: string } | undefined {
@@ -174,9 +195,11 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
     ? denialSummary(code, original ?? (state ? humanSummary(raw) ?? '' : raw)) : undefined
   const refusal = (!state || status === 'failed') && (!stopReason || stopReason === 'provider_error')
     ? inspectionNotice(original ?? raw, code) ?? inspectionNotice(raw, code) : undefined
+  const validation = (!state || status === 'failed' || status === 'interrupted') && (!stopReason || stopReason === 'runtime_error')
+    ? validationIssueSummary(original ?? raw) ?? validationIssueSummary(raw) : undefined
   const reason = denied ?? refusal?.summary ?? (issue === 'output-limit' ? '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
     : issue === 'incomplete-response' ? '模型响应提前结束，未返回完整结果。'
-      : knownReason(raw, state, original))
+      : knownReason(raw, state, original) ?? validation)
   // Allow technical identifiers in Chinese explanations, not raw provider envelopes or paths.
   const candidate = sanitizeDiagnostic(humanSummary(raw) ?? '')
   const explicit = /\p{Script=Han}/u.test(candidate) && /^[\p{Script=Han}\w .,:;!?()`，。、；：！？（）「」“”\-]+$/u.test(candidate)

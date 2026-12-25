@@ -494,6 +494,28 @@ test('repetition failures explain recovery while preserving the original diagnos
   expect(presentSessionError('日志引用：' + raw).summary).not.toBe(summary)
 })
 
+test('runtime Zod validation arrays show a concise Chinese summary while preserving details', () => {
+  const raw = JSON.stringify([
+    { code: 'too_big', maximum: 64, type: 'array', inclusive: true, exact: false, message: 'Array must contain at most 64 element(s)', path: [0, 1] },
+    { code: 'custom', message: 'Invalid input', path: [] }
+  ], null, 2)
+  const expected = '内部状态校验失败：单批数量超出上限（最多 64 项）。请缩小单批范围或更新引擎后重试。'
+  const presented = presentSessionError(raw, { status: 'failed', runId: 'zod-run', stopReason: 'runtime_error' })
+  expect(presented).toMatchObject({ title: '任务执行失败', summary: expected, retryable: true, status: 'failed' })
+  expect(presented.detail).toContain('Array must contain at most 64 element(s)')
+
+  const fromOriginal = presentSessionError('任务执行失败', { status: 'failed', runId: 'zod-orig', stopReason: 'runtime_error', error: { code: 'RUNTIME_ERROR', message: raw } })
+  expect(fromOriginal.summary).toBe(expected)
+
+  const generic = JSON.stringify([{ code: 'invalid_type', message: 'Required', path: ['pending'] }])
+  expect(presentSessionError(generic, { status: 'failed', runId: 'zod-gen', stopReason: 'runtime_error' }).summary).toBe('内部参数或状态校验失败，请查看诊断详情。')
+
+  // Quoted arrays or non-runtime/non-failure states must not be reclassified.
+  expect(presentSessionError(`日志引用：${raw}`).summary).not.toBe(expected)
+  expect(presentSessionError(raw, { status: 'succeeded', runId: 'ok', stopReason: 'runtime_error' }).summary).not.toBe(expected)
+  expect(presentSessionError(raw, { status: 'failed', runId: 'other', stopReason: 'provider_error' }).summary).not.toBe(expected)
+})
+
 test('authoritative success and waiting states cannot be reclassified by a quoted 500 SSE example', () => {
   for (const status of ['succeeded', 'waiting'] as const) {
     // Start with the diagnostic itself so only the authoritative state, not
