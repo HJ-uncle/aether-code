@@ -190,7 +190,7 @@
   "sources": {
     "engine/src/api/http/plugin-capability-stream.ts": "87c804b11f19b31c0f6c4a19a120db611bca4452a8657877ecfd575ff50aa5d9",
     "engine/src/api/http/root-agent-events.ts": "974aeac388ac79bae095a455b54454e76854ad527525eeaf8288ec594fc35bce",
-    "engine/src/api/http/routes/chat.ts": "af8abb882a45006b5820efc9cfd440da8cc89b28353013568cc147a033639dd0",
+    "engine/src/api/http/routes/chat.ts": "b788994bbdf01744eb88cb3eb57c1d097521f689cd26dff5ab13f2dbf3e04046",
     "engine/src/api/http/routes/plugins.ts": "70756f6b4197f05f91078b643c38414978acd153ae4af04fb7c690a69c73300b",
     "engine/src/api/http/routes/tools.ts": "60fcada6c8d660121483da85d38e24a801b9a24907514542131f05e4b3bcf28a",
     "engine/src/api/http/server.ts": "649e5851d2205252cec8a5db27fad029ba8dda1e1680836d1a4dc9432581c17d",
@@ -394,7 +394,7 @@
     "engine/src/core/image-generation/responses.ts": "64493e17b098f308aa64568965ba07905b387b863e40bac8c54a75b5babe4fff",
     "engine/src/core/llm-adapter/factory.ts": "2cbb7e3bc9e2f116ba18178ef5e954c783cf5957774d3ada05e26703deac1648",
     "engine/src/core/llm-adapter/protocol.ts": "f34461edadf14b5afd1e3e921eb125ffd2787975ae2204afaccd2a4a41e6bd71",
-    "engine/src/core/llm-adapter/resolve-model.ts": "28375009226b4340acdeae4aa6160f2f9e43be3275223086ff09cf2ea1b12d96",
+    "engine/src/core/llm-adapter/resolve-model.ts": "60cad20fe1e0ea8d82beecbff77063bb5179163c8d02f83b04480ac491231442",
     "engine/src/core/llm-adapter/retry.ts": "c779bd518d35a14a0ec0ad5cf3311160382d2192441f080a06eecaa6778e874a",
     "engine/src/core/llm-adapter/thinking-family.ts": "b3a0035253a9254e03605e7d07614cb5cc28ed80f5f7d0b0fedaff6fca72bc20",
     "engine/src/core/llm-adapter/thinking.ts": "15152cf335e744059788f0184dd37db764bf67c5ccd630a6e40b698d6435b564",
@@ -434,6 +434,7 @@
     "engine/src/storage/memory/schema.ts": "8b84edb62543e3b2ec0c3540360e6c388ee0533175a4600880290064b5656eab",
     "engine/src/storage/memory/settings.ts": "185427880ec2a4b4929050324a9c55da894ac2863156944f370fe82c648b3e49",
     "engine/src/storage/memory/types.ts": "7a79f9b2aff033ed891f08af8d0b95f2c7265af90a040971957e050fad43bed5",
+    "engine/src/storage/models/capability-discovery.ts": "d338e86b46be00a071d3bdd00a7a3ea184fe50e80d7c0a572618170d81408d85",
     "engine/src/storage/models/verification-state.ts": "831abae4fe1454fcc25a7769eb87977367e6685d2e55d59e441d0d5a70fe1075",
     "engine/src/storage/session/fork-lineage.ts": "86210e5f5c96b54aef5e88f9869bce3dbf9679199b7b4dc229a08a1be7ca19e8",
     "engine/src/tools/browser/browser-tools.ts": "7058ffb4a0303411b24f99d0cea3acf7b28b24946065bf561dd428aa33043c21",
@@ -539,7 +540,7 @@
     "content/manifest.html": "7bf151a2ac29da992652c63012ffe78ed3a95eae1845974e03ca8901a21e2df4",
     "content/models-gateway.html": "5e036b031154e807ad49cd662953ca92eac711586afabc696af1931dd182e704",
     "content/models-overview.html": "dbfa9366713ca7cc73225ce34adb7d7e121764e06ed01f67f5bd29ae1a84460e",
-    "content/models-providers.html": "6d5469facbc288eb6ab7e8099fbae4f34008ac15aeae079277789c50fa0cea78",
+    "content/models-providers.html": "ab4e77374368cfae59c3eb69a4b82e4c1218475e0efbc4b3e69d88166b6d3a4d",
     "content/models-runtime.html": "9cd16a788733c87d6edcc37b38cd75ed3c2cc48dae1e15a5c06788697ed4e336",
     "content/multimedia.html": "d79300c4a8737339ee7a57b1eade829a592a6c9f2cab8674fc0f862eb011957f",
     "content/native.html": "793f7ad546f9bbc21574adb9775f1e8111b53076af9546a9444d105e7223496e",
@@ -558,9 +559,9 @@
     "scripts/contract.mjs": "d52d8a2fe73d8716603436d21e57853d4faf84a544f2268187c38e1a788c20e3",
     "scripts/notes-search.test.mjs": "b6cff59d32e0aef39a964fc53928521c23cd82475aefdf0bcb429baa26c3c6b4",
     "scripts/package.mjs": "04e46b4212d5d10ed2363f31f41c3fbf2cca54c77d8a97ffbb1065eb6af01d1c",
-    "scripts/product-surfaces.mjs": "53c3576c92f0ce7e75d9ff92cd9043579dc6bf2b51b26de768c4970116169b9d",
+    "scripts/product-surfaces.mjs": "0210321bf5c597b037408765efd3dcf4f288c0c6476b8c7d16f3043abf411e0c",
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-25T11:06:40.280Z"
+  "reviewedAt": "2026-12-25T11:14:35.257Z"
 }

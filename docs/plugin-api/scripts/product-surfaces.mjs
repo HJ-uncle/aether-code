@@ -95,6 +95,7 @@ export const PRODUCT_SURFACE_GROUPS = [
       'engine/src/core/llm-adapter/protocol.ts',
       'engine/src/core/llm-adapter/factory.ts',
       'engine/src/core/llm-adapter/resolve-model.ts',
+      'engine/src/storage/models/capability-discovery.ts',
       'engine/src/storage/models/verification-state.ts',
       'engine/src/core/image-generation/request-headers.ts',
       'engine/src/core/image-generation/client.ts'
